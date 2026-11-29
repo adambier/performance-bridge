@@ -220,6 +220,7 @@ Don't:
 ## 5. How to verify
 
 - **Tests on Linux and Windows:** `swift test`.
+- **Installing Swift on Linux** (e.g., in an AI coding tool's cloud workspace): download a Swift 6.0 toolchain for Ubuntu 24.04, the version and system of CI's `swift:6.0-noble` image (e.g., https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz, x86_64, about 780 MB), untar it, and put its `usr/bin` on `PATH`. The whole package has been observed to build and pass its tests this way. CoreMIDI and the app compile only as stubs on Linux, so MIDI and hardware behavior still need a run on a Mac.
 - **Tests on a Mac:** `PERFORMANCE_BRIDGE_TESTS=1 swift test`. This needs full Xcode, because XCTest is not part of the Command Line Tools.
 - **Against TotalMix FX:**
   - `swift run sbdev monitor --sendall` prints what TotalMix FX sends.
