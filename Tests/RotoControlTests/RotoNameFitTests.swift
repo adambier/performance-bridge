@@ -33,7 +33,9 @@ final class RotoNameFitTests: XCTestCase {
     func testTheSharedExamples() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../docs/name-fit-examples.tsv").standardized
-        let rows = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        // Windows checks the file out with CRLF line endings.
+        let rows = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n")
             .filter { !$0.hasPrefix("#") }.map { $0.split(separator: "\t", omittingEmptySubsequences: false) }
         XCTAssertEqual(rows.count, 65, "rows in the table")
         for row in rows {
