@@ -12,7 +12,7 @@ The repository also holds the Swift libraries behind the app and a developer too
 them against TotalMix FX. The libraries depend only on Foundation, and they build on macOS, Linux, and
 Windows.
 
-Performance Bridge is not affiliated with or endorsed by RME, Melbourne Instruments, OXI Instruments, or Novation.
+Performance Bridge is not affiliated with or endorsed by RME, Melbourne Instruments, OXI Instruments, Novation, Arturia, or Bitwig.
 
 To set it up, follow the in-app setup guide or preview it here: [`docs/SETUP.md`](docs/SETUP.md). A guide to controls may be found in the in-app Controls Guide.
 
@@ -125,6 +125,7 @@ Command Line Tools are enough; the first build downloads Sparkle). Open it with
 - **[`docs/ROTO-CONTROL.md`](docs/ROTO-CONTROL.md)**: what this project relies on in the Roto-Control's protocol, the evidence for each statement, and the questions still to settle by testing.
 - **[`docs/LAUNCH-CONTROL-XL3.md`](docs/LAUNCH-CONTROL-XL3.md)** and **[`docs/LAUNCH-CONTROL-3.md`](docs/LAUNCH-CONTROL-3.md)**: the same for the Launch Control XL 3 and the Launch Control 3.
 - **[`docs/OXI-E16.md`](docs/OXI-E16.md)**: the same for the OXI E16's Remote Mode.
+- **[`docs/ARTURIA.md`](docs/ARTURIA.md)**: what has been found about controlling Arturia's standalone instruments in both directions (not used by the app yet).
 - **[`AGENTS.md`](AGENTS.md)**: an orientation for AI coding tools and for anyone working on the code.
 
 ## License

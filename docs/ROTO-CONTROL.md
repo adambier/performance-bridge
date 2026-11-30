@@ -56,13 +56,23 @@ words ("inference", "untested").
     (2026-11-04), section 9; firmware 3.3.0.
 [^test-14]: [Test 14](#test-14-2026-11-10-mode-then-mix) (2026-11-10), section 9; firmware not
     rechecked since test 12.
+[^test-15]: [Test 15](#test-15-2026-11-14-a-macro-plugin-and-a-relay-to-bitwig-studio)
+    (2026-11-14), section 9; firmware 3.3.0.
+[^test-16]: [Test 16](#test-16-2026-11-14-arturias-plugins-in-bitwig-studio-through-the-relay)
+    (2026-11-14), section 9; firmware 3.3.0.
+[^test-17]: [Test 17](#test-17-2026-11-15-a-keylab-61-mk3-beside-the-roto-control-in-bitwig-studio)
+    (2026-11-15), section 9; firmware 3.3.0.
+[^test-18]: [Test 18](#test-18-2026-11-15-names-shortened-in-bitwig-studio-and-analog-lab-vs-multi-presets)
+    (2026-11-15), section 9; firmware not read again.
+[^test-19]: [Test 19](#test-19-2026-11-15-a-fifth-build-in-bitwig-studio-p1-dropped-and-the-page-count)
+    (2026-11-15), section 9; firmware 3.3.0.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
 [^totalmix-meters]: [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#3-addresses-this-project-uses),
     section 3, "Meter colors".
 
-**Status.** Fourteen tests so far (section 9), with firmware 3.3.0. Section 8 lists what is still
+**Status.** Twenty tests so far (section 9), with firmware 3.3.0 where it was read. Section 8 lists what is still
 open.
 
 ## 1. Two interfaces
@@ -94,7 +104,7 @@ asks for the Roto-Control's firmware version (`0A 0D`).[^bitwig]
 integration answers `01`, Bitwig's `02`, and Logic's `03`.[^ableton][^bitwig][^logic] Some of the
 Roto-Control's behavior depends on the type:
 
-- With Logic, the Roto-Control sends page-left and page-right commands in MIX mode while a single track is in focus, expects transport status as CCs instead of SysEx, and reserves CCs 81–127.[^sysex-1.6] Ableton's code also handles the two page commands.[^ableton]
+- With Logic, the Roto-Control sends page-left and page-right commands in MIX mode while a single track is in focus, expects transport status as CCs instead of SysEx, and reserves CCs 81–127.[^sysex-1.6] Ableton's code also handles the two page commands.[^ableton] With type `02` they have been observed in PLUGIN mode, when the arrows paged a macro plugin.[^test-15]
 - Between Ableton and Bitwig, the SysEx doc names differences only in PLUGIN mode (two fields the Roto-Control ignores for Ableton), and none in MIX mode or in the general commands.[^sysex-1.6] In use they differ in MIX mode too[^test-3]:
   - With `01`, level knobs have a 0 dB indent at 13926 (0.85 of the range, where Live puts 0 dB), and the Roto-Control sends CC 64 when a knob lands in it (section 5).
   - With `02` there is no indent at 13926 and no CC 64[^test-3]; there is an indent lower down, felt where a TotalMix FX fader reads "-0.8 dB", about 0.79 of the range (seen, 2026-10-30, with `sbdev bridge`). The inference is that it is Bitwig's 0 dB, which on a volume law of twice the cube of the position is at 0.5 raised to 1/3, 0.794 (count 13003); that law is from memory of Bitwig, not from Melbourne Instruments' code. Test 5 measured it at 13004. With `RotoDriver`'s scale bent to put 0.794 at TotalMix FX's 0 dB (below), the indent was felt at 0.0 dB (seen, 2026-10-30), which fits the inferred position to within what a hand can feel. The indent caught the knob at 0 dB reliably (seen).
@@ -204,7 +214,7 @@ with type `03` PLUGIN mode never settled.[^test-3]
 **What test 2 found** (type `02`)[^test-2]:
 
 - PLUGIN DETAILS and this project's hashes are accepted: holding SEL shows the plugin names, and selecting one sends ROTO SELECT PLUGIN.
-- An unmapped control sends its touch CC and nothing else, and SET PLUGIN CONTROL DETAILS does not name it. Every control has to be learned before it does anything.
+- An unmapped control sends its touch CC and nothing else, and SET PLUGIN CONTROL DETAILS does not name it. Every control of an ordinary plugin has to be learned before it does anything; a macro plugin's knobs were not learned in test 15 (below).
 - Learning works in the order the Bitwig guide gives: LEARN, then the control (its screen shows LEARNING), then LEARN PARAM from the host. CONTROL LEARNED came back 44–161 ms after LEARN PARAM. While learn mode is on, touching a knob sent no touch CC. (Test 2 recorded "touches"; test 3 found that turning is what counts.)
 - On leaving learn mode, and after the host selects a plugin with mappings (DAW SELECT PLUGIN, including after the host restarts), the Roto-Control sends CONTROL MAPPED for every mapped control on the page. Once it also sent them with no message from the host before them (235.558 s).[^test-2] The mappings are stored on the Roto-Control.
 - A center detent settles the knob at 8191, the middle of the range (the host sent 8192).
@@ -219,6 +229,41 @@ with type `03` PLUGIN mode never settled.[^test-3]
 - **A knob on a stepped parameter.** Mapped to a parameter with three steps, the knob moved in three haptic steps (seen) and sent only 0, 8191, and 16383. No step names showed, on the knob or, as in test 2, on a switch (seen).
 - **SET PLUGIN MODE's data byte** was `00` in all 300 SET PLUGIN MODE messages in the eleven logs of tests 2 and 3, with either of two plugins selected. Its meaning is still unknown.
 - **Type `03`.** Claiming Logic, the Roto-Control sent SET PLUGIN MODE 292 times in 61 seconds, every 185–281 ms (median 207 ms), each time after `sbdev`'s plugin page, and never sent CONTROL MAPPED; the screens flickered between the MENU window and screens 1–3 (seen). The inference was that it waits for something Logic's integration sends. Reading that integration (section 8, item 2) shows its answers go through Logic itself, so `sbdev` can't imitate them.
+
+**Macro plugins** (with DAW type `02`)[^test-15]. PLUGIN DETAILS ends with a type byte and a number of
+pages. A plugin sent with type `01` (a "macro" plugin, as Melbourne Instruments' Bitwig extension calls it[^bitwig])
+was shown with eight named, positioned knobs and no learning during the test:
+
+- After DAW SELECT PLUGIN, the Roto-Control sends CONTROL MAPPED for all eight knobs by itself,
+  each with the macro flag, parameter indexes 1–8, and one fixed hash per knob. The hashes are the
+  ones the extension computes (SHA-1 of "Macro 1" to "Macro 8", 6 bytes, each masked to 7
+  bits; `RotoHash.macroParameter`).[^bitwig]
+- The host answers each with LEARN PARAM carrying the macro flag, a name, and a position. The
+  name shows on the knob's screen and the knob moves to the position (seen).
+- The arrow buttons page through the plugin's pages: the Roto-Control sends ROTO PAGE RIGHT or
+  LEFT (`0A 15`, `0A 14`), MACRO PLUGIN PAGE INDEX (`0B 10`), and then the eight CONTROL MAPPED
+  messages again, with the same indexes and hashes on every page. So the host keeps track of the
+  page and answers with that page's names and positions.
+- A LEARN PARAM sent later for a macro knob moves it to the new position (seen).
+- Sent while the Roto-Control is in MIX mode, the plugin list drew no answer; the CONTROL MAPPED
+  messages came once it was in PLUGIN mode and the list was sent again.
+
+All of this is from one run with this project's own stand-in plugin, answering as the extension's
+code does. One thing the run can't rule out: the stand-in carries the same plugin hash as the
+extension's macro plugin, and the extension was already set up for this Roto-Control in Bitwig
+Studio, so the CONTROL MAPPED messages could have come from mappings the device had stored
+earlier and not from the plugin's type. The extension's code is written as if none are needed[^bitwig]; a macro plugin under a
+hash the device has never seen would settle it (section 8, item 9). Sending LEARN PARAM without
+waiting for CONTROL MAPPED is untested.
+
+**The MENU window in PLUGIN mode.** Its top line shows the selected plugin's name, from PLUGIN
+DETAILS ("Polysynth >" with Bitwig as the host; what the ">" marks was not found out), or "--"
+when the selected track has no plugin; its bottom line showed the selected track's name in the
+track's color while Bitwig was the host (seen).[^test-15] With a
+host that sent no DAW SELECT TRACK, SET CURRENT TRACK NAME's text showed there in three runs
+(seen; `docs/ARTURIA.md`, test 7), cut to 12 characters, but put nothing there in an earlier run
+(test 2), for reasons not known. Bitwig sent the track's name both in DAW SELECT TRACK and in the
+track page, so which of the two filled the line with Bitwig is not known (section 8, item 7).
 
 **What PLUGIN mode lacks.** The meter CCs are listed for MIX mode only, and the per-track screens
 and track paging are MIX-mode features.[^sysex-1.6]
@@ -274,8 +319,9 @@ bits is from Bitwig's and Logic's code.[^bitwig][^logic] The rest:
 - **Unchanged values.** Bitwig does not resend a knob position it last sent, except that it resends all eight positions when it switches layers or modes.[^bitwig]
 - **Value text lasts about 2 seconds** on the screen before the name comes back, as the user timed it.[^test-2] It shows on a knob's screen in MIX and PLUGIN modes. On a switch's screen it showed nothing, in either mode, so a switch's state can be shown only by its light and label (seen).[^test-3]
 - **Value text.** Ableton sends SHOW CONTROL VALUE whenever a mapped parameter's value changes, from the knob or from Live, at most 12 times a second with one trailing update, and once when a knob is touched.[^ableton] Bitwig sends value text only in PLUGIN mode, within 100 ms (plugin parameters) or 300 ms (macro parameters) of the knob last moving; in MIX mode it sends none.[^bitwig]
-- **Bitwig's command for value text.** Bitwig sends value text as `0A 0F`, the number the SysEx doc gives REQUEST ROTO SYSEX API VERSION, with the same layout as SHOW CONTROL VALUE.[^bitwig][^sysex-1.6] The inference is that `0A 0F` is an older form, from before SHOW CONTROL VALUE was documented. `RotoControl` sends `0A 18`, as Ableton and Logic do.[^ableton][^logic]
+- **Bitwig's command for value text.** The Bitwig extension Adam runs sent value text as `0A 18` (test 16).[^test-16] The published code sends it as `0A 0F`, the number the SysEx doc gives REQUEST ROTO SYSEX API VERSION, with the same layout as SHOW CONTROL VALUE.[^bitwig][^sysex-1.6] The inference is that `0A 0F` is an older form, from before SHOW CONTROL VALUE was documented. `RotoControl` sends `0A 18`, as Ableton and Logic do.[^ableton][^logic]
 - **Hold-off for the motors.** Bitwig holds back a knob position for 100 ms after the knob last moved on its master and return layer, and has the same rule commented out on its track layer. While touch automation is on, it also ignores the knob for 500 ms after release, and it queues knob positions while it switches modes.[^bitwig] Ableton leaves knob feedback to Live's framework, so its rule is not visible in the integration.[^ableton] Performance Bridge will need its own rule, because TotalMix FX confirms nothing[^totalmix-test-5]: a position from TotalMix FX is a change made elsewhere. The planned rule, an inference, was to hold back positions for a knob while it is touched; test 1 shows a knob turning before its touch CC, so the rule will also have to count recent movement. Test 3 adds that touches often failed to register at all (seen; a double tap sent nothing), so movement is the more reliable sign. Melbourne Instruments removed the touch-sensitivity setting in 2.1.0.[^release-notes]
+- **Positions sent back.** The Bitwig extension Adam runs has been observed to send a knob that is being turned in PLUGIN mode about half of its positions back (196 of 353), most of them 1 higher than the knob sent, 8 ms later at the median and 30 ms at most, some arriving after the knob had moved on.[^test-17] Whether the motor acts on them while the knob is held is not known (section 8, item 12).
 
 ## 7. Errata in the SysEx doc
 
@@ -315,6 +361,59 @@ and step names.
    (section 3). So: check the pan knobs; ask Melbourne Instruments for indents on send knobs
    (and on pans, if missing); add a host-side detent only if a way is found that doesn't feel like
    the magnet. The knobs don't push, so push-and-turn jumps have no counterpart.
+
+7. **The MENU window's bottom line in PLUGIN mode** (test 15). Which message fills it: DAW SELECT
+   TRACK or the track page's TRACK DETAILS for the selected track? `sbdev roto` can send each
+   by itself in PLUGIN mode. SET CURRENT TRACK NAME has filled it in three runs of four
+   (`docs/ARTURIA.md`, tests 2 and 7); why not in the other is the open part.
+8. **What Bitwig sends for its remote controls.** Answered by test 16: with Show Remote Controls
+   on, Melbourne Instruments' Bitwig extension sends the plugin as a macro plugin (type `01`, under one fixed plugin
+   hash for every plugin) and answers each CONTROL MAPPED with LEARN PARAM.
+9. **Does a macro plugin need stored mappings?** (test 15, run 1). Offer a macro plugin (type
+   `01`) under a plugin hash the device has never been sent and see whether CONTROL MAPPED still
+   comes for all eight knobs.
+10. **Bitwig and learned mappings** (test 16). With Show Remote Controls off, the Roto-Control
+    sent CONTROL MAPPED for mappings it had stored (three sets, 20 messages) and the
+    extension answered none of them with LEARN PARAM; the knobs showed the names stored with
+    the mappings. Why it didn't answer is open (its code is written to answer); whether those
+    knobs moved their parameters was not tried. Bitwig's controller script console would show
+    the extension's own messages. In test 17 the same eight stored mappings for Analog Lab V
+    came once more and that time Bitwig answered all eight with LEARN PARAM, 5–7 ms later. Its
+    PLUGIN DETAILS for the plugin ended `01 01` then, where test 16's ended `00 01`; what in
+    Bitwig differed between the two is not known.
+11. **A name change that may not arrive** (test 16). A preset change in Analog Lab V sent new
+    names for knobs 1–3 and none for knob 4, twice. Whether knob 4's name had changed the first
+    time was not noted. In test 17, with no preset change, the same message came for all eight
+    knobs, twice.
+12. **Positions sent back to a knob being turned** (test 17). While Adam turned knob 1, Bitwig
+    sent the knob 196 positions, most of them a position the knob had just sent plus 1, and
+    some of them after the knob had moved on. Adam felt the knob resist once, as the turn
+    began, before the device had reported his touch. Whether the positions sent back caused
+    that is a guess. To check: the same turn with the relay dropping a position that comes
+    within, e.g., 100 ms of one from the knob.
+13. **A controller beside the Roto-Control** (test 17). What made Bitwig describe the plugin
+    again at 343.6 s, as an ordinary plugin, is not known (the keyboard's change to its DAW
+    program is a guess), nor why the keyboard's encoder then changed nothing in Bitwig until
+    the track and the plugin were clicked. Tried later that day, with Pigments selected and
+    the relay's log running: a click of the keyboard's main encoder, in its DAW program and
+    Device mode, put the keyboard in its Arturia program (seen) and Adam changed it back.
+    The log (195 lines when read) has no message between Bitwig and the Roto-Control after
+    its first second. So the click changes the keyboard's program, and that change did not
+    make Bitwig describe the plugin again; the 343.6 s event is still not explained.
+14. **A changed page count** (test 18). The extension did not tell the Roto-Control that a
+    remote controls page had been added until another track was selected.[^test-18] Its code
+    stores the new count and sends nothing (a reading of the fork at `e0cd9eb`). With a
+    drafted change it did (test 19).[^test-19]
+15. **"UnknownParam"** (tests 19 and 20). Where a plugin's remote controls fill in while the
+    Roto-Control already shows them (a plugin just added with its panel open, some changes
+    of project), the extension teaches the knobs again once for each control that
+    appears, and the newest still has that name; its real name follows within
+    milliseconds: 44 messages for eight knobs. A reading of the fork at `e0cd9eb`: each
+    control's coming to exist sends every existing knob's LEARN PARAM, and its name comes
+    in a separate callback after. The word is not in the extension's code, so it is Bitwig's
+    (an inference). Nothing wrong was seen on the device. This comes from the extension's own code, not
+    from the drafts, though the drafted preference makes it likelier by opening the panel before
+    the controls fill.
 
 ## 9. Tests
 
@@ -694,3 +793,453 @@ MIX, to return to it") had no test record of its own.
   MUTE (seen).
 
 **Consequence.** The guide's MODE row stands as written.
+
+### Test 15 (2026-11-14): a macro plugin and a relay to Bitwig Studio
+
+**Setup.** Adam's Roto-Control, firmware 3.3.0 (commit `eaa37b0`), SysEx API 1.6, as it reported
+them at the start of run 1. Branch `vport-probe` at `044c4b1`, the first time this code ran on a
+Mac or with a device. Run 1 with `sbdev roto` (claiming `02`); run 2 with `sbdev relay --device
+"Roto-Control"` and Bitwig Studio (version not recorded). These are tests R1, R2, and R4 of
+`docs/PLUGIN-MODE-PLAN.md`. Adam's notes are marked "seen". The logs are kept outside this
+repository, and the counts below come from a script over them. Run 1's log is whole to 243.9 s;
+the two mode changes after that were not copied. Run 2's log covers 0–130.1 s, 14 lines at
+212.7–212.9 s, and 848.3–866.0 s; the rest was cleared from the Terminal window before it was
+copied, so everything in run 2 between those spans rests on what Adam saw.
+
+**Run 1: a macro plugin** (`macro 2 --wait`: one plugin, "Macro Test", type `01`, two pages).
+
+- **In MIX mode.** The plugin list (NUM PLUGINS, FIRST PLUGIN, PLUGIN DETAILS, PLUGIN DETAILS
+  END, DAW SELECT PLUGIN) was sent at 27.97 s with the Roto-Control in MIX mode. Nothing came
+  back in the 74 s before the mode was changed.
+- **On entering PLUGIN mode** (MODE, then PLUGIN): SET PLUGIN MODE at 102.041 s; `sbdev` sent the
+  list again; 43 ms after its DAW SELECT PLUGIN the Roto-Control sent CONTROL MAPPED for knobs
+  1–8, each with the macro flag and with parameter index 1–8. `sbdev` answered each with LEARN
+  PARAM (macro flag, a name, a position). Seen: "Macro Test" and the eight names on the screens,
+  and the knobs at eight rising positions, as sent (1820 to 14563). Nothing was learned on the
+  device during the run. Whether it held mappings for this plugin hash from earlier use with
+  Bitwig Studio is not known (section 4a).
+- **The hashes** in the eight CONTROL MAPPED messages are the ones `RotoHash.macroParameter`
+  computes for 1–8. All 32 CONTROL MAPPED messages of the run carried the macro flag, and each
+  knob's hash was the same every time.
+- **Turning knob 1:** 111 position reports, from 1827 (LEARN PARAM had set 1820) up to 9947, a
+  median of 11 ms apart.
+- **A new position from the host** (`macropos 3 0.9`: LEARN PARAM with position 14745, then the
+  knob's CCs): knob 3 moved to about 4 o'clock (seen).
+- **Pages.** The right arrow sent ROTO PAGE RIGHT (`0A 15`) and MACRO PLUGIN PAGE INDEX 1, and
+  the eight CONTROL MAPPED messages followed 51 ms later, with the same indexes and hashes as on page
+  1; `sbdev` answered with the second page's names and positions, which showed, and the knobs
+  moved (seen). The left arrow (ROTO PAGE LEFT, index 0) and the right again did the same (51 and 52 ms). Four sets of eight CONTROL
+  MAPPED messages in all.
+- **MIX and back** (seen; not in the log): MODE, then MIX, showed Track 1 to Track 8; MODE, then
+  PLUGIN, showed "Macro Test" again, on its second page.
+
+**Run 2: the relay, with Bitwig Studio.**
+
+- **Starting.** With the default device name, "Roto", `sbdev relay` stopped with "No single MIDI
+  port matches": it had published "PB Roto Relay" before looking for the device. Named in full
+  (`--device "Roto-Control"`) it connected and the Roto-Control reported PLUGIN mode. (`sbdev
+  relay` now opens the device first.)
+- **Bitwig's own connection.** Bitwig Studio's controller settings already held the "Melbourne
+  Instruments Roto-Control" controller, on the ports named "Roto-Control" (seen). The Roto-Control
+  sent PING DAW again at 24.2 s, 126.3 s, and 129.9 s, and the relay's handshake ran again each
+  time. The inference is that Melbourne Instruments' Bitwig extension sent DAW STARTED straight to the device when
+  Bitwig started and when each of its two port menus was changed; the times were not noted
+  against those actions.
+- **Through the relay.** With both menus set to "PB Roto Relay" (seen), the extension's DAW
+  STARTED reached the relay at 130.013 s and was dropped; the relay sent it SET PLUGIN MODE, and
+  its first message followed within 1 ms. It sent 122 messages in 67 ms (18 SysEx, 104 control
+  changes): no plugins, the selected track ("Inst 1"), two tracks, and one send.
+- **A plugin** (Polysynth added to the track, 212.7 s): NUM PLUGINS 1, PLUGIN DETAILS "Polysynth"
+  with type `00` and a hash that is not the macro plugin's, DAW SELECT PLUGIN, DAW SELECT TRACK,
+  then the send names, the track page (track 0 now named "Polysynth", color scheme 15), and DAW
+  SELECT TRACK again with "Polysynth". Seen: the MENU window with "Polysynth >" in blue on top and
+  "Polysynth" in orange below. With the track "Audio 2" selected: "--" in blue on top and "Audio
+  2" in brown below (seen; not in the log).
+- **Knobs** (seen; not in the log). The knob screens were blank until Show Remote Controls was
+  turned on in Bitwig Studio; then they showed eight names (Osc1Pitch, Sync1, Uni1, OSC1 Pan,
+  Shape1, PW1, Sub1, Sub PW1). Moving Osc1Pitch in Bitwig moved knob 1, a little jumpily near
+  0, and knob 1 moved Osc1Pitch, with a detent felt near zero. Knob 5 moved Shape1 and followed
+  it, with a detent felt at noon.
+- **MIX and back** (seen; not in the log): MODE, then MIX, showed the relay's stand-in tracks;
+  MODE, then PLUGIN, showed the Polysynth page again.
+- **Transport, in MIX mode.** The tape button sent REQUEST TRANSPORT STATUS (853.847 s), which
+  the relay passed on; Bitwig answered within 8 ms with eight switch lights, which the relay
+  dropped, and TRANSPORT STATUS (all off), which it passed. The first transport switch (858.858 s)
+  reached Bitwig, which started playing (seen) and lit switches 1 and 2 56 ms later. The second
+  (861.938 s) stopped it (seen) and both lights went off 38 ms later. The tape button again sent
+  SET MIX ALL TRACKS MODE (865.921 s) and the relay drew its own page.
+
+**Consequences.** A host can show eight named, positioned knobs by sending a macro plugin and
+answering CONTROL MAPPED, with no learning step in this run (section 4a, with its one caveat).
+One program can own the device and hand
+PLUGIN mode, and the transport switches, to the extension through a virtual port. Still
+open: section 8, items 7 and 8, and a repeat of run 2 with the whole log kept.
+
+### Test 16 (2026-11-14): Arturia's plugins in Bitwig Studio, through the relay
+
+**Setup.** Adam's Roto-Control (firmware 3.3.0), `sbdev relay --device "Roto-Control"` on branch
+`vport-probe` at `a47c2e0`, and Bitwig Studio 6.1.4 (extension API 25) with Melbourne
+Instruments' controller extension, its two ports set to "PB Roto Relay" (seen), and Takeover
+mode "Catch" (seen). Pigments and Analog Lab V as plugins (the plugin format was not noted) and
+a KeyLab 61 mk3 on Bitwig's own "Arturia KeyLab Mk3" controller. Which build of the extension
+is installed was not checked then. (Adam took it afterward for the one that comes with Bitwig Studio; on 2026-11-15 it was found to be a file of 2026-07-15 in his own Extensions folder, version 1.0.2, with no copy inside the Bitwig Studio application: `docs/PLUGIN-MODE-PLAN.md`, section 10.) These are tests B1 and B2 of `docs/PLUGIN-MODE-PLAN.md`, and the
+start of B3. One log, whole to 1528.7 s (1,890 messages; it goes on with 119 more at 53,127–53,131 s, not
+used here); the counts below come from a
+script over it, and Adam's notes are marked "seen".
+
+**Starting.** The relay ran the handshake itself (twice: the device sent PING DAW again at
+47.8 s) and reported PLUGIN mode. When Bitwig's ports were changed, the extension's DAW STARTED
+reached the relay (50.899 s) and was dropped; the relay sent it SET PLUGIN MODE, and the
+extension's first message followed 11 ms later, 63 messages in the first 0.1 s. The same
+happened once more, at 1205.8 s; what made the extension start again then was not noted.
+
+**Show Remote Controls off: an ordinary plugin and mappings stored on the device.**
+
+- Bitwig sent PLUGIN DETAILS with type `00` and a plugin hash that is SHA-1 of the plugin's
+  name ("Pigments", "Analog Lab V"), 8 bytes, each masked to 7 bits.
+- The Roto-Control answered with CONTROL MAPPED for mappings it had stored, none with the macro
+  flag: for Pigments, parameters 1–4 on knobs 1–4; for Analog Lab V, parameters 2, 4, 6, 8, 88,
+  149, 210, and 219 on knobs 1–8 (twice). For parameters 1, 2, 3, 4, 6, and 8 the hash is SHA-1 of
+  "CONTENTS/PID" and the number, 6 bytes masked the same way, so such a parameter has one hash
+  under every plugin; the other four's hashes are not that (their IDs in Bitwig are not known). When these mappings were
+  learned is not known.
+- Bitwig sent no LEARN PARAM in answer to any of the 20 (all 92 LEARN PARAM messages of the run
+  carried the macro flag). The knobs still showed names (seen): "Macro 1" to "Macro 4" for
+  Pigments, with knobs 5–8 blank, and for Analog Lab V "P1 Timbre", "P1 Pan", "P1 Time", "P1
+  Presence", "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volum", whichever preset was
+  loaded. The inference is that the device shows the name stored with each mapping when the
+  host doesn't answer. Whether the knobs moved the parameters in this state was not tried.
+
+**Show Remote Controls on: a macro plugin.**
+
+- Bitwig sent PLUGIN DETAILS with type `01`, the page count (2 for both plugins), and one fixed
+  plugin hash for both plugins (SHA-1 of "MIMacroDefaultDevice").
+- The Roto-Control sent CONTROL MAPPED for knobs 1–8 with the macro flag and the hashes of test
+  15, eight sets in all, after a plugin was selected and after each page change (MACRO PLUGIN
+  PAGE INDEX, four times). Bitwig answered seven sets with eight LEARN PARAM messages each
+  (117 ms later the first time); the eighth set (1193.6 s) came 0.3 s after Bitwig had sent its names
+  unasked and drew none.
+- **Pigments' names** (sent and seen): page 1 "Macro 1" to "Macro 4", "Env Amp Atta", "Env Amp
+  Deca", "Env Amp Sust", "Env Amp Rele"; page 2 "Env Amp Atta", "Env Amp Deca", "Env Amp Rele",
+  "Env Amp Mode", "Env 2 Attack", "Env 2 Decay", "Env 2 Sustai", "Env 2 Releas". The preset
+  ("Welcome") labels its macros Timbre, Time, Unison, and Reverb (seen in the plugin's window),
+  so Pigments gives its host the macros' fixed names. The names are cut at 12 characters, and
+  three of page 2's read the same as page 1's; the inference is that they are the envelope's
+  curve parameters. Bitwig's device panel showed "init", not the preset's name (seen).
+- **Analog Lab V's names** follow the preset: "P1 Color", "P1 Morph", "P1 Time", "P1 Motion",
+  "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volum" with a preset whose macros read
+  Color, Morph, Time, and Motion, and "P1 Cutoff", "P1 Distort", "P1 Resonator", "P1 FX" with one
+  that reads Cutoff, Distort, Resonator, and FX (seen in both places).
+- **A preset change** made Bitwig send UNMAP CONTROL for all eight knobs and 36 LEARN PARAM
+  messages within 3 ms, carrying the previous preset's names (1193.3 s). Twice later it sent the
+  message its code builds for a changed name (`0B 0F`, with the knob, its hash, and the name;
+  not in section 4a's table) for knobs 1–3 only: "P1 Brightnes", "P1 Timbre", "P1 Time", and
+  then "P1 Cutoff", "P1 Distort", "P1 Timbre". After the second, the plugin's macros read Cutoff,
+  Distort, Timbre, and FX (seen). No name came for knob 4 either time (section 8, item 11).
+
+**Values.**
+
+- **From the knob.** Knob 5 (Pigments' amp envelope attack) sent 20 positions from 1215 to 1934
+  of 16383, the smallest move 12 units, and each changed the parameter: Bitwig's value text
+  (SHOW CONTROL VALUE, `0A 18`, 15 messages) read 0.605, 0.691, 0.727, 0.755, 1.00, 1.09, 1.21,
+  1.33, 1.47, 2.03, 2.90, 3.62, and 3.88 (ms), and the plugin's window showed 0.75, 1.47, 2.03,
+  2.90, and 3.88 at the times Adam read it. A 7-bit step is 129 units.
+- **To the knob.** While the parameter was dragged in the plugin's window, Bitwig sent knob 5
+  positions a median of 24 ms apart (407 over the whole run) and the knob followed smoothly with no
+  lag noticed (seen).
+- **Echoes.** Of the 27 positions the device sent, Bitwig sent 5 back unchanged within 0.1 s.
+  Nothing was seen to come of it.
+
+**The KeyLab mk3 beside it** (the start of B3). With Analog Lab V selected and Show Remote
+Controls on, the keyboard's encoder 1 moved the plugin's first macro and the keyboard's screen
+showed "Cutoff 0.307" (seen), but Bitwig sent the Roto-Control nothing for knob 1 between the preset change at
+1425.3 s and 1523.0 s, and the knob did not move (seen). On a second turn Bitwig's panel knob jumped
+and then followed (seen), and Bitwig sent knob 1 124 positions in 5.7 s. Whether the knob moved
+then was not noted. The inference is that the first turn changed the macro inside the plugin
+without Bitwig being told; what differed the second time is open.
+
+**The extension that ran is not the published code.** Every value text came as SHOW CONTROL
+VALUE (`0A 18`); the extension's code in roto_control (commit 2d43a72, the newest there on
+2026-11-14) builds `0A 0F` in the three places it sends value text, and `sbdev relay` passes
+such messages unchanged. So the extension installed with Adam's Bitwig Studio 6.1.4 was built
+from other code than was read for this project, and where this record says what "its code"
+does, the code is the published one. Later work on the extension is in a fork
+([ericahrens/roto_control](https://github.com/ericahrens/roto_control), read at `e0cd9eb`), which
+sends value text as `0A 18`; whether the installed extension is built from it was not checked.
+
+**Consequences.** In Bitwig, the knobs work at their full 14 bits in both directions, with the
+host's value text. Names are the plugin's parameter names as the host has them: per preset for
+Analog Lab V, fixed for Pigments, and cut at 12 characters. Section 8, items 10 and 11, are new.
+
+### Test 17 (2026-11-15): a KeyLab 61 mk3 beside the Roto-Control in Bitwig Studio
+
+**Setup.** As in test 16: Adam's Roto-Control (firmware 3.3.0, commit `eaa37b0`, SysEx API 1.6,
+as it reported them), `sbdev relay --device "Roto-Control"` on branch `vport-probe` at
+`8f5be68`, and Bitwig Studio with the Roto-Control extension's two ports on "PB Roto Relay",
+its "Arturia KeyLab Mk3" controller on the keyboard's DAW and MIDI ports, in and out, and
+Takeover mode "Catch" (a screenshot). Bitwig was already running when the relay started (an
+inference from how soon its extension answered) and its version was not read again. One track
+held Analog Lab V as a plugin, with a preset that uses its Pigments engine (Adam). This is the
+rest of test B3 of `docs/PLUGIN-MODE-PLAN.md`. One log, kept whole outside this repository
+(0–938.2 s, 1,792 messages); the counts come from a script over it, and Adam's notes are marked
+"seen". Every turn was of the keyboard's encoder 1 except the last, of the Roto-Control's knob 1
+(Adam). The log's marks "roto turn 1" and "roto turn 2" are turns of the keyboard's encoder,
+and the Roto-Control's turn has no mark.
+
+**Starting.** The extension's DAW STARTED reached the relay 0.42 s after the relay's port was
+published and was dropped; the relay sent the mode, and the extension's first message followed
+136 ms later. So Bitwig found the relay's port again by itself. Unasked, it sent the names it
+had: 36 LEARN PARAM messages with the macro flag and the changed-name message (`0B 0F`) for
+all eight knobs, "P1 Cutoff", "P1 Distort", "P1 Timbre", "P1 FX", "FXA Dry/Wet", "FXB
+Dry/Wet", "Delay Volume", and "Reverb Volum". Then came PLUGIN DETAILS as a macro plugin of two
+pages (1.472 s), the Roto-Control's eight CONTROL MAPPED messages with the macro flag 74 ms
+later, and Bitwig's eight LEARN PARAM messages in answer 1.73 s after those (117 ms in test
+16). Knob 1's position was 2834 of 16383, which is the 0.173 Bitwig's panel showed for P1
+Cutoff (a screenshot).
+
+**The keyboard's Arturia program** (marks "turn 1" and "turn 2", 65.2 s and 82.2 s). The
+keyboard's screen showed the cutoff changing, and the macro moved in Analog Lab V's window; the
+first knob of Bitwig's remote controls panel did not move and neither did the Roto-Control's
+knob 1 (seen). Nothing passed in either direction between 3.3 s and 343.6 s. Bitwig's value was
+still 2834 at 636.9 s. So in this program the plugin took the keyboard's turn itself and
+Bitwig was not told; that the keyboard reaches the plugin without going through Bitwig is the
+inference. The standalone Pigments was not open (Adam).
+
+**At 343.6 s** Bitwig described the plugin again, unlike before: PLUGIN DETAILS under the hash
+of the plugin's name, ending `01 01` (test 16's, with Show Remote Controls off, ended `00 01`).
+The Roto-Control answered with CONTROL MAPPED for the eight mappings it has stored for Analog
+Lab V (parameters 2, 4, 6, 8, 88, 149, 210, and 219, without the macro flag), and Bitwig
+answered each with LEARN PARAM, without the macro flag, carrying the same eight names (5–7 ms
+later). What Adam did at that moment was not noted. He changed the keyboard to its DAW program
+at some time between about 300 s and 395 s; that the change caused it is a guess.
+
+**The keyboard's DAW program, Mixer mode** (marks "daw turn 1" and "daw turn 2"). Encoder 1
+moved the pan of the track, the keyboard's screen showed the track's name and a percentage, and
+nothing changed in Analog Lab V (seen). Nothing was sent to the Roto-Control.
+
+**Device mode, before the track was selected** (marks "device turn 1" and "device turn 2").
+The keyboard's screen showed encoder 1 moving, with no value; Bitwig showed that it had received
+something; no parameter changed (seen). Nothing was sent to the Roto-Control. Bitwig's
+inspector had read "No item selected" about three minutes earlier (the screenshot).
+
+**Device mode, with the track and the plugin selected.** Clicking the track's name made Bitwig
+send the macro plugin again (636.9 s), as at the start, and the Roto-Control's screens were
+drawn again (seen). Then, in three turns of the keyboard's encoder 1 (marks "device turn 3",
+"roto turn 1", and "roto turn 2"):
+
+- the keyboard's screen showed "P1 Cutoff" and its value, the parameter changed in Analog Lab V's
+  window and in Bitwig's panel, and the Roto-Control's knob 1 turned, "somewhat jumpy" (seen, for
+  the first turn; "all as expected" for the second);
+- Bitwig sent knob 1 147 positions: 90 up from 2916 to 10370, 37 down from 10289 to 7340, and 20
+  up from 7421 to 8978. All but two steps were of 81 or 82 units (two were of 163 and 164), so
+  one step of the encoder is 1/200 of the range. Within a turn the positions came a median of
+  72, 71, and 119 ms apart, and 22 ms at the least;
+- Bitwig sent no value text with them and the Roto-Control sent nothing.
+
+The steps' size and spacing may be the jumpiness Adam saw; that is an inference.
+
+**A turn of the Roto-Control's knob 1** (896.96–938.14 s, both ways).
+
+- The knob sent 353 positions between 7117 and 11647, a median of 22 units apart; 349 of the 352
+  steps were smaller than a 7-bit step (129 units).
+- Bitwig sent 82 value texts, from "0.539" to "0.711", and the Roto-Control's screen showed the
+  value (seen). The keyboard's screen showed nothing (seen), as in `docs/ARTURIA.md`, test 9.
+  Whether Analog Lab V's window followed was not noted.
+- Bitwig sent the knob 196 positions meanwhile, a median of 8 ms (30 ms at most) after the
+  knob's last. Of them 177 were a position the knob had sent, plus 1. Set against the knob's last position at the time, 110 were 1 above it, 2 equal to
+  it, 61 behind it by 11 to 75 units, and 23 ahead of it by 20 to 102 units (while the knob was
+  turned down, the inference). Test 16 counted 5 positions sent back of 27, unchanged.
+- The knob turned freely, but for "some initial friction at the very beginning (only once)"
+  (seen). The knob's first position came at 896.956 s and its first touch message (CC 52) at
+  898.906 s; in between it sent 6 positions and Bitwig sent 4 back, each 1 above the knob's
+  last. Whether those made the motor resist is a guess (section 8, item 12).
+
+**Consequences.** The two controllers work on one plugin at once when both go through Bitwig:
+the keyboard in its DAW program and Device mode, with the track and the plugin selected. The
+Roto-Control followed the keyboard in three turns of three; the keyboard's screen did not show
+the Roto-Control's turn. In the keyboard's Arturia program the plugin was changed without
+Bitwig being told, in two turns of two, so nothing that goes through Bitwig can follow it;
+test 16's second turn, which Bitwig did follow, is not explained. Section 8, items 12 and 13,
+are new and items 10 and 11 have more.
+
+### Test 18 (2026-11-15): names shortened in Bitwig Studio and Analog Lab V's Multi presets
+
+**Setup.** As in test 17, the same afternoon, with `sbdev relay` at `72fa39b` and the
+Roto-Control's extension changed. The extension Adam had been running turned out to be a file
+of his own, `Roto-Control.bwextension` in Documents/Bitwig Studio/Extensions (2026-07-15,
+1,878,202 bytes, version 1.0.2); it was moved aside and builds of the fork (`e0cd9eb`)
+with this project's draft change to the names were put in its place, one after another, with
+Bitwig quit and started in between. One log, kept outside this repository; it was read up to
+2,706 s and what is said of the messages comes from that part. What the screens and windows
+showed is Adam's report and screenshots ("seen").
+
+**The first build** (names of a page fitted together; a word abbreviated in one name
+abbreviated in all).
+
+- With Show Remote Controls off, Bitwig sent PLUGIN DETAILS under the hash of the plugin's
+  name, ending `00 01` as in test 16, and positions, but no LEARN PARAM in answer to the eight
+  stored mappings. The knobs read the stored names (seen): "P1 Timbre", "P1 Pan", "P1 Time",
+  "P1 Presence", "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volum".
+- With it on: "P1 Bright", "P1 Timbre", "P1 Time", "P1 Movement", "FXA Dry/Wet", "FXB
+  Dry/Wet", "Delay Vol", "Reverb Vol" (seen and sent so). Adam then ruled that a name that
+  fits stays whole.
+
+**The second build** (that rule and one short form for a word wherever it is shortened).
+
+- The same page read "... Delay Volume", "Reverb Vol" (seen and sent so).
+- Two flaws showed with a piano preset's second page. "Resonance" came out "Rs" in every name
+  ("P1 SondbrdRs", "P1SympthtcRs"), because one name needed more than "Res" and the short
+  form was shared; hence the third rule, that an abbreviation is final. And at a change of
+  page a name was sent fitted against the other page's names ("P1DplxSclRes" for knob 3 of
+  page 1, replaced in the same millisecond).
+- Changing presets in Analog Lab V sent changed names for the first four knobs each time, e.g.,
+  "P1 Color", "P1 Morph", "P1 Motion"; "P1Brilliance"; "P1StereDelay".
+
+**A Multi preset is not what Bitwig's pages show** ("A Great Day Multi", a piano and a Jup-8).
+
+- Analog Lab V's window showed the preset's macros Brightness, Timbre, Time, and Movement,
+  then Flanger Mix, StereoPan Mix, Delay Volume, and Reverb Volume. Bitwig's first page showed
+  "P1 Brightness", "P1 Timbre", "P1 Dynamics", "P1 St. Width", "FXA Dry/Wet", "FXB Dry/Wet",
+  "Delay Volume", "Reverb Volume": part 1's macros, not the preset's. Its second page was
+  eight more of part 1's parameters. No "P2" name was on either (seen).
+- Bitwig's list of the plugin's parameters does hold the preset's macros, with no prefix
+  ("Brightness", "Timbre", "Time" at 0.732, "Movement"), beside "P1 ..." and "P2 ..." ones
+  (seen).
+- Adam made a third device page of those four and the same four FX and volume parameters, and
+  saved it for the device. The Roto-Control showed "Brightness", "Timbre", "Time", "Movement",
+  "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Vol", and its knob 3 moved Time in
+  Analog Lab V's window (seen).
+- With a second Multi, "Breathe Intro", the page read "Heart", "Scream", "Wind", "Reverb", the
+  preset's macros as its window names them (seen). So these parameters take each Multi's names.
+- With a preset of one part, "A Kind Villain", Bitwig's first page was the preset's own macros
+  ("P1 Unison", "P1 Filters", "P1 Rhythm", "P1 FX"; the window: Unison, Filters, Rhythm, FX)
+  and its second the window's eight faders. The third page read "Brightness", "Timbre", "Time",
+  "Movement" again, and its knob 1 moved Bitwig's value and nothing in the window (seen). So
+  the first page is right for a preset of one part and the third for a Multi, and Bitwig shows
+  the same pages for both.
+- The FX knobs read "FXA Dry/Wet" and "FXB Dry/Wet" in Bitwig whatever the effect; the window
+  and the keyboard name the effect ("Chorus Mix", "Phaser Mix", "Flanger Mix").
+- Telling the two kinds apart: "P2 Active" read "On" in both. "P2 Volume" read "0.000" in "A
+  Kind Villain", where every "P2" value seen was 0 but the pan, and "-2.33" in "Breathe Intro",
+  where they were not. Two presets; not enough to rest anything on.
+- Of the 30,802 presets in Adam's Analog Lab V, 392 are Multis (its browser's counts).
+
+**The page count.** With the third page added, the Roto-Control's page buttons stopped at the
+second (seen). Bitwig had last sent PLUGIN DETAILS at 1,105.9 s, with two pages, before the
+page was made. After another track and then this one were selected, the third page was reached
+(seen). Section 8, item 14.
+
+**Consequences.** Shortened names work in Bitwig; the rule is in `docs/PLUGIN-MODE-PLAN.md`,
+section 10, with what is proposed for the extension. A Multi's macros can be had at full resolution
+with a device page made by hand, one page button away; choosing the page by the kind of preset
+would take code that knows Analog Lab V.
+
+### Test 19 (2026-11-15): a fifth build in Bitwig Studio: "P1" dropped and the page count
+
+**Setup.** As in test 18, later the same afternoon: `sbdev relay --device "Roto-Control"` at
+`2423001`, started before Bitwig Studio, and a new project with Analog Lab V on one track. The
+extension was a fifth build of the fork (`e0cd9eb`) with three drafted changes: names
+shortened one at a time, with joined words split; the plugin's details sent again when the
+number of pages changes; and, for this test only, "P1 " taken off Analog Lab V's names unless
+one of part 2's twenty parameters has a name other than "P2 Param" and a number. One log (1,131
+lines), kept outside this repository, read with a script that prints the names in the LEARN
+PARAM, name-change, and PLUGIN DETAILS messages, not line by line. What Bitwig and Analog Lab V
+showed is from Adam's screenshots ("seen").
+
+- **A preset of one part** ("Classic Jun Keys", a Jun-6). Bitwig's first page showed "P1
+  Brigh...", "P1 Timbre", "P1 Time", "P1 Move...", and the four FX and volume knobs (seen). At
+  124.9 s, once Show Remote Controls was on (PLUGIN DETAILS with three pages), the knobs were
+  sent "Brightness", "Timbre", "Time", "Movement", "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume",
+  "Reverb Vol". The window's own names were the same but for "Distortion Mix", "Phaser Mix", and
+  "Reverb Volume" (seen).
+- **A Multi** ("A Great Day Multi"). At 274.691 s knobs 3 and 4 were sent "Dynamics" and "St.
+  Width"; at 274.697 s all eight were sent again, as "P1 Bright", "P1 Timbre", "P1 Dynamics",
+  "P1 St. Width", and the same last four. So the test for a Multi answered 6 ms after the first
+  names. Bitwig's list of the plugin's parameters now began "P1 Param0", "P1 Brightness", "P1
+  Param2", "P1 Timbre", where with the preset of one part it began "P1 Volume", "P1 Brightness",
+  "P1 Chorus Mode", "P1 Timbre" (seen): part 1's names change with the preset as well.
+- **A page added.** Adam chose "Add New Page" in the device's page menu, which lists it under
+  Preset Pages, above the three Device Pages (seen). At 448.0 s Bitwig sent PLUGIN DETAILS with
+  four pages, and the Roto-Control's page buttons then went from the first page to the fourth
+  three times and back to the first twice (its page messages 0 to 3, 457 s to 490 s), with no track or device
+  clicked. The first page was blank (seen), which fits a new, empty preset page put before the
+  device's pages; that order is an inference from the menu.
+- **A burst.** At 142.95 s, after the knobs had been unmapped and the plugin described again
+  (132.5 s and 141.4 s; what Adam did then was not recorded), the eight names came one at a
+  time, and before each the knobs already named were taught again, with "UnknownParam" for the
+  next: 44 messages in 3 ms. Tests 17 and 18's logs have no "UnknownParam".
+
+**A second run, half an hour later** (the relay started again; a second log of 389 lines, read
+the same way).
+
+- **Pigments.** Bitwig gave two pages. The first: "Macro 1" to "Macro 4", "Env Amp Atk", "Env
+  Amp Dec", "Env Amp Sus", "Env Amp Rel". The second, after the Roto-Control's page button
+  (71.7 s): "EnvAmpAtkCrv", "EnvAmpDecCrv", "EnvAmpRelLnk", "Env Amp Mode", "Env 2 Attack", "Env 2
+  Decay", "Env 2 Sus", "Env 2 Rel". Adam could read the three joined names on the device at
+  playing distance (seen). A name that fits is whole beside one that doesn't ("Env 2 Decay",
+  "Env 2 Sus").
+- **A second Multi** ("Breathe Intro"). With Show Remote Controls on (225.1 s), the knobs were
+  taught "P1 Heart", "P1 Scream", "P1 Wind", "P1 Reverb", and the four FX and volume names: the
+  "P1" kept. In test 18 the same four words were this Multi's own macros, so here part 1's
+  macros and the Multi's have the same names.
+- **A preset of one part after it** (which one was not recorded). At 347.717 s knobs 1 to 4
+  were sent "P1 Frequency", "P1 Time", "P1 Timbre", "P1 Mouvement", and 1 ms later "Frequency",
+  "Time", "Timbre", "Mouvement": the test for a Multi fell back as part 2's names left.
+- **The plugin's name.** The Roto-Control's menu screen read "Analog Lab V" twice, with no
+  preset's name (seen). Bitwig's device panel shows its own preset, "init" (this test's first
+  screenshot; also test 16); that Bitwig has no other name to give is an inference.
+
+**Consequences.** The page count's change works. Joined words are split and read well on the
+device. Dropping "P1" works for a preset of one part, and part 2's names told a Multi each
+time: two Multis and two presets of one part, with the names wrong for 6 ms or less at a
+change. Adam's notes from the
+session, on Show Remote Controls and new projects, are in `docs/PLUGIN-MODE-PLAN.md`, section 10.
+
+### Test 20 (2026-11-15): the extension opening Bitwig's remote controls panel
+
+**Setup.** As in test 19, the same afternoon, with three more builds of the fork, each the
+fifth build and a drafted preference, "Show remote controls when a plugin is selected" (off
+unless chosen): when the selected device is a plugin with its remote controls panel closed,
+the extension opens it, as Bitwig's API allows. Bitwig's settings showed the preference under
+the Roto-Control's ports, and Adam turned it on (seen). Each run: Bitwig started, a new
+project, Analog Lab V added, the panel not touched. Two relay logs (589 and 320 lines), read
+with test 19's script, and screenshots of Bitwig and of its controller console ("seen").
+
+- **Sixth build** (it looked when the device's name, its being a plugin, the selected track,
+  or the preference changed). The panel stayed closed (seen); at 138.2 s Bitwig described the
+  plugin with its pages off. Adam then clicked another track and this one again: the panel
+  opened (seen), and at 201.1 s the plugin was described with three pages and the knobs named.
+- **Seventh build** (the same, looking again 0.3 s and 1.5 s later). The panel stayed closed
+  (seen). But Bitwig's settings then showed the Roto-Control's ports as "None" (seen): the
+  relay had stopped at some point, and with it the extension's port. So this run shows nothing.
+- **Eighth build** (also looking when the device comes to exist and printing what it sees),
+  with the relay started again and the ports back (seen). The console showed, at one
+  millisecond: the name "Analog Lab V" and a look that found no device yet; "plugin" and
+  the same; then the device existing and a look that found it. The panel was reported open
+  20 ms later and was open (seen). At 90.0 s the plugin was described with three pages, and the
+  knobs named; the eighth was taught as "UnknownParam" and named "Reverb Vol" just after.
+
+**Consequences.** A plugin just added has its name before Bitwig counts it as existing, so
+the sixth build looked too early and never again; looking when it comes to exist is what was
+missing. The later looks found nothing to do. The draft now looks at those five changes and
+no later. A ninth build, of that, opened the panel for Pigments in a new project (seen), and
+at 17.6 s Bitwig described Pigments with two pages (a third log, 482 lines).
+
+**Two devices on one track** (the ninth build, then a tenth; a fourth log, 632 lines).
+
+- With an effect plugin (Rev OCEAN) added after Pigments and clicked, the ninth build left
+  the effect's panel closed (seen; at 256.1 s and 276.7 s it was described with its pages
+  off). An inference: going from a device with the panel open to one with it closed, Bitwig
+  reports the new device before the closed panel, so the look sees the old device's panel.
+- The tenth build also looks when a closed panel is reported within half a second of a change
+  of device and when the device's place in the chain changes. In a new project both
+  panels opened by themselves, Pigments' when added and the effect's when clicked (seen). The
+  log shows Pigments' pages 51 ms after it was first described (70.9 s); for the effect it
+  shows one page (218.040 s).
+- **A page removed** (the same run; `docs/PLUGIN-MODE-PLAN.md`, section 10, item 6). A page
+  added to Pigments: PLUGIN DETAILS with three pages (242.9 s) and the Roto-Control reached
+  the third (its page messages 0 to 2; seen). The page removed: PLUGIN DETAILS with two
+  (284.4 s) and the page buttons stopped at the second (seen), with no track clicked. Added
+  and removed once more, the same (287.5 s and 289.9 s). Bitwig's controller console opens with a keyboard
+shortcut that has to be assigned first ("Show Control Script Console", in Settings,
+Shortcuts). The tenth build is the one left in Adam's Extensions folder.
