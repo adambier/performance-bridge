@@ -1,0 +1,72 @@
+# Names fitted to the Roto-Control's 12-character name fields, one name at a time.
+# Two tab-separated columns: the name, then what it is fitted to. Lines starting with # are comments.
+# Copies of this table are in adambier/roto_control (src/bitwig/src/test/resources/name-fit-examples.tsv),
+# where the Bitwig extension's NameFit is tested against it, and in adambier/performance-bridge
+# (docs/name-fit-examples.tsv), where Performance Bridge's RotoNameFit is.
+# The first 19 rows are the examples the rules were first chosen from. The next 18 come from a review
+# of those rules and a second round of choices (2026-11-30).
+CLASSIC / MODERN	CLASSIC/MOD
+Modal 1 Friction Density	Mdl1FrctDnst
+Osc 2 Coarse Tune	Osc 2 Coarse
+FX A1 Reverb Predelay	FXA1RevPrdly
+P1 FXA Active	P1 FXAActive
+FXA Chorus Feedback	FXA ChorusFB
+Volume Envelope Sustain 4	Vol Env Sus4
+Turing 1 Flip	Turing 1Flip
+Env Amp AttackCurve	EnvAmpAtkCrv
+MapFilterMode	MapFiltMode
+ReleaseTime Env1	RelTime Env1
+FXB Compressor OutputGain	FXB Comp Out
+Env Amp Decay	Env Amp Dec
+FXA Compressor Attack	FXA Comp Atk
+Env Amp Release	Env Amp Rel
+Env 2 Release	Env 2 Rel
+Track 8 Distortion Output	Trck8DistOut
+FXA Twin Amp Output Gain	FXATwnAmpOut
+Voice7 Track3 Input	Voic7Trck3In
+Layer B Filter Env Attack	LyrBFltEnAtk
+Layer B Filter Env Decay	LyrBFltEnDec
+Layer B Filter Env Sustain	LyrBFltEnSus
+Layer B Filter Env Release	LyrBFltEnRel
+FX1 Param Eq Peak 1 Frequency	FX1 Param Eq
+FX1 Param Eq Peak 1 Gain	FX1PrmEqPek1
+FX1 Multiband Compressor Attack	FX1MltCmpAtk
+FX1 Multiband Compressor Release	FX1MltCmpRel
+Linked Filter LFO Amount	LinkdFiltLFO
+FX10 BL-20 Flanger Feedback	FX10BL-20Fln
+FX1 BL-20 Flanger Feedback	FX1BL-20FlFB
+VST_ProgramChange_10	VST PC 10
+Synchro Tracking1	SynchTrckng1
+Synchro Tracking4	SynchTrckng4
+Filter Mode Selector Switch	FltModeSlSwt
+FX1 Delay Stereo Mode	FX1DlyStMode
+Poly Mode On/Off	PlModeOn/Off
+Filter Type Classic / Modern Mode	Filt Typ Cls
+Cutoff	Cutoff
+Delay Volume	Delay Volume
+FXA Dry/Wet	FXA Dry/Wet
+LowPass fc	LowPass fc
+Reverb Volume	Reverb Vol
+P1 Brightness	P1 Bright
+Env Amp Attack	Env Amp Atk
+Filter Resonance	Filter Res
+Filter Envelope Amount	Filt Env Amt
+Oscillator Frequency	Osc Freq
+MASTER VOLUME X	MASTER VOL X
+Keyboard Velocity Sensitivity	Kbd VeloSens
+Env Amp ReleaseLink	EnvAmpRelLnk
+Osc 2 Fine Tune	Osc 2 Fine
+Osc 1 2 Detune	Osc1 2Detune
+Osc 12 Detune	Osc 12Detune
+masterTuneCoarse	masterCoarse
+Filter Cutoff kHz	Filt Cut kHz
+Env VCA Release	Env VCA Rel
+Inharmonicity	Inharmonicty
+Tape Saturation Amount	TapeStrtnAmt
+Saturation Mix	SaturatinMix
+P1 Hammer Noise	P1HammrNoise
+P1 Low Shelf Gain	P1LoShlfGain
+phaser mix depth	phsr mix dpt
+City of Demons	City ofDemns
+BCDFGHJKLMNPQRST	BCDFGHJKLMNP
+Convolution Reverb Dry/Wet	CnvRvDry/Wet

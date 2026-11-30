@@ -515,6 +515,15 @@ What test 16 suggests:
    and the names that share their 12 characters with another of their plugin go from 26,301
    to 22,540. A later step: where a cut
    leaves two names on a page the same, squeeze those two further.
+
+   **One set of rules for both** (Adam, 2026-11-30). Adam compared the fork's results with
+   `RotoNameFit`'s for 19 names and chose a result for each, then chose again for ten more after
+   a review. The fork's `NameFit` and `RotoNameFit` now follow the same rules, which drop vowels
+   and trim words before cutting, and both are tested against one table of examples. For the
+   fork, this replaces the narrower pull request above (Adam, 2026-11-15). It goes on the fork's
+   `shorten-parameter-names` branch as a second commit. The table above shows the narrower
+   rules' results, not the present ones. The rules, the names, and his choices are in
+   `docs/NAME-FIT.md`.
 2. **Stored names when Show Remote Controls is off** (`docs/ROTO-CONTROL.md`, section 8, item
    10). The cause is not found. In test 17 Bitwig did answer the stored mappings, once, in a
    state that was not identified.
@@ -567,11 +576,15 @@ What test 16 suggests:
    parameters in 89 Arturia plugins, 92% have names longer than 12 characters and 77% share
    their first 12 with another parameter of their plugin.
    - Split joined words before abbreviating ("Env Amp AttackCurve"). Small; part of item 1.
-     The table's "Env Amp Attack Curve" row was a wrong guess at that name.
+     The table's "Env Amp Attack Curve" row was a wrong guess at that name. Both
+     implementations now do this (`docs/NAME-FIT.md`, rule 1).
    - Where every name on a page starts with the same words, drop them (e.g., "FX A1 Reverb
      Predelay", "FX A1 Reverb Decay", ... to "Predelay", "Decay", ...). Needs no plugin's
      name, so it singles none out; it does need a page fitted together, which item 1 avoids.
-     A pull request of its own, later.
+     Not to be done (Adam, 2026-11-30). The dropped words say which section a knob belongs to
+     (e.g., which envelope) and Adam doesn't want to have to look at his Mac to find that out.
+     The only other place to show them is the MENU screen, whose second line must keep the
+     preset's name.
 9. **Show Remote Controls has to be on** for the names and pages above, and Bitwig starts a new
    project with it off. Adam opens a new project each time and has to remember the panel, "a
    likely point of error" (2026-11-15). Three ways out; the second has been tried (test 20):

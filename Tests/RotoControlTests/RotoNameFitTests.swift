@@ -13,18 +13,76 @@ final class RotoNameFitTests: XCTestCase {
         XCTAssertEqual(RotoNameFit.fit("F1 Resonance", to: 11), "F1 Res")
         XCTAssertEqual(RotoNameFit.fit("Filter Envelope Amount"), "Filt Env Amt")
         XCTAssertEqual(RotoNameFit.fit("Oscillator Frequency"), "Osc Freq")
-        XCTAssertEqual(RotoNameFit.fit("MASTER VOLUME X"), "MASTER Vol X")
+        // A word in capitals gets its short form in capitals (Adam, 2026-11-30).
+        XCTAssertEqual(RotoNameFit.fit("MASTER VOLUME X"), "MASTER VOL X")
     }
 
     func testThenSpacesThenVowelsThenTheEnd() {
-        XCTAssertEqual(RotoNameFit.fit("Env VCA Release"), "EnvVCAReleas")
+        XCTAssertEqual(RotoNameFit.fit("Env VCA Release"), "Env VCA Rel")
         XCTAssertEqual(RotoNameFit.fit("Inharmonicity"), "Inharmonicty")
         XCTAssertEqual(RotoNameFit.fit("Tape Saturation Amount"), "TapeStrtnAmt")
         XCTAssertEqual(RotoNameFit.fit("BCDFGHJKLMNPQRST"), "BCDFGHJKLMNP")
-        XCTAssertEqual(RotoNameFit.fit("phaser mix depth"), "phsr mx dpth")
+        // No word is shortened below 3 letters (Adam, 2026-11-30).
+        XCTAssertEqual(RotoNameFit.fit("phaser mix depth"), "phsr mix dpt")
         for name in ["Voice Send Level", "Convolution Reverb Dry/Wet", "Layer A Osc1 Volume", "Linked Filter LFO Amount"] {
             XCTAssertLessThanOrEqual(RotoNameFit.fit(name).count, 12, name)
         }
+    }
+
+    /// The table the Bitwig extension's `NameFit` is tested against too.
+    func testTheSharedExamples() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../docs/name-fit-examples.tsv").standardized
+        let rows = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+            .filter { !$0.hasPrefix("#") }.map { $0.split(separator: "\t", omittingEmptySubsequences: false) }
+        XCTAssertEqual(rows.count, 65, "rows in the table")
+        for row in rows {
+            XCTAssertEqual(row.count, 2, String(row.joined()))
+            XCTAssertEqual(RotoNameFit.fit(String(row[0])), String(row[1]), String(row[0]))
+        }
+    }
+
+    func testTheLastWordIsKeptUnlessItIsAmountOrGain() {
+        // Adam, 2026-11-30: "the Atk is the most important part"; "amount is generally fine to drop".
+        XCTAssertEqual(RotoNameFit.fit("Layer B Filter Env Attack"), "LyrBFltEnAtk")
+        XCTAssertEqual(RotoNameFit.fit("Linked Filter LFO Amount"), "LinkdFiltLFO")
+        XCTAssertEqual(RotoNameFit.fit("FXA Twin Amp Output Gain"), "FXATwnAmpOut")
+        // "Amount" is dropped and the rest fitted alone, not the rest dropped with it.
+        XCTAssertEqual(RotoNameFit.fit("Layer A Filter Env Velocity Amount"), "LyrAFlEnVelo")
+        // A word in capitals keeps 3 letters, and "Out" is kept whole (Adam, 2026-11-30).
+        XCTAssertEqual(RotoNameFit.fit("FXA Twin Amp Bright"), "FXATwnAmpBri")
+        XCTAssertEqual(RotoNameFit.fit("FXB Twin Amp Bright"), "FXBTwnAmpBri")
+        XCTAssertEqual(RotoNameFit.fit("Sample & Hold Output Level"), "Smp & HldOut")
+    }
+
+    func testStep7OnAPageSharesOnlyItsFirstForms() {
+        // A page shares the first name's 3-letter "Lyr", not step 7's "Ly" (review, 2026-11-30).
+        XCTAssertEqual(RotoNameFit.fit(["Layer B Filter Env Attack Curve", "Envelope Follower Layer"], to: [12, 12]),
+                       ["LyBFlEnAtCrv", "Env FllwrLyr"])
+    }
+
+    func testTheCutDropsWholeWordsAroundModeAndNumbers() {
+        XCTAssertEqual(RotoNameFit.fit("Track1 Point1 Mode"), "Trck1 Pnt1")
+        XCTAssertEqual(RotoNameFit.fit("Step12 Tracking14 Amount"), "Stp12")
+        // The first word is cut anyway, or nothing would be left.
+        XCTAssertEqual(RotoNameFit.fit("Voice123456789012 Level"), "Vc1234567890")
+        XCTAssertEqual(RotoNameFit.fit("Channel10 AfterTouch", to: 6), "Chnnl1")
+    }
+
+    func testTheCutNeverLeavesPartOfModeOrANumber() {
+        for name in ["Track1 Point1 Mode", "Voice10 Slot16 Mode", "Amp Voice7 Output FX10 Gain"] {
+            let fitted = RotoNameFit.fit(name)
+            XCTAssertFalse(fitted.hasSuffix("Mod"), fitted)
+            XCTAssertFalse(fitted.hasSuffix("FX1"), fitted)
+        }
+    }
+
+    func testNumbersModeAndUnderscores() {
+        XCTAssertEqual(RotoNameFit.fit("FX10 BL-20 Flanger Feedback"), "FX10BL-20Fln")
+        XCTAssertEqual(RotoNameFit.fit("Poly Mode On/Off"), "PlModeOn/Off")
+        XCTAssertEqual(RotoNameFit.fit("VST_ProgramChange_10"), "VST PC 10")
+        // A name that fits keeps its underscores.
+        XCTAssertEqual(RotoNameFit.fit("MPE_Slide_1"), "MPE_Slide_1")
     }
 
     func testANameThatFitsIsNotShortenedToMatchItsPage() {
@@ -83,6 +141,12 @@ final class RotoNameFitTests: XCTestCase {
         XCTAssertEqual(RotoNameFit.fitPreset("City of Gold"), "City of Gold")
         // A parameter's name is not joined before a lowercase word.
         XCTAssertEqual(RotoNameFit.fit("City of Demons"), "City ofDemns")
+    }
+
+    func testPresetNameWithTwoNumbersFits() {
+        // The spaces put back after a cut can't all close up between two numbers (review, 2026-11-30).
+        XCTAssertLessThanOrEqual(RotoNameFit.fitPreset("1980s 12 Warm Strings").count, 12)
+        XCTAssertLessThanOrEqual(RotoNameFit.fitPreset("1980s 12 Warm Strings", to: 11).count, 11)
     }
 
     func testPresetNameFitsAShorterField() {
