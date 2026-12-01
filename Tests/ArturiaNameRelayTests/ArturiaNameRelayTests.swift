@@ -491,14 +491,56 @@ final class ArturiaNameRelayTests: XCTestCase {
         _ = relay.fromInstrument(preset("1986 Lead Arp", "Arpeggio", id: 13, picture: 45), now: 20.016)
         XCTAssertEqual(relay.presetName, "1986 Lead Arp")
         XCTAssertEqual(relay.presetToRead?.name, "1986 Lead Arp")
+        // Another screen within 0.25 s of the same `03 0F` is not another load.
+        _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 20.1)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
 
-        // A screen browsed to later, with no `03 0F` just before it, is not a load.
+        // A screen scrolled to later, with no `03 0F` just before it, is not a load.
         _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 20.4)
         XCTAssertEqual(relay.presetName, "1986 Lead Arp")
-        // Nor is one 0.3 s after `03 0F` (as after the asking).
+        // Nor is one 0.3 s after `03 0F` (later than any load's screen).
         _ = relay.fromInstrument(loadMark, now: 30)
         _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 30.3)
         XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+    }
+
+    func testTheAskingsMarkIsNotALoad() {
+        var relay = relayWithHost()
+        _ = connectPlugin(&relay)
+        // As seen: a question, then `03 0F` with no values and the same preset's screen marked as changed.
+        XCTAssertEqual(relay.tick(now: 11.2).toInstrument, [[0xB0, 74, 28]])
+        _ = relay.fromInstrument(loadMark, now: 11.21)
+        _ = relay.fromInstrument(preset("Classic Jun Keys*"), now: 11.21)
+        _ = relay.fromInstrument(screen("Brightness", "0.220", value: 28), now: 11.22)
+        // A preset scrolled to just after it is not a load.
+        _ = relay.fromInstrument(preset("Classic Keys"), now: 11.35)
+        XCTAssertEqual(relay.presetName, "Classic Jun Keys")
+    }
+
+    func testTheUsersChangeStaysMarkedAfterTheSamePresetsScreen() {
+        var relay = relayWithHost()
+        _ = connectPlugin(&relay)
+        _ = relay.fromInstrument(value(1, 62), now: 40)
+        _ = relay.fromInstrument(loadMark, now: 40.01)
+        _ = relay.fromInstrument(preset("Classic Jun Keys*"), now: 40.02)
+        XCTAssertTrue(relay.isChangedByUser)
+    }
+
+    func testALoadKnownByItsMarkAsksOnlyWithItsOwnValues() {
+        var relay = relayWithHost()
+        _ = connectPlugin(&relay)
+        for t in stride(from: 11.2, through: 14.0, by: 0.05) { _ = relay.tick(now: t) }
+        for item in 0..<8 { _ = relay.fromInstrument(screen("N\(item)", "1", value: 0), now: 14.0) }
+        _ = relay.fromInstrument(preset("Classic Jun Keys"), now: 20)
+        _ = relay.fromInstrument(loadMark, now: 20.002)
+        for (item, real) in [(8, 92), (2, 57), (4, 104)] { _ = relay.fromInstrument(value(UInt8(item), UInt8(real)), now: 20.004) }
+        _ = relay.fromInstrument(preset("Classic Keys"), now: 20.016)
+        XCTAssertEqual(relay.presetName, "Classic Keys")
+        var asked: [[UInt8]] = []
+        for t in stride(from: 20.4, through: 26.0, by: 0.05) { asked += relay.tick(now: t).toInstrument }
+        // Only the knobs whose values this preset reported (items 2 and 4), not the last preset's.
+        XCTAssertFalse(asked.isEmpty)
+        XCTAssertEqual(Set(asked.map { $0[2] }), [57, 104])
     }
 
     func testTheExtensionsFittedNamesAreRecognized() {
