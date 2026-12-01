@@ -62,6 +62,18 @@ let relayUsage = """
         on it reach the plugin. Then add the plugin to a track (one loaded earlier stays on
         the keyboard itself: delete it and add it again).
 
+        With or without a KeyLab mk3, the relay also renames knobs by the host's own names for
+        them, on any page: "Macro 1" to "Macro 4" of Jup-8000 V, Memory V, Pure LoFi, SEM V3,
+        and Synthx V become Brightness, Timbre, Time, and Movement, as those instruments label
+        them.
+
+        With --keyboard and Pigments on the KeyLab port, it reads the loaded preset's file
+        (under /Library/Arturia/Presets/Pigments; nothing is written). It renames Pigments'
+        "Macro 1" to "Macro 4" with the preset's labels, and each effect slot's "Dry/Wet" and
+        "Bypass" with its effect (e.g., "A1 Delay Mix"). These names follow the preset as
+        saved: an effect swapped or a label changed in Pigments' window is not seen until the
+        next preset loads.
+
         Each line has the time since starting, the direction, the bytes, and the rule:
           device → host, host → device   passed on
           device → local                 left for sbdev's own MIX-mode page and handshake
@@ -70,7 +82,7 @@ let relayUsage = """
           local → device                 sent by sbdev's handshake or MIX-mode page
           dropped host, dropped device   sent nowhere
           plugin → keyboard, keyboard → plugin   passed on (with --keyboard)
-          names → device, names → plugin         a name put in, or asked for (with --keyboard)
+          names → device, names → plugin         a name put in, or asked for
         The stand-in MIX page is minimal: track names and send names only, with no levels,
         lights, or meters, and nothing happens when a MIX-mode control is moved.
 
@@ -200,20 +212,21 @@ final class RelaySession: @unchecked Sendable {
     private var local = RelayLocalOwner()
     private var device: MIDIConnection?
     private var port: VirtualMIDIPort?
-    /// With --keyboard: the names, the keyboard, and the port the plugin takes for a KeyLab.
+    /// The names; with --keyboard, also the keyboard and the port the plugin takes for a KeyLab.
     private var names: ArturiaNameRelay?
+    /// Where Pigments' preset files are read for names.
+    private let library = ArturiaLibrary(root: "/Library/Arturia", trustsUnchecked: false)
     private var keyboard: MIDIConnection?
     private var keyLabPort: VirtualMIDIPort?
     private var pluginMessages = ArturiaSysExAssembler()
 
     init(options: RelayOptions) {
         self.options = options
-        if options.keyboardName != nil {
-            var names = ArturiaNameRelay()
-            names.asksForNames = options.asks
-            names.showsPreset = options.showsPreset
-            self.names = names
-        }
+        var names = ArturiaNameRelay()
+        names.asksForNames = options.asks
+        names.showsPreset = options.showsPreset
+        names.hasKeyLabPort = options.keyLabPortName != nil
+        self.names = names
     }
 
     func connect() {
@@ -344,6 +357,28 @@ final class RelaySession: @unchecked Sendable {
         }
         names?.isInPluginMode = relay.knobMode == .plugin
         if let output = names?.fromInstrument(bytes, now: arrived.timeIntervalSince(start)) { carryOut(output) }
+        readPresetFile()
+    }
+
+    /// Reads the loaded preset's file when the name relay asks for it, and gives it what the
+    /// file says. Called with the lock held.
+    private func readPresetFile() {
+        guard let preset = names?.presetToRead else { return }
+        let values: (macros: [Int?], volume: Int?) = names?.presetValues ?? ([nil, nil, nil, nil], nil)
+        // The mk3's format sends the name whole (docs/ARTURIA.md, section 4).
+        let candidates = library.presets(instrument: preset.instrument, sentName: preset.name, nameIsWhole: true).map(\.preset)
+        let labels = ArturiaPresetMatch.macroLabels(among: candidates, name: preset.name, kind: preset.kind,
+                                                    macroValues: values.macros, volume: values.volume, nameIsWhole: true)
+        let effects = ArturiaPresetMatch.choice(among: candidates, name: preset.name, kind: preset.kind, macroValues: values.macros,
+                                                volume: values.volume, nameIsWhole: true, by: ArturiaEffects.pigmentsEffects) ?? nil
+        let labelWords = labels.map { "macro labels " + $0.map { $0 ?? "-" }.joined(separator: ", ") } ?? "no macro labels"
+        var effectWords = "no effects"
+        if let effects {
+            let slots: [String] = effects.keys.sorted().map { slot in "\(slot): \(effects[slot] ?? 0)" }
+            effectWords = "effects " + slots.joined(separator: ", ")
+        }
+        log("   files: \(labelWords); \(effectWords); from \(candidates.count) preset file\(candidates.count == 1 ? "" : "s") named \"\(preset.name)\"")
+        if let output = names?.setPresetFile(preset, macroLabels: labels, effects: effects) { carryOut(output) }
     }
 
     /// Calls the name relay's `tick` every 50 ms, on a thread of its own, until the program exits.
@@ -363,6 +398,7 @@ final class RelaySession: @unchecked Sendable {
         defer { lock.unlock() }
         names?.isInPluginMode = relay.knobMode == .plugin
         if let output = names?.tick(now: Date().timeIntervalSince(start)) { carryOut(output) }
+        readPresetFile()
     }
 
     /// Sends the local owner's messages to the device, printing each. Called with the lock held.
@@ -399,7 +435,7 @@ final class RelaySession: @unchecked Sendable {
             + (relay.firmwareVersionReply == nil ? ", firmware version not known" : "")
             + (names.map { names in
                 let plugin = !names.isConnected ? "no plugin has connected to the KeyLab port"
-                    : (names.isAnalogLab ? "Analog Lab V" : "a plugin that is not Analog Lab V") + " is on the KeyLab port"
+                    : (names.isAnalogLab ? "Analog Lab V" : names.instrument ?? "a plugin that is not Analog Lab V") + " is on the KeyLab port"
                     + (names.presetName.map { ", preset \"\($0)\"" } ?? "")
                 return "; \(plugin); host's plugin \(names.selectedPluginName.map { "\"\($0)\"" } ?? "none"); names \(names.isActive ? "on" : "off")"
             } ?? "")

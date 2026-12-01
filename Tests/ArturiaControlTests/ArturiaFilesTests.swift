@@ -13,8 +13,10 @@ final class ArturiaFilesTests: XCTestCase {
 
     /// A made-up preset file.
     private func preset(name: String, subtype: String? = nil, type: String? = "Keys", labels: [String],
-                        values: [Double] = [0, 0, 0, 0], volume: Double? = nil, padded: Bool = true) -> [UInt8] {
+                        values: [Double] = [0, 0, 0, 0], volume: Double? = nil, padded: Bool = true,
+                        labelKey: (Int) -> String = { "Macro\($0)_Name" }, version: String? = nil, effects: [Double] = []) -> [UInt8] {
         var bytes = Array("22 serialization::archive 10 0 7 0 7 ".utf8) + string(name) + Array(" 4 Bank 0 ".utf8)
+        if let version { bytes += Array("23 A made-up description 1639054181 ".utf8) + string(version) + Array(" ".utf8) }
         bytes += Array("18 OriginalPresetName ".utf8) + string(name)
         if let subtype { bytes += Array(" 7 Subtype ".utf8) + string(subtype) }
         if let type { bytes += Array(" 4 Type ".utf8) + string(type) }
@@ -22,8 +24,9 @@ final class ArturiaFilesTests: XCTestCase {
         for (index, value) in values.enumerated() { bytes += Array(" 6 Macro\(index + 1) \(value)".utf8) }
         if let volume { bytes += Array(" 12 MasterVolume \(volume)".utf8) }
         for (index, label) in labels.enumerated() {
-            bytes += Array(" 11 Macro\(index + 1)_Name ".utf8) + string(label, paddedTo: padded ? 16 : nil)
+            bytes += Array(" ".utf8) + string(labelKey(index + 1)) + Array(" ".utf8) + string(label, paddedTo: padded ? 16 : nil)
         }
+        for (index, value) in effects.enumerated() { bytes += Array(" ".utf8) + string("FX\(index + 1)_ModuleType") + Array(" \(value)".utf8) }
         return bytes + Array(" 11 MicroTuning 0\n".utf8)
     }
 
@@ -131,5 +134,51 @@ final class ArturiaFilesTests: XCTestCase {
                        [16: "Resonance", 17: "Main Volume", 74: "Macro 1", 93: "Cutoff"])
         XCTAssertEqual(ArturiaParameterFiles.names(midiConfigurations: "", parameterNames: names), [:])
         XCTAssertEqual(ArturiaParameterFiles.displayNames(inParameterNames: "<rootnode/>"), [])
+    }
+
+    func testTheOtherLabelSpellingsEffectsAndVersion() {
+        let cz = ArturiaPresetFile(bytes: preset(name: "Motor", labels: ["Timbre", "Time"], labelKey: { "Macro\($0)Name" }))
+        XCTAssertEqual(cz?.macroLabels, ["Timbre", "Time", nil, nil])
+        let dx = ArturiaPresetFile(bytes: preset(name: "Slap", labels: ["Cutoff"], labelKey: { "Macro \($0) Name" }))
+        XCTAssertEqual(dx?.macroLabels, ["Cutoff", nil, nil, nil])
+        let file = ArturiaPresetFile(bytes: preset(name: "Glass", labels: [], version: "7.0.1.6772",
+                                                   effects: [13.0 / 23, 15.0 / 23, 0, 0, 0, 0, 8.0 / 23, 1.0 / 23, 0]))
+        XCTAssertEqual(file?.savedVersion, "7.0.1.6772")
+        XCTAssertEqual(file?.effectSlots.count, 9)
+        XCTAssertEqual(file.flatMap(ArturiaEffects.pigmentsEffects), [1: 13, 2: 15, 3: 0, 4: 0, 5: 0, 6: 0, 7: 8, 8: 1, 9: 0])
+        XCTAssertNil(ArturiaPresetFile(bytes: preset(name: "Old", labels: []))?.savedVersion)
+    }
+
+    func testPigmentsEffectCountsByVersion() {
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "1.2.0.574"), 13)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "1.90.1.65535"), 14)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "3.2.0.1778"), 18)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "3.2.2.1594"), 19)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "3.8.1.2824"), 21)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "6.1.1.6031"), 22, "6.1 comes before 6.80")
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "6.80.2.5886"), 23)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "7.0.1.6772"), 23)
+        XCTAssertNil(ArturiaEffects.pigmentsEffectCount(version: nil))
+        XCTAssertNil(ArturiaEffects.pigmentsEffectCount(version: "7.x"))
+        // A file saved by 6.0 counts in 22nds; a value that is not a whole number of them gives nothing.
+        let old = ArturiaPresetFile(name: "Hanging Threads", kind: "", macroLabels: [], effectSlots: [1: 13.0 / 22, 7: 8.0 / 22],
+                                    savedVersion: "6.0.3.6106")
+        XCTAssertEqual(ArturiaEffects.pigmentsEffects(in: old), [1: 13, 7: 8])
+        var odd = old
+        odd.effectSlots[2] = 0.125
+        XCTAssertNil(ArturiaEffects.pigmentsEffects(in: odd))
+    }
+
+    func testChoosingEffectsAsLabelsAreChosen() {
+        let first = ArturiaPresetFile(name: "Welcome", kind: "Template", macroLabels: ["Timbre"], effectSlots: [1: 8.0 / 23],
+                                      savedVersion: "7.0.0.6700")
+        var second = first
+        second.kind = "Pad"
+        second.effectSlots = [1: 1.0 / 23]
+        let both = [first, second]
+        // The labels agree; the effects need the type.
+        XCTAssertEqual(ArturiaPresetMatch.macroLabels(among: both, name: "Welcome", kind: ""), ["Timbre"])
+        XCTAssertNil(ArturiaPresetMatch.choice(among: both, name: "Welcome", kind: "", by: ArturiaEffects.pigmentsEffects))
+        XCTAssertEqual(ArturiaPresetMatch.choice(among: both, name: "Welcome", kind: "Pad", by: ArturiaEffects.pigmentsEffects), [1: 1])
     }
 }

@@ -276,8 +276,8 @@ it knows which control changes were its own questions (test 15).
 
 Read on Adam's Mac on 2026-11-14, read-only.[^files-3] `ArturiaParameterFiles`, `ArturiaPresetFile`,
 and `ArturiaPresetMatch` (in `Sources/ArturiaControl/`) read them, and `sbdev arturia-files` prints
-what they give. Used so far only by `sbdev arturia`, for Pigments; on the device the names showed
-before any knob was turned, for four presets (test 9).[^test-9]
+what they give. Used by `sbdev arturia` and `sbdev relay`, for Pigments; with `sbdev arturia` on
+the device, the names showed before any knob was turned, for four presets (test 9).[^test-9]
 
 **A control's parameter.** An instrument's `resources/plugin.prefmidi.xml` has a "KeyLab" set of
 assignments, each a control change number and a parameter number, and its
@@ -303,7 +303,27 @@ followed by its value. It holds the preset's name, a "Subtype" or "Type", the fo
 `Macro1_Name` to `Macro4_Name` (padded with 0 bytes in some instruments' files, empty where the
 preset keeps the default), and, in Pigments' files, the macros' values and the master volume.
 One file from each of nine other instruments had the labels the same way; MiniFreak V's had
-none.
+none. CZ V's files name the labels `Macro1Name` and DX7 V's `Macro 1 Name` (read 2026-11-30, in
+all their factory presets).
+
+**A preset's effects.** Read on 2026-11-30 in all 9,392 of Pigments' factory presets. Pigments'
+nine effect slots (bus A's three, bus B's three, and the aux bus's three, in that order) are the
+parameters `FX1_ModuleType` to `FX9_ModuleType`. Each is the slot's effect's number divided by
+the number of effects the version that saved the file knew, and 0 for an empty slot. That number
+rose from 13, in files saved before version 1.90, to 23, in files saved by 6.80 and later. The
+file gives the version after a 9- or 10-digit number near its start. In files of every version,
+each number points to the same effect, judged by which effect's own settings differ from their
+usual values when a slot holds it.
+
+`ArturiaEffects` has the numbers and the names Pigments' window gives them. Eight were seen in the window, in three presets (1 Reverb, 2 Param EQ, 6
+Chorus, 8 Delay, 12 Bitcrusher, 13 Compressor, 15 Pitch Shift Delay, and 19 Distortion); the
+others follow the order of Pigments' host parameters. Numbers 3, 4, and 5 appear almost only in
+files saved before version 3.2 and are left unnamed: Pigments 7.0.1 has been observed to show a
+slot holding 5 as a distortion.
+
+A host is not told which effect a slot holds. Its parameters "FX
+A1 Dry/Wet" and "FX A1 Bypass" have the same names whatever the slot holds, and `sbdev relay`
+renames them from the loaded preset's file.
 
 An instrument's text gives the preset's name cut to 15 characters ("Hang Me Some Me" for "Hang
 Me Some Melodies") and, as its third field, the preset's subtype (three Pigments presets) or

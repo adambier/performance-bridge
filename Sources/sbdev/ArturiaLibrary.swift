@@ -89,8 +89,9 @@ let arturiaFilesUsage = """
     Usage: sbdev arturia-files [--library PATH] INSTRUMENT [PRESET [TYPE]]
         Prints what `sbdev arturia` would read from an instrument's files, with no MIDI: the
         parameter names of its "KeyLab" MIDI configuration, and, with PRESET (the preset's name
-        as the instrument sends it: at most 15 characters), each preset file of that name and
-        the macro labels chosen, by TYPE too if given. Reads any instrument's files; nothing is
+        as the instrument sends it: at most 15 characters), each preset file of that name (for
+        Pigments, with the version that saved it and its effects) and the macro labels chosen,
+        by TYPE too if given. Reads any instrument's files; nothing is
         written. For example: sbdev arturia-files Pigments "Hang Me Some Me" Bells
     """
 
@@ -121,6 +122,15 @@ func arturiaFiles(_ arguments: ArraySlice<String>) -> Never {
         for (file, preset) in library.presets(instrument: instrument, sentName: words[1]) {
             let labels = preset.macroLabels.map { $0.map { "\"\($0)\"" } ?? "-" }.joined(separator: ", ")
             print("\(file.path)\n  \"\(preset.name)\", type \"\(preset.kind)\", macro labels \(labels)")
+            guard instrument == "Pigments" else { continue }
+            let effects = ArturiaEffects.pigmentsEffects(in: preset).map { found in
+                found.keys.sorted().map { slot -> String in
+                    let number = found[slot] ?? 0
+                    let name = number == 0 ? "empty" : ArturiaEffects.pigmentsNames[number] ?? "effect \(number), no name"
+                    return "\(ArturiaEffects.pigmentsSlots[slot - 1]) \(name)"
+                }.joined(separator: ", ")
+            } ?? "not read"
+            print("  saved by \(preset.savedVersion ?? "a version not found"); effects: \(effects)")
         }
         let found = library.macroLabels(instrument: instrument, preset: words[1], kind: kind, macroValues: [nil, nil, nil, nil], volume: nil)
         let chosen = found.labels.map { $0.map { $0 ?? "-" }.joined(separator: ", ") } ?? "none (no file, or files that differ)"

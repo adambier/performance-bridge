@@ -13,6 +13,9 @@ public enum ArturiaMk3Message: Equatable, Sendable {
     public static let analogLabID = 1
     /// The id the instruments' messages carry (Pigments; the shared profile file).
     public static let instrumentID = 13
+    /// The instruments by the number in their preset screen (`preset`'s `picture`), each seen in
+    /// one preset: the format does not name the instrument otherwise.
+    public static let instrumentsByPicture: [Int: String] = [45: "Pigments", 22: "Augmented VOICES", 59: "Memory"]
 
     /// Connect (`05 01`) or disconnect (`05 00`).
     case connect(Bool, id: Int)

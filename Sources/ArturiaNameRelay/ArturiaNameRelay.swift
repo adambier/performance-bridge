@@ -35,6 +35,21 @@ public struct ArturiaNameRelayOutput: Equatable, Sendable {
     }
 }
 
+/// A preset whose file the caller is to read for names (`ArturiaNameRelay.presetToRead`): the
+/// instrument, and the preset's name and type as the instrument sent them.
+public struct ArturiaNameRelayPreset: Equatable, Sendable {
+    public var instrument: String
+    public var name: String
+    public var kind: String
+
+    /// Makes a preset's description.
+    public init(instrument: String, name: String, kind: String) {
+        self.instrument = instrument
+        self.name = name
+        self.kind = kind
+    }
+}
+
 /// Follows two streams: what an Arturia plugin sends a KeyLab mk3 (the preset's name, each
 /// knob's value, and a control's name after a control change), and what a DAW's Roto-Control
 /// extension sends the device (its plugins, the one selected, and its eight macro
@@ -44,6 +59,13 @@ public struct ArturiaNameRelayOutput: Equatable, Sendable {
 ///
 /// It is pure: no I/O and no clock. The caller passes the plugin's bytes on to a real keyboard
 /// itself, sends what the relay returns, and calls `tick` a few times a second.
+///
+/// For other Arturia plugins it renames the host's parameters by their names, on any page:
+/// "Macro 1" to "Macro 4" of five instruments whose labels are the same in every preset, with
+/// those labels, and, for Pigments on the KeyLab connection, its macros and its effect slots'
+/// "Dry/Wet" and "Bypass" with the labels and effects in the loaded preset's file, which the
+/// caller reads (`presetToRead`, `setPresetFile`). These names follow the preset as saved: an
+/// effect swapped or a label changed in the plugin's window is not seen.
 ///
 /// Limits, all from what has been seen and not more:
 /// - Only Analog Lab V, and only the extension's first page, whose eight parameters were in
@@ -68,12 +90,25 @@ public struct ArturiaNameRelay: Sendable {
     public var asksForNames = true
     /// Whether to send the preset's name as the current track's name.
     public var showsPreset = true
+    /// Whether the caller has published a KeyLab port for the plugin. Without one, nothing is said
+    /// of a plugin that has not connected to it.
+    public var hasKeyLabPort = true
     /// Whether the device is in PLUGIN mode. Set by the caller; nothing is sent to the device,
     /// and nothing is asked, while it is false.
     public var isInPluginMode = false
 
     /// How a host's plugin name has to begin for the names to be put in.
     public static let pluginNamePrefix = "Analog Lab"
+    /// The instruments whose macros, "Macro 1" to "Macro 4" (or "Macro1" to "Macro4") to a host,
+    /// are named alike in every preset, by the start of the host's name for the plugin. Their
+    /// factory presets' labels are `standardMacroLabels` or empty (read 2026-11-30), and Memory V's
+    /// window has been observed to show those four for a preset whose labels are empty.
+    public static let fixedLabelInstruments = ["Jup-8000 V", "Memory V", "Pure LoFi", "SEM V3", "Synthx V"]
+    /// The labels of `fixedLabelInstruments`' macros.
+    public static let standardMacroLabels = ["Brightness", "Timbre", "Time", "Movement"]
+    /// The instruments whose preset files are read for names: those whose files' meaning has
+    /// been checked against the instrument (docs/ARTURIA.md, section 4).
+    public static let presetFileInstruments: Set<String> = ["Pigments"]
     /// How long after the plugin's last value or preset message the asking starts. A load's
     /// values and its preset screen came within 35 ms of each other (docs/ARTURIA.md, test 15).
     public static let askDelaySeconds: TimeInterval = 0.3
@@ -93,6 +128,15 @@ public struct ArturiaNameRelay: Sendable {
     public private(set) var isConnected = false
     /// Whether the connected plugin is Analog Lab V, by the id in its messages.
     public private(set) var isAnalogLab = false
+    /// The connected plugin's instrument, by the number in its preset screen
+    /// (`ArturiaMk3Message.instrumentsByPicture`); `nil` for Analog Lab V, whose number is its
+    /// preset's instrument's, and until a preset screen has come.
+    public private(set) var instrument: String?
+    /// Names for the host's parameters from the loaded preset's file, by the host's name for
+    /// each as the device may get it: whole, cut to 12 characters, or fitted to them.
+    private var fileNames: [String: String] = [:]
+    /// The preset whose file the caller has read.
+    private var readPreset: ArturiaNameRelayPreset?
     /// The name of the preset the plugin has loaded. Not one only scrolled to: the plugin sends
     /// a preset screen for each preset the keyboard's encoder passes, and loads none of them
     /// until the encoder is pressed (seen 2026-11-15). A load is known by `03 0F` and the burst
@@ -190,12 +234,15 @@ public struct ArturiaNameRelay: Sendable {
     /// The item of the plugin behind a slot of the host's first page: the keyboard's order.
     private func item(forSlot slot: Int) -> Int? { (0..<8).contains(slot) ? slot : nil }
 
-    /// The names to show for the eight slots: the plugin's where it has sent one, fitted to the
-    /// device's 12 characters as a set; otherwise the host's, untouched.
+    /// The names to show for the eight slots: the plugin's where it has sent one, or a name for
+    /// the host's (`hostRenames`), fitted to the device's 12 characters as a set; otherwise the
+    /// host's, untouched.
     private var wantedNames: [String?] {
+        let renames = isActive ? [:] : hostRenames
         let own: [String?] = (0..<8).map { slot in
-            guard isActive, let known = slots[slot], !known.name.isEmpty, let item = item(forSlot: slot) else { return nil }
-            return names[item]
+            guard let known = slots[slot], !known.name.isEmpty else { return nil }
+            if isActive { return item(forSlot: slot).flatMap { names[$0] } }
+            return renames[known.name]
         }
         let limit = RotoSysEx.nameFieldLength - 1
         let fitted = RotoNameFit.fit(own.map { $0 ?? "" }, to: [Int](repeating: limit, count: 8))
@@ -226,6 +273,78 @@ public struct ArturiaNameRelay: Sendable {
             output.notes.append("preset \"\(presetName ?? "")\" sent as the track's name, \"\(shownPreset)\"")
         }
         return output
+    }
+
+    /// Names for the host's parameter names, for the plugin the host has selected: the standard
+    /// labels for an instrument in `fixedLabelInstruments`, or those read from the loaded
+    /// preset's file when the host's plugin is the one on the KeyLab connection.
+    private var hostRenames: [String: String] {
+        guard isInPluginMode, let plugin = selectedPluginName else { return [:] }
+        if Self.fixedLabelInstruments.contains(where: { plugin.hasPrefix($0) }) {
+            var names: [String: String] = [:]
+            for (index, label) in Self.standardMacroLabels.enumerated() {
+                names["Macro \(index + 1)"] = label
+                names["Macro\(index + 1)"] = label
+            }
+            return names
+        }
+        if isConnected, !isAnalogLab, let instrument, plugin.hasPrefix(instrument) { return fileNames }
+        return [:]
+    }
+
+    /// The loaded preset, for the caller to read its file and pass what it says to
+    /// `setPresetFile`: once a preset's screen has come, for an instrument in
+    /// `presetFileInstruments`, and only until its file has been read.
+    public var presetToRead: ArturiaNameRelayPreset? {
+        guard isConnected, !isAnalogLab, let instrument, Self.presetFileInstruments.contains(instrument),
+              let name = presetName, hasPresetSinceConnect, loading == nil else { return nil }
+        let preset = ArturiaNameRelayPreset(instrument: instrument, name: name, kind: presetKind ?? "")
+        return preset == readPreset ? nil : preset
+    }
+
+    /// The macros' values (0–127) and the volume's as the plugin last reported them, for choosing
+    /// among preset files of one name (`ArturiaPresetMatch`).
+    public var presetValues: (macros: [Int?], volume: Int?) {
+        func value(_ controller: Int) -> Int? { profile.item(forController: controller).flatMap { values[$0] } }
+        return ([74, 71, 76, 77].map(value), value(17))
+    }
+
+    /// What the loaded preset's file says: its four macro labels, and each effect slot's number
+    /// (`ArturiaEffects`), `nil` where no file was chosen. For Pigments, a label renames
+    /// "Macro 1" to "Macro 4", and an effect renames its slot's "FX A1 Dry/Wet" and "FX A1 Bypass"
+    /// (e.g., "A1 Delay Mix"); an empty label or slot, or an effect with no known name, leaves the
+    /// host's name.
+    public mutating func setPresetFile(_ preset: ArturiaNameRelayPreset, macroLabels: [String?]?, effects: [Int: Int]?) -> ArturiaNameRelayOutput {
+        readPreset = preset
+        var found: [String: String] = [:]
+        if preset.instrument == "Pigments" {
+            for (index, label) in (macroLabels ?? []).prefix(4).enumerated() {
+                guard let label, !label.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                found["Macro \(index + 1)"] = label
+            }
+            for (slot, number) in effects ?? [:] where (1...ArturiaEffects.pigmentsSlots.count).contains(slot) {
+                guard let effect = ArturiaEffects.pigmentsNames[number] else { continue }
+                let tag = ArturiaEffects.pigmentsSlots[slot - 1]
+                found["FX \(tag) Dry/Wet"] = "\(tag) \(effect) Mix"
+                found["FX \(tag) Bypass"] = "\(tag) \(effect) Bypass"
+            }
+        }
+        fileNames = Self.receivedForms(of: found)
+        return refresh()
+    }
+
+    /// A table of names by the host's names, with each host name also as the device may get it
+    /// when it is longer than 12 characters: cut, as Melbourne Instruments' extension has been
+    /// observed to cut names, or fitted, as Adam's changes to it fit them (`RotoNameFit`'s rules).
+    static func receivedForms(of table: [String: String]) -> [String: String] {
+        let limit = RotoSysEx.nameFieldLength - 1
+        var forms = table
+        for (name, wanted) in table where name.count > limit {
+            for form in [String(name.prefix(limit)), RotoNameFit.fit(name, to: limit)] where forms[form] == nil {
+                forms[form] = wanted
+            }
+        }
+        return forms
     }
 
     /// The loaded preset's name as the device shows it: fitted to its 12 characters, with an
@@ -374,7 +493,8 @@ public struct ArturiaNameRelay: Sendable {
                 lastReport = now
             case .other(let bytes)? where bytes.count == 15 && Array(bytes[8..<10]) == [0x03, 0x0F]:
                 lastLoadMark = now
-            case .preset(let name, _, let kind, _, _)?:
+            case .preset(let name, _, let kind, let picture, _)?:
+                if !isAnalogLab, let picture, let known = ArturiaMk3Message.instrumentsByPicture[picture] { instrument = known }
                 if loading != nil {
                     loaded(name: name, kind: kind)
                 } else if !hasPresetSinceConnect, browsed == nil, presetName == nil || (presetName == name && presetKind == kind) {
@@ -434,6 +554,7 @@ public struct ArturiaNameRelay: Sendable {
         hasPresetSinceConnect = true
         isChangedByUser = false
         if isAnother {
+            fileNames = [:]
             names = [:]
             asked = []
             unanswered = []
@@ -445,6 +566,9 @@ public struct ArturiaNameRelay: Sendable {
     private mutating func forgetPlugin() {
         isConnected = false
         isAnalogLab = false
+        instrument = nil
+        fileNames = [:]
+        readPreset = nil
         presetName = nil
         presetKind = nil
         browsed = nil
@@ -487,7 +611,7 @@ public struct ArturiaNameRelay: Sendable {
     public mutating func tick(now: TimeInterval) -> ArturiaNameRelayOutput {
         var output = refresh()
         // Says so when the host's plugin has stayed unconnected.
-        if isInPluginMode, !isConnected, let selected = selectedPlugin, let name = pluginNames[selected],
+        if hasKeyLabPort, isInPluginMode, !isConnected, let selected = selectedPlugin, let name = pluginNames[selected],
            name.hasPrefix(Self.pluginNamePrefix) {
             let since = unconnectedSince ?? now
             unconnectedSince = since

@@ -46,7 +46,8 @@ enum ArturiaBytes {
 /// The files are a text serialization in which a string is its length, a space, and its bytes,
 /// and a parameter is its name as such a string followed by its value (read in Pigments' and nine
 /// other instruments' factory presets; not published by Arturia). A macro's label is the string
-/// named `Macro1_Name` (to 4), which some instruments pad with 0 bytes.
+/// named `Macro1_Name` (to 4), which some instruments pad with 0 bytes; CZ V's files name it
+/// `Macro1Name` and DX7 V's `Macro 1 Name` (read 2026-11-30).
 public struct ArturiaPresetFile: Equatable, Sendable {
     /// The preset's name.
     public var name: String
@@ -60,15 +61,28 @@ public struct ArturiaPresetFile: Equatable, Sendable {
     public var macroValues: [Double?]
     /// The parameter `MasterVolume`, 0–1, if the file has it.
     public var masterVolume: Double?
+    /// The value of each effect slot's `FX<n>_ModuleType`, by slot (from 1), where the file has
+    /// one: the slot's effect as a fraction of the number of effects the saving version knew, 0
+    /// for an empty slot (`ArturiaEffects`).
+    public var effectSlots: [Int: Double]
+    /// The version of the instrument that saved the file (e.g., "7.0.1.6772"), if found: the
+    /// string after a 9- or 10-digit number near the file's start (read in every factory preset
+    /// of ten instruments, 2026-11-30).
+    public var savedVersion: String?
+
+    /// The most effect slots read: Pure SUB's files have 12 (read 2026-11-30).
+    public static let maxEffectSlots = 12
 
     /// Makes a preset description.
     public init(name: String, kind: String, macroLabels: [String?], macroValues: [Double?] = [nil, nil, nil, nil],
-                masterVolume: Double? = nil) {
+                masterVolume: Double? = nil, effectSlots: [Int: Double] = [:], savedVersion: String? = nil) {
         self.name = name
         self.kind = kind
         self.macroLabels = macroLabels
         self.macroValues = macroValues
         self.masterVolume = masterVolume
+        self.effectSlots = effectSlots
+        self.savedVersion = savedVersion
     }
 
     /// Reads a preset file's bytes. `nil` if they don't begin as these files do.
@@ -84,9 +98,33 @@ public struct ArturiaPresetFile: Equatable, Sendable {
         guard let name = Self.string(in: bytes, at: index) else { return nil }
         self.name = name
         kind = Self.string(named: "Subtype", in: bytes) ?? Self.string(named: "Type", in: bytes) ?? ""
-        macroLabels = (1...4).map { Self.string(named: "Macro\($0)_Name", in: bytes) }
+        macroLabels = (1...4).map { number in
+            ["Macro\(number)_Name", "Macro\(number)Name", "Macro \(number) Name"].lazy
+                .compactMap { Self.string(named: $0, in: bytes) }.first
+        }
         macroValues = (1...4).map { Self.number(named: "Macro\($0)", in: bytes) }
         masterVolume = Self.number(named: "MasterVolume", in: bytes)
+        var slots: [Int: Double] = [:]
+        for slot in 1...Self.maxEffectSlots {
+            if let value = Self.number(named: "FX\(slot)_ModuleType", in: bytes) { slots[slot] = value }
+        }
+        effectSlots = slots
+        savedVersion = Self.version(in: bytes)
+    }
+
+    /// The saving version: in the files read, the preset's description is followed by a 9- or
+    /// 10-digit number (a time, by its size) and then the version as a string.
+    private static func version(in bytes: [UInt8]) -> String? {
+        let words = String(decoding: bytes.prefix(6000), as: UTF8.self).split(separator: " ", omittingEmptySubsequences: false)
+        func isNumber(_ word: Substring) -> Bool { !word.isEmpty && word.allSatisfy { $0.isASCII && $0.isNumber } }
+        guard words.count >= 3 else { return nil }
+        for index in 0..<(words.count - 2) {
+            let stamp = words[index], length = words[index + 1], version = words[index + 2]
+            guard (9...10).contains(stamp.count), isNumber(stamp), isNumber(length), Int(length) == version.count else { continue }
+            let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+            if (3...4).contains(parts.count), parts.allSatisfy(isNumber) { return String(version) }
+        }
+        return nil
     }
 
     /// The string at `index`: a length, a space, and that many bytes, cut at the first 0 byte.
@@ -142,13 +180,22 @@ public enum ArturiaPresetMatch {
     public static func macroLabels(among candidates: [ArturiaPresetFile], name: String, kind: String,
                                    macroValues: [Int?] = [nil, nil, nil, nil], volume: Int? = nil,
                                    nameIsWhole: Bool = false) -> [String?]? {
+        choice(among: candidates, name: name, kind: kind, macroValues: macroValues, volume: volume,
+               nameIsWhole: nameIsWhole, by: \.macroLabels)
+    }
+
+    /// What the loaded preset's file says by `key` (e.g., its effects), chosen as `macroLabels`
+    /// chooses the labels: `nil` if no file matches or the matches that remain differ by `key`.
+    public static func choice<Key: Equatable>(among candidates: [ArturiaPresetFile], name: String, kind: String,
+                                              macroValues: [Int?] = [nil, nil, nil, nil], volume: Int? = nil,
+                                              nameIsWhole: Bool = false, by key: (ArturiaPresetFile) -> Key) -> Key? {
         var matches = candidates.filter { Self.name($0.name, matchesSent: name, isWhole: nameIsWhole) }
         guard !matches.isEmpty else { return nil }
-        if let labels = agreed(matches) { return labels }
+        if let found = agreed(matches, by: key) { return found }
         if !kind.isEmpty {
             let ofKind = matches.filter { $0.kind == kind }
             if !ofKind.isEmpty { matches = ofKind }
-            if let labels = agreed(matches) { return labels }
+            if let found = agreed(matches, by: key) { return found }
         }
         guard macroValues.contains(where: { $0 != nil }) || volume != nil else { return nil }
         // A reported value has been observed to differ by 1 from the file's value × 127, rounded.
@@ -160,13 +207,13 @@ public enum ArturiaPresetMatch {
         matches = matches.filter { preset in
             zip(preset.macroValues, macroValues).allSatisfy { near($0, $1, 1.5) } && near(preset.masterVolume, volume, 2.5)
         }
-        return agreed(matches)
+        return agreed(matches, by: key)
     }
 
-    /// The labels all of `presets` share, or `nil` if there are none or they differ.
-    private static func agreed(_ presets: [ArturiaPresetFile]) -> [String?]? {
-        guard let first = presets.first, presets.allSatisfy({ $0.macroLabels == first.macroLabels }) else { return nil }
-        return first.macroLabels
+    /// What all of `presets` share by `key`, or `nil` if there are none or they differ.
+    private static func agreed<Key: Equatable>(_ presets: [ArturiaPresetFile], by key: (ArturiaPresetFile) -> Key) -> Key? {
+        guard let first = presets.first.map(key), presets.allSatisfy({ key($0) == first }) else { return nil }
+        return first
     }
 }
 

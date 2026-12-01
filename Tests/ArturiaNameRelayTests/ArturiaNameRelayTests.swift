@@ -11,9 +11,9 @@ final class ArturiaNameRelayTests: XCTestCase {
     private func value(_ item: UInt8, _ value: UInt8, id: UInt8 = 1) -> [UInt8] {
         ArturiaMk3Message.knobValue(item: Int(item), value: Int(value), id: Int(id))
     }
-    private func preset(_ name: String, _ kind: String = "Classic Synth Keys", id: UInt8 = 1) -> [UInt8] {
+    private func preset(_ name: String, _ kind: String = "Classic Synth Keys", id: UInt8 = 1, picture: UInt8 = 34) -> [UInt8] {
         [0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x00, id, 0x04, 0x10, 0x00] + Array(name.utf8) + [0x00, 0x01, 0x00, 0x00, 0x03]
-            + Array(kind.utf8) + [0x00, 0x04, 0x00, 0x00, 0x05, 0x7F, 0x7F, 0x7F, 0x00, 0x06, 34, 0x00, 0xF7]
+            + Array(kind.utf8) + [0x00, 0x04, 0x00, 0x00, 0x05, 0x7F, 0x7F, 0x7F, 0x00, 0x06, picture, 0x00, 0xF7]
     }
     private func screen(_ name: String, _ valueText: String, value: UInt8, id: UInt8 = 1) -> [UInt8] {
         [0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x00, id, 0x04, 0x1C, 0x00] + Array(valueText.utf8) + [0x00, 0x01]
@@ -37,13 +37,13 @@ final class ArturiaNameRelayTests: XCTestCase {
     private let hostNames = ["Brightness", "Timbre", "Time", "Movement", "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volume"]
 
     /// A relay in PLUGIN mode whose host has selected Analog Lab V and described its first page.
-    private func relayWithHost(pluginName: String = "Analog Lab V", page: Int = 0) -> ArturiaNameRelay {
+    private func relayWithHost(pluginName: String = "Analog Lab V", page: Int = 0, names: [String]? = nil) -> ArturiaNameRelay {
         var relay = ArturiaNameRelay()
         relay.isInPluginMode = true
         _ = relay.fromHost(RotoOutgoing.pluginCount(1).bytes, now: 0)
         _ = relay.fromHost(plugin(0, pluginName), now: 0)
         _ = relay.fromHost(select(0, page: page), now: 0)
-        for (offset, name) in hostNames.enumerated() {
+        for (offset, name) in (names ?? hostNames).enumerated() {
             _ = relay.fromHost(learn(offset + 1, ""), now: 0)
             _ = relay.fromHost(mapped(offset + 1, name), now: 0)
             _ = relay.fromHost(learn(offset + 1, name), now: 0)
@@ -380,5 +380,82 @@ final class ArturiaNameRelayTests: XCTestCase {
         relay.isInPluginMode = false
         XCTAssertEqual(connectPlugin(&relay).toDevice, [])
         XCTAssertEqual(relay.tick(now: 12).toInstrument, [])
+    }
+
+    // MARK: Names by the host's own names
+
+    func testTheFiveInstrumentsMacrosGetTheirLabelsWithNoKeyLabPort() {
+        var relay = ArturiaNameRelay()
+        relay.hasKeyLabPort = false
+        relay.isInPluginMode = true
+        _ = relay.fromHost(plugin(0, "Memory V"), now: 0)
+        _ = relay.fromHost(select(0), now: 0)
+        // Memory V's host names have no space; Jup-8000 V's have one.
+        XCTAssertEqual(relay.fromHost(learn(1, "Macro1"), now: 0).message, learn(1, "Brightness"))
+        XCTAssertEqual(relay.fromHost(learn(4, "Macro4"), now: 0).message, learn(4, "Movement"))
+        XCTAssertEqual(relay.fromHost(learn(5, "Cutoff"), now: 0).message, learn(5, "Cutoff"), "other names are left")
+        XCTAssertEqual(relay.tick(now: 10).notes, [], "nothing is said of a KeyLab port there isn't")
+
+        var jupiter = relayWithHost(pluginName: "Jup-8000 V", names: ["Macro 1", "Macro 2", "Macro 3", "Macro 4"])
+        XCTAssertEqual(jupiter.fromHost(learn(2, "Macro 2"), now: 1).message, learn(2, "Timbre"))
+        // Another plugin keeps its names.
+        let other = relayWithHost(pluginName: "Mini V4", names: ["Macro 1"])
+        var copy = other
+        XCTAssertEqual(copy.fromHost(learn(1, "Macro 1"), now: 1).message, learn(1, "Macro 1"))
+    }
+
+    /// Pigments on the KeyLab port (its id, 13, and its preset screen's number, 45), loaded with
+    /// "Hanging Threads", and the host's names for its macros and two effect slots.
+    private func relayWithPigments(hostNames: [String]) -> ArturiaNameRelay {
+        var relay = relayWithHost(pluginName: "Pigments", names: hostNames)
+        _ = relay.fromInstrument(connect(id: 13), now: 10)
+        for (item, real) in [0, 101, 0, 35, 64, 64, 64, 64, 69].enumerated() {
+            _ = relay.fromInstrument(value(UInt8(item), UInt8(real), id: 13), now: 10.2)
+        }
+        _ = relay.fromInstrument(preset("Hanging Threads", "Evolving Keys", id: 13, picture: 45), now: 10.6)
+        return relay
+    }
+
+    func testPigmentsNamesComeFromThePresetsFile() {
+        // The extension has been observed to cut a name to 12 characters: "FX A1 Dry/We".
+        var relay = relayWithPigments(hostNames: ["Macro 1", "Macro 2", "Macro 3", "Macro 4", "FX A1 Dry/We", "FX A2 Dry/We",
+                                                  "FX AUX1 Dry/", "FX B1 Bypass"])
+        XCTAssertEqual(relay.instrument, "Pigments")
+        let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        XCTAssertEqual(relay.presetToRead, preset)
+        XCTAssertEqual(relay.presetValues.macros, [0, 101, 0, 35])
+        XCTAssertEqual(relay.presetValues.volume, 69)
+        // Compressor in A1, Pitch Shift Delay in A2, B1 empty, Delay in AUX1; the fourth label empty.
+        let output = relay.setPresetFile(preset, macroLabels: ["Timbre", "Time", "Inharmonicity", ""],
+                                         effects: [1: 13, 2: 15, 4: 0, 7: 8])
+        XCTAssertNil(relay.presetToRead, "read once")
+        let wanted = RotoNameFit.fit(["Timbre", "Time", "Inharmonicity", "", "A1 Compressor Mix", "A2 Pitch Shift Delay Mix",
+                                      "AUX1 Delay Mix", ""], to: [Int](repeating: 12, count: 8))
+        XCTAssertEqual(output.toDevice, [mapped(1, wanted[0]), mapped(2, wanted[1]), mapped(3, wanted[2]), mapped(5, wanted[4]),
+                                         mapped(6, wanted[5]), mapped(7, wanted[6])])
+        XCTAssertEqual(relay.fromHost(learn(4, "Macro 4"), now: 12).message, learn(4, "Macro 4"), "an empty label leaves the host's")
+        XCTAssertEqual(relay.fromHost(learn(8, "FX B1 Bypass"), now: 12).message, learn(8, "FX B1 Bypass"), "an empty slot too")
+        XCTAssertFalse(relay.isActive, "the asking is for Analog Lab V alone")
+        XCTAssertEqual(relay.tick(now: 15).toInstrument, [])
+
+        // Another preset puts the host's names back until its file is read: once its screen has come.
+        let changed = loadPreset(&relay, "Welcome", "Template", values: [0, 0, 0, 0, 64, 64, 64, 64, 85], at: 20)
+        XCTAssertEqual(Array(changed.toDevice.prefix(3)), [mapped(1, "Macro 1"), mapped(2, "Macro 2"), mapped(3, "Macro 3")])
+        XCTAssertEqual(relay.presetToRead?.name, "Welcome")
+    }
+
+    func testPigmentsFileNamesNeedPigmentsOnBothSides() {
+        // The host has Pigments selected, but Analog Lab V is on the KeyLab port.
+        var relay = relayWithHost(pluginName: "Pigments", names: ["Macro 1"])
+        _ = connectPlugin(&relay)
+        XCTAssertNil(relay.presetToRead)
+        // Pigments is on the KeyLab port, and the host has another plugin selected.
+        var other = relayWithPigments(hostNames: ["Macro 1"])
+        _ = other.fromHost(plugin(1, "Mini V4"), now: 11)
+        _ = other.fromHost(select(1), now: 11)
+        _ = other.fromHost(learn(1, "Macro 1"), now: 11)
+        let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        XCTAssertEqual(other.setPresetFile(preset, macroLabels: ["Timbre", nil, nil, nil], effects: nil).toDevice, [])
+        XCTAssertEqual(other.fromHost(learn(1, "Macro 1"), now: 12).message, learn(1, "Macro 1"))
     }
 }
