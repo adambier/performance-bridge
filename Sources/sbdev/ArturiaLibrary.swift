@@ -91,8 +91,8 @@ let arturiaFilesUsage = """
         parameter names of its "KeyLab" MIDI configuration, and, with PRESET (the preset's name
         as the instrument sends it: at most 15 characters), each preset file of that name (for
         Pigments, with the version that saved it and its effects) and the macro labels chosen,
-        by TYPE too if given. Reads any instrument's files; nothing is
-        written. For example: sbdev arturia-files Pigments "Hang Me Some Me" Bells
+        by TYPE too if given. Reads any instrument's files; nothing is written. For example:
+        sbdev arturia-files Pigments "Hang Me Some Me" Bells
     """
 
 func arturiaFiles(_ arguments: ArraySlice<String>) -> Never {
@@ -130,7 +130,7 @@ func arturiaFiles(_ arguments: ArraySlice<String>) -> Never {
                     return "\(ArturiaEffects.pigmentsSlots[slot - 1]) \(name)"
                 }.joined(separator: ", ")
             } ?? "not read"
-            print("  saved by \(preset.savedVersion ?? "a version not found"); effects: \(effects)")
+            print("  saved by version \(preset.savedVersion ?? "not found"); effects: \(effects)")
         }
         let found = library.macroLabels(instrument: instrument, preset: words[1], kind: kind, macroValues: [nil, nil, nil, nil], volume: nil)
         let chosen = found.labels.map { $0.map { $0 ?? "-" }.joined(separator: ", ") } ?? "none (no file, or files that differ)"

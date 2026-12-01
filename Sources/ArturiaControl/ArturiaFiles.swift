@@ -66,8 +66,8 @@ public struct ArturiaPresetFile: Equatable, Sendable {
     /// for an empty slot (`ArturiaEffects`).
     public var effectSlots: [Int: Double]
     /// The version of the instrument that saved the file (e.g., "7.0.1.6772"), if found: the
-    /// string after a 9- or 10-digit number near the file's start (read in every factory preset
-    /// of ten instruments, 2026-11-30).
+    /// string after a 9- or 10-digit number near the file's start (found in all of Pigments'
+    /// factory presets, 2026-11-30).
     public var savedVersion: String?
 
     /// The most effect slots read: Pure SUB's files have 12 (read 2026-11-30).

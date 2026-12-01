@@ -61,15 +61,17 @@ public struct ArturiaNameRelayPreset: Equatable, Sendable {
 /// itself, sends what the relay returns, and calls `tick` a few times a second.
 ///
 /// For other Arturia plugins it renames the host's parameters by their names, on any page:
-/// "Macro 1" to "Macro 4" of five instruments whose labels are the same in every preset, with
-/// those labels, and, for Pigments on the KeyLab connection, its macros and its effect slots'
+/// "Macro 1" to "Macro 4" of five instruments whose factory presets all have the same labels or
+/// none, with those labels, and, for Pigments on the KeyLab connection, its macros and its effect slots'
 /// "Dry/Wet" and "Bypass" with the labels and effects in the loaded preset's file, which the
 /// caller reads (`presetToRead`, `setPresetFile`). At another preset, the last one's names stay
 /// until the new file is read (at most `staleNamesSeconds`). These names follow the preset as
-/// saved: an effect swapped or a label changed in the plugin's window is not seen.
+/// saved: an effect swapped or a label changed in the plugin's window is not seen until another
+/// preset loads.
 ///
 /// Limits, all from what has been seen and not more:
-/// - Only Analog Lab V, and only the extension's first page, whose eight parameters were in
+/// - The plugin's own names only for Analog Lab V, and only on the extension's first page, whose
+///   eight parameters were in
 ///   the keyboard's order in docs/ROTO-CONTROL.md, tests 18 and 19. A remote-controls page the
 ///   user has changed would get wrong names.
 /// - It cannot tell two copies of the plugin apart: the names come from the copy on the KeyLab
@@ -189,6 +191,8 @@ public struct ArturiaNameRelay: Sendable {
     }
 
     private var pluginNames: [Int: String] = [:]
+    /// Whether the host has sent a plugin count and not yet the first plugin's details.
+    private var isPluginListPending = false
     private var selectedPlugin: Int?
     private var macroPage = 0
     private var slots = [Slot?](repeating: nil, count: 8)
@@ -288,12 +292,12 @@ public struct ArturiaNameRelay: Sendable {
     private var hostRenames: [String: String] {
         guard isInPluginMode, let plugin = selectedPluginName else { return [:] }
         if Self.fixedLabelInstruments.contains(where: { plugin.hasPrefix($0) }) {
-            var names: [String: String] = [:]
+            var labels: [String: String] = [:]
             for (index, label) in Self.standardMacroLabels.enumerated() {
-                names["Macro \(index + 1)"] = label
-                names["Macro\(index + 1)"] = label
+                labels["Macro \(index + 1)"] = label
+                labels["Macro\(index + 1)"] = label
             }
-            return names
+            return labels
         }
         if isConnected, !isAnalogLab, let instrument, plugin.hasPrefix(instrument) { return fileNames }
         return [:]
@@ -319,8 +323,8 @@ public struct ArturiaNameRelay: Sendable {
     /// What the loaded preset's file says: its four macro labels, and each effect slot's number
     /// (`ArturiaEffects`), `nil` where no file was chosen. For Pigments, a label renames
     /// "Macro 1" to "Macro 4", and an effect renames its slot's "FX A1 Dry/Wet" and "FX A1 Bypass"
-    /// ("A1 Delay" and "A1 Delay Bypass": the amount of wet is the mix, so "Mix" is left out;
-    /// Adam, 2026-11-30); an empty label or slot, or an effect with no known name, leaves the
+    /// ("A1 Delay" and "A1 Delay Bypass"; "Mix" is left out, since a knob that sets the amount of
+    /// wet already implies the mix: Adam, 2026-11-30); an empty label or slot, or an effect with no known name, leaves the
     /// host's name.
     public mutating func setPresetFile(_ preset: ArturiaNameRelayPreset, macroLabels: [String?]?, effects: [Int: Int]?) -> ArturiaNameRelayOutput {
         readPreset = preset
@@ -379,13 +383,21 @@ public struct ArturiaNameRelay: Sendable {
         guard group == 0x0B else { return (message, ArturiaNameRelayOutput()) }
         switch command {
         case 0x02:
-            pluginNames = [:]
-            if data.first == 0 { select(plugin: nil, page: 0) }
-            // The plugins' names follow at once (0x05): until they do, the names shown stay, so
-            // that the device does not show the host's names in between (seen for about 20 ms
-            // when a page was added, 2026-11-30). The next message from the host renames.
+            if data.first == 0 {
+                pluginNames = [:]
+                select(plugin: nil, page: 0)
+                break
+            }
+            // The plugins' names follow (0x05): the old ones stay until then, so that the device
+            // does not show the host's names in between (seen for about 20 ms when a page was
+            // added, 2026-11-30).
+            isPluginListPending = true
             return (message, ArturiaNameRelayOutput())
         case 0x05 where data.count >= 10 + RotoSysEx.nameFieldLength:
+            if isPluginListPending {
+                pluginNames = [:]
+                isPluginListPending = false
+            }
             pluginNames[Int(data[0])] = RotoSysEx.decodeName(data[10..<(10 + RotoSysEx.nameFieldLength)])
         case 0x08 where data.count >= 2:
             select(plugin: Int(data[0]), page: Int(data[1]))

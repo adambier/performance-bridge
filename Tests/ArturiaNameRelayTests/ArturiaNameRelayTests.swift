@@ -384,7 +384,7 @@ final class ArturiaNameRelayTests: XCTestCase {
 
     // MARK: Names by the host's own names
 
-    func testTheFiveInstrumentsMacrosGetTheirLabelsWithNoKeyLabPort() {
+    func testFixedLabelInstrumentsMacrosGetTheirLabelsWithNoKeyLabPort() {
         var relay = ArturiaNameRelay()
         relay.hasKeyLabPort = false
         relay.isInPluginMode = true
@@ -394,20 +394,32 @@ final class ArturiaNameRelayTests: XCTestCase {
         XCTAssertEqual(relay.fromHost(learn(1, "Macro1"), now: 0).message, learn(1, "Brightness"))
         XCTAssertEqual(relay.fromHost(learn(4, "Macro4"), now: 0).message, learn(4, "Movement"))
         XCTAssertEqual(relay.fromHost(learn(5, "Cutoff"), now: 0).message, learn(5, "Cutoff"), "other names are left")
-        XCTAssertEqual(relay.tick(now: 10).notes, [], "nothing is said of a KeyLab port there isn't")
 
-        var jupiter = relayWithHost(pluginName: "Jup-8000 V", names: ["Macro 1", "Macro 2", "Macro 3", "Macro 4"])
-        XCTAssertEqual(jupiter.fromHost(learn(2, "Macro 2"), now: 1).message, learn(2, "Timbre"))
+        // Analog Lab V selected with no KeyLab port: nothing is said of a port there isn't.
+        var lab = ArturiaNameRelay()
+        lab.hasKeyLabPort = false
+        lab.isInPluginMode = true
+        _ = lab.fromHost(plugin(0, "Analog Lab V"), now: 0)
+        _ = lab.fromHost(select(0), now: 0)
+        _ = lab.tick(now: 1)
+        XCTAssertEqual(lab.tick(now: 10).notes, [], "nothing is said of a KeyLab port there isn't")
+        lab.hasKeyLabPort = true
+        _ = lab.tick(now: 15)
+        XCTAssertEqual(lab.tick(now: 20).notes.count, 1, "with one, it is said")
+
+        for name in ArturiaNameRelay.fixedLabelInstruments {
+            var other = relayWithHost(pluginName: name, names: ["Macro 1", "Macro 2", "Macro 3", "Macro 4"])
+            XCTAssertEqual(other.fromHost(learn(2, "Macro 2"), now: 1).message, learn(2, "Timbre"), name)
+        }
         // Another plugin keeps its names.
-        let other = relayWithHost(pluginName: "Mini V4", names: ["Macro 1"])
-        var copy = other
-        XCTAssertEqual(copy.fromHost(learn(1, "Macro 1"), now: 1).message, learn(1, "Macro 1"))
+        var other = relayWithHost(pluginName: "Mini V4", names: ["Macro 1"])
+        XCTAssertEqual(other.fromHost(learn(1, "Macro 1"), now: 1).message, learn(1, "Macro 1"))
     }
 
     /// Pigments on the KeyLab port (its id, 13, and its preset screen's number, 45), loaded with
     /// "Hanging Threads", and the host's names for its macros and two effect slots.
-    private func relayWithPigments(hostNames: [String]) -> ArturiaNameRelay {
-        var relay = relayWithHost(pluginName: "Pigments", names: hostNames)
+    private func relayWithPigments(hostNames names: [String]) -> ArturiaNameRelay {
+        var relay = relayWithHost(pluginName: "Pigments", names: names)
         _ = relay.fromInstrument(connect(id: 13), now: 10)
         for (item, real) in [0, 101, 0, 35, 64, 64, 64, 64, 69].enumerated() {
             _ = relay.fromInstrument(value(UInt8(item), UInt8(real), id: 13), now: 10.2)
@@ -457,10 +469,20 @@ final class ArturiaNameRelayTests: XCTestCase {
         var relay = relayWithPigments(hostNames: ["Macro 1"])
         let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
         XCTAssertEqual(relay.setPresetFile(preset, macroLabels: ["Timbre", nil, nil, nil], effects: nil).toDevice, [mapped(1, "Timbre")])
-        // As seen when a page was added: the plugin count, then the plugin's details again.
+        // As seen when a page was added: the plugin count, then the plugin's details again, here
+        // with a tick between them.
         XCTAssertEqual(relay.fromHost(RotoOutgoing.pluginCount(1).bytes, now: 20).output.toDevice, [])
-        XCTAssertEqual(relay.fromHost(plugin(0, "Pigments"), now: 20).output.toDevice, [])
+        XCTAssertEqual(relay.tick(now: 20.02).toDevice, [])
+        XCTAssertEqual(relay.fromHost(plugin(0, "Pigments"), now: 20.04).output.toDevice, [])
         XCTAssertEqual(relay.fromHost(learn(1, "Macro 1"), now: 20).message, learn(1, "Timbre"))
+    }
+
+    func testTheExtensionsFittedNamesAreRecognized() {
+        // As the extension sent them in docs/ARTURIA.md, test 16.
+        let forms = ArturiaNameRelay.receivedForms(of: ["FX A1 Dry/Wet": "A1 Compressor", "FX AUX1 Dry/Wet": "AUX1 Delay"])
+        XCTAssertEqual(forms["FX A1Dry/Wet"], "A1 Compressor")
+        XCTAssertEqual(forms["FXAUX1Dr/Wet"], "AUX1 Delay")
+        XCTAssertEqual(forms["FX A1 Dry/We"], "A1 Compressor", "cut")
     }
 
     func testPigmentsFileNamesNeedPigmentsOnBothSides() {

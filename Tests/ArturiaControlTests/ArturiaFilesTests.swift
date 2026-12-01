@@ -151,6 +151,13 @@ final class ArturiaFilesTests: XCTestCase {
 
     func testPigmentsEffectCountsByVersion() {
         XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "1.2.0.574"), 13)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "1.89"), 13)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "2.89.9"), 14)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "2.90.0.1294"), 18)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "3.7"), 19)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "5.89"), 21)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "5.90.2.5335"), 22)
+        XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "6.79"), 22)
         XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "1.90.1.65535"), 14)
         XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "3.2.0.1778"), 18)
         XCTAssertEqual(ArturiaEffects.pigmentsEffectCount(version: "3.2.2.1594"), 19)

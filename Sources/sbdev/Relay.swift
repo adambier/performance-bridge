@@ -62,17 +62,18 @@ let relayUsage = """
         on it reach the plugin. Then add the plugin to a track (one loaded earlier stays on
         the keyboard itself: delete it and add it again).
 
-        With or without a KeyLab mk3, the relay also renames knobs by the host's own names for
-        them, on any page: "Macro 1" to "Macro 4" of Jup-8000 V, Memory V, Pure LoFi, SEM V3,
-        and Synthx V become Brightness, Timbre, Time, and Movement, as those instruments label
-        them.
+        With or without a KeyLab mk3, the relay also renames knobs, found by the names the host
+        gives them, on any page: "Macro 1" to "Macro 4" of Jup-8000 V, Memory V, Pure LoFi, SEM
+        V3, and Synthx V become Brightness, Timbre, Time, and Movement, the labels of those
+        instruments' factory presets. A preset with other labels (e.g., one of your own) still
+        gets these.
 
         With --keyboard and Pigments on the KeyLab port, it reads the loaded preset's file
         (under /Library/Arturia/Presets/Pigments; nothing is written). It renames Pigments'
         "Macro 1" to "Macro 4" with the preset's labels, and each effect slot's "Dry/Wet" and
         "Bypass" with its effect (e.g., "A1 Delay" and "A1 Delay Bypass"). These names follow
         the preset as saved: an effect swapped or a label changed in Pigments' window is not
-        seen until the next preset loads.
+        seen until another preset loads.
 
         Each line has the time since starting, the direction, the bytes, and the rule:
           device → host, host → device   passed on
@@ -214,8 +215,13 @@ final class RelaySession: @unchecked Sendable {
     private var port: VirtualMIDIPort?
     /// The names; with --keyboard, also the keyboard and the port the plugin takes for a KeyLab.
     private var names: ArturiaNameRelay?
-    /// Where Pigments' preset files are read for names.
+    /// Where Pigments' preset files are read for names. Used only on `fileQueue`.
     private let library = ArturiaLibrary(root: "/Library/Arturia", trustsUnchecked: false)
+    /// Preset files are read here, off the lock, so that a read does not hold up the messages
+    /// between the device and the host (a read took 60 to 95 ms in docs/ARTURIA.md, test 16).
+    private let fileQueue = DispatchQueue(label: "sbdev relay preset files")
+    /// The preset whose file is being read.
+    private var reading: ArturiaNameRelayPreset?
     private var keyboard: MIDIConnection?
     private var keyLabPort: VirtualMIDIPort?
     private var pluginMessages = ArturiaSysExAssembler()
@@ -360,25 +366,38 @@ final class RelaySession: @unchecked Sendable {
         readPresetFile()
     }
 
-    /// Reads the loaded preset's file when the name relay asks for it, and gives it what the
-    /// file says. Called with the lock held.
+    /// Reads the loaded preset's file when the name relay asks for it, on `fileQueue`, and gives
+    /// the name relay what the file says if that preset is still the one loaded. Called with the
+    /// lock held.
     private func readPresetFile() {
-        guard let preset = names?.presetToRead else { return }
+        guard let preset = names?.presetToRead, preset != reading else { return }
+        reading = preset
         let values: (macros: [Int?], volume: Int?) = names?.presetValues ?? ([nil, nil, nil, nil], nil)
-        // The mk3's format sends the name whole (docs/ARTURIA.md, section 4).
-        let candidates = library.presets(instrument: preset.instrument, sentName: preset.name, nameIsWhole: true).map(\.preset)
-        let labels = ArturiaPresetMatch.macroLabels(among: candidates, name: preset.name, kind: preset.kind,
-                                                    macroValues: values.macros, volume: values.volume, nameIsWhole: true)
-        let effects = ArturiaPresetMatch.choice(among: candidates, name: preset.name, kind: preset.kind, macroValues: values.macros,
-                                                volume: values.volume, nameIsWhole: true, by: ArturiaEffects.pigmentsEffects) ?? nil
-        let labelWords = labels.map { "macro labels " + $0.map { $0 ?? "-" }.joined(separator: ", ") } ?? "no macro labels"
-        var effectWords = "no effects"
-        if let effects {
-            let slots: [String] = effects.keys.sorted().map { slot in "\(slot): \(effects[slot] ?? 0)" }
-            effectWords = "effects " + slots.joined(separator: ", ")
+        fileQueue.async { [weak self] in
+            guard let self else { return }
+            // The mk3's format sends the name whole (docs/ARTURIA.md, section 4).
+            let candidates = self.library.presets(instrument: preset.instrument, sentName: preset.name, nameIsWhole: true).map(\.preset)
+            let labels = ArturiaPresetMatch.macroLabels(among: candidates, name: preset.name, kind: preset.kind,
+                                                        macroValues: values.macros, volume: values.volume, nameIsWhole: true)
+            let effects = ArturiaPresetMatch.choice(among: candidates, name: preset.name, kind: preset.kind, macroValues: values.macros,
+                                                    volume: values.volume, nameIsWhole: true, by: ArturiaEffects.pigmentsEffects) ?? nil
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.reading = nil
+            let labelWords = labels.map { "macro labels " + $0.map { $0 ?? "-" }.joined(separator: ", ") } ?? "no macro labels"
+            var effectWords = "no effects"
+            if let effects {
+                let slots: [String] = effects.keys.sorted().map { slot in "\(slot): \(effects[slot] ?? 0)" }
+                effectWords = "effects " + slots.joined(separator: ", ")
+            }
+            let source = "\(candidates.count) preset file\(candidates.count == 1 ? "" : "s") named \"\(preset.name)\""
+            guard self.names?.presetToRead == preset else {
+                self.log("   files: read for \"\(preset.name)\", which is no longer the one loaded; not used")
+                return
+            }
+            self.log("   files: \(labelWords); \(effectWords); from \(source)")
+            if let output = self.names?.setPresetFile(preset, macroLabels: labels, effects: effects) { self.carryOut(output) }
         }
-        log("   files: \(labelWords); \(effectWords); from \(candidates.count) preset file\(candidates.count == 1 ? "" : "s") named \"\(preset.name)\"")
-        if let output = names?.setPresetFile(preset, macroLabels: labels, effects: effects) { carryOut(output) }
     }
 
     /// Calls the name relay's `tick` every 50 ms, on a thread of its own, until the program exits.
@@ -434,10 +453,12 @@ final class RelaySession: @unchecked Sendable {
         "mode: knobs in \(relay.knobMode == .plugin ? "PLUGIN" : "MIX") mode, transport switches \(relay.transportSwitchesActive ? "active" : "not active")"
             + (relay.firmwareVersionReply == nil ? ", firmware version not known" : "")
             + (names.map { names in
-                let plugin = !names.isConnected ? "no plugin has connected to the KeyLab port"
+                let plugin = !names.hasKeyLabPort ? "no KeyLab port"
+                    : !names.isConnected ? "no plugin has connected to the KeyLab port"
                     : (names.isAnalogLab ? "Analog Lab V" : names.instrument ?? "a plugin that is not Analog Lab V") + " is on the KeyLab port"
                     + (names.presetName.map { ", preset \"\($0)\"" } ?? "")
-                return "; \(plugin); host's plugin \(names.selectedPluginName.map { "\"\($0)\"" } ?? "none"); names \(names.isActive ? "on" : "off")"
+                return "; \(plugin); host's plugin \(names.selectedPluginName.map { "\"\($0)\"" } ?? "none")"
+                    + "; Analog Lab V's names \(names.isActive ? "on" : "off")"
             } ?? "")
     }
 

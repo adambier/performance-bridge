@@ -308,22 +308,26 @@ all their factory presets).
 
 **A preset's effects.** Read on 2026-11-30 in all 9,392 of Pigments' factory presets. Pigments'
 nine effect slots (bus A's three, bus B's three, and the aux bus's three, in that order) are the
-parameters `FX1_ModuleType` to `FX9_ModuleType`. Each is the slot's effect's number divided by
-the number of effects the version that saved the file knew, and 0 for an empty slot. That number
-rose from 13, in files saved before version 1.90, to 23, in files saved by 6.80 and later. The
-file gives the version after a 9- or 10-digit number near its start. In files of every version,
-each number points to the same effect, judged by which effect's own settings differ from their
-usual values when a slot holds it.
+parameters `FX1_ModuleType` to `FX9_ModuleType`. Each one's value is the slot's effect's number
+divided by the number of effects the version that saved the file knew, and 0 for an empty slot.
+The number of effects rose from 13, in files saved before version 1.90, to 23, in files saved by
+6.80 and later. The file gives the version after a 9- or 10-digit number near its start. In
+files of every version, each number points to the same effect, judged by which effect's own
+settings differ from their usual values when a slot holds it (Reverb, 1, and Delay, 8, don't
+stand out that way; both were seen in Pigments' window).
 
-`ArturiaEffects` has the numbers and the names Pigments' window gives them. Eight were seen in the window, in three presets (1 Reverb, 2 Param EQ, 6
-Chorus, 8 Delay, 12 Bitcrusher, 13 Compressor, 15 Pitch Shift Delay, and 19 Distortion); the
-others follow the order of Pigments' host parameters. Numbers 3, 4, and 5 appear almost only in
-files saved before version 3.2 and are left unnamed: Pigments 7.0.1 has been observed to show a
-slot holding 5 as a distortion.
+`ArturiaEffects` has the numbers and a name for each. Eight names were seen in Pigments' window,
+in three presets (1 Reverb, 2 Param EQ, 6 Chorus, 8 Delay, 12 Bitcrusher, 13 Compressor, 15
+Pitch Shift Delay, and 19 Distortion). The others follow the order of Pigments' host parameters
+and the settings that change with each number in the files. 16's name is the one Memory V's
+window gives the effect its files store the same way; Pigments' own names for these have not
+been seen. Numbers 3, 4, and 5 appear almost only in files saved before version 3.2 and are left
+unnamed: Pigments 7.0.1 has been observed to show a slot holding 5 as a distortion, so what
+Pigments calls them now is not known.
 
-A host is not told which effect a slot holds. Its parameters "FX
-A1 Dry/Wet" and "FX A1 Bypass" have the same names whatever the slot holds, and `sbdev relay`
-renames them from the loaded preset's file.
+Pigments' host parameters don't say which effect a slot holds: "FX A1 Dry/Wet" and "FX A1
+Bypass" have the same names whatever the slot holds, and `sbdev relay` renames them from the
+loaded preset's file.
 
 An instrument's text gives the preset's name cut to 15 characters ("Hang Me Some Me" for "Hang
 Me Some Melodies") and, as its third field, the preset's subtype (three Pigments presets) or
@@ -1140,24 +1144,24 @@ again and the plugin gives no answer to one sent too soon after its last answer.
 preset names read badly ("City ofDemns", "Clan deBanli"); a preset's name now joins its small
 words with a capital ("CityOfDemons", `4c6644b`).
 
-### Test 16 (2026-11-30): names by the host's own names, through the relay
+### Test 16 (2026-11-30): renaming by the host's own names, through the relay
 
 **Setup.** Bitwig Studio, Roto-Control firmware 3.3.0, and a build of the extension that fits
 names to 12 characters (as the names it sent show). `sbdev relay` at `96ce524`: run 1 with no
 KeyLab, run 2 with `--keyboard "KeyLab 61 mk3 MIDI"`. Their logs are kept outside this
 repository. "Seen" is Adam's report.
 
-**Run 1: Memory V, with no KeyLab port.** With "Triangle Tape Synth" loaded, the host described
-Memory V's first page as "Macro1" to "Macro4" and four levels (three oscillators and noise). The
-relay renamed the four macros "Brightness", "Timbre", "Time", and "Movement" as the host described
-them, and left the other four as they were (seen).
+**Run 1: Memory V, with no KeyLab port.** With "Triangle Tape Synth" loaded (seen), the host
+described Memory V's first page as "Macro1" to "Macro4" and four levels (three oscillators and
+noise). The relay renamed the four macros "Brightness", "Timbre", "Time", and "Movement" as the
+host described them and left the other four as they were (seen).
 
 **Run 2: Pigments on the KeyLab port.**
 
 - Memory V, still selected when the relay started again, got the same four names.
 - Pigments, added to another track, took the relay's KeyLab port. Its first preset screen named
   "Welcome" ("Template") with the number 45, so the relay took it for Pigments. Two factory files
-  are named "Welcome": the type chose one, and its labels named the macros "Timbre", "Time",
+  are named "Welcome": the type chose one and its labels named the macros "Timbre", "Time",
   "Unison", and "Reverb" about 0.1 s after the screen.
 - "Hanging Threads", loaded next, had its file read 60 ms after its screen: "Timbre", "Time",
   "Inharmonicty" (fitted), and "Delay", with the extension's "Env Amp Atk", "Env Amp Dec",
@@ -1171,6 +1175,7 @@ them, and left the other four as they were (seen).
   its plugins again after the page was added.
 
 **Changed since.** At another preset, the last preset's names now stay until the new file is
-read (at most 1 s), and the plugins described again no longer bring back the host's names. "Mix"
-is left out of a Dry/Wet knob's name (Adam, 2026-11-30: the knob sets the amount of wet, which is
-the mix), so these read "A1 Compressor" and "AUX1 Delay", fitted. Not yet run on the device.
+read (at most 1 s) and the plugins described again no longer bring back the host's names. "Mix"
+is left out of a Dry/Wet knob's name, since a knob that sets the amount of wet already implies
+the mix (Adam, 2026-11-30). As `RotoNameFit` fits them, these would now read "A1 Comp" (from "A1
+Compressor") and "AUX1 Delay". Not yet run on the device.

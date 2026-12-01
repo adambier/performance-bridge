@@ -15,10 +15,11 @@ public enum ArturiaEffects {
     /// bus B, and the aux bus.
     public static let pigmentsSlots = ["A1", "A2", "A3", "B1", "B2", "B3", "AUX1", "AUX2", "AUX3"]
 
-    /// Pigments' effects by number, as its window names them. Seen in the window: 1, 2, 6, 8,
+    /// Pigments' effects by number, with a name for each. Seen in Pigments' window: 1, 2, 6, 8,
     /// 12, 13, 15, and 19. The rest follow the order of Pigments' host parameters and the
     /// settings that change with each number in the files. 16's name is the one Memory V's
-    /// window gives the same effect. 3, 4, and 5 are left out: they appear almost only in files
+    /// window gives the effect its files store the same way (an inference from the files);
+    /// Pigments' own name for it has not been seen. 3, 4, and 5 are left out: they appear almost only in files
     /// saved before version 3.2, and Pigments 7.0.1 has been observed to show a slot holding 5 as
     /// a distortion, so what Pigments calls them now is not known.
     public static let pigmentsNames: [Int: String] = [
