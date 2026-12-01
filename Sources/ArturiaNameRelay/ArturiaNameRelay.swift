@@ -150,8 +150,10 @@ public struct ArturiaNameRelay: Sendable {
     /// a preset screen for each preset the keyboard's encoder passes, and loads none of them
     /// until the encoder is pressed (seen 2026-11-15). A load is known by `03 0F` and the burst
     /// of values after it, and its name by the preset screen that follows the burst (seen
-    /// 2026-11-29). Neither alone is a load: the plugin sends `03 0F` after the asking marks a
-    /// preset as changed, and it once sent the values alone while the encoder scrolled.
+    /// 2026-11-29), or by another preset's screen just after `03 0F`, for a load that changes
+    /// few values (`markScreenSeconds`; Pigments, 2026-11-30). Neither alone is a load: the
+    /// plugin sends `03 0F` after the asking marks a preset as changed, and it once sent the
+    /// values alone while the encoder scrolled.
     public private(set) var presetName: String?
     private var presetKind: String?
     /// A preset scrolled to and not loaded.
@@ -173,6 +175,8 @@ public struct ArturiaNameRelay: Sendable {
     /// When the plugin last sent `03 0F`, seen just before a load's values (and also after the
     /// asking marks a preset as changed).
     private var lastLoadMark: TimeInterval?
+    /// The `03 0F` that a load has already been taken from (`markScreenSeconds`).
+    private var usedLoadMark: TimeInterval?
     private var values: [Int: Int] = [:]
     /// The items whose values have been reported since the plugin connected or the preset changed.
     private var fresh: Set<Int> = []
@@ -522,6 +526,12 @@ public struct ArturiaNameRelay: Sendable {
                 if !isAnalogLab, let picture, let known = ArturiaMk3Message.instrumentsByPicture[picture] { instrument = known }
                 if loading != nil {
                     loaded(name: name, kind: kind, now: now)
+                } else if hasPresetSinceConnect, name != presetName || kind != presetKind,
+                          let mark = lastLoadMark, mark != usedLoadMark, now - mark < Self.markScreenSeconds {
+                    // Another preset's screen just after `03 0F`: a load, though fewer than
+                    // `burstItems` values came (Pigments has been observed to send 3).
+                    usedLoadMark = mark
+                    loaded(name: name, kind: kind, now: now)
                 } else if !hasPresetSinceConnect, browsed == nil, presetName == nil || (presetName == name && presetKind == kind) {
                     presetName = name
                     presetKind = kind
@@ -561,6 +571,11 @@ public struct ArturiaNameRelay: Sendable {
     /// How long after `03 0F` a burst of values is taken for a load: in every load seen, the
     /// burst began within 37 ms (docs/ARTURIA.md, test 15).
     public static let loadMarkSeconds: TimeInterval = 0.5
+
+    /// How long after `03 0F` another preset's screen is taken for a load, whatever the values:
+    /// in every load in the logs of docs/ARTURIA.md, tests 15 and 16, the loaded preset's screen
+    /// came 13 to 64 ms after it, and no screen browsed to came within this.
+    public static let markScreenSeconds: TimeInterval = 0.25
 
     /// How long after the last value of a load its preset screen is waited for.
     public static let loadScreenSeconds: TimeInterval = 1
@@ -603,6 +618,7 @@ public struct ArturiaNameRelay: Sendable {
         loading = nil
         loadedBurst = nil
         lastLoadMark = nil
+        usedLoadMark = nil
         hasPresetSinceConnect = false
         values = [:]
         fresh = []

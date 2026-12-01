@@ -1174,8 +1174,18 @@ host described them and left the other four as they were (seen).
   the load of "Hanging Threads", until its file was read, and for 21 ms when the host described
   its plugins again after the page was added.
 
-**Changed since.** At another preset, the last preset's names now stay until the new file is
-read (at most 1 s) and the plugins described again no longer bring back the host's names. "Mix"
-is left out of a Dry/Wet knob's name, since a knob that sets the amount of wet already implies
-the mix (Adam, 2026-11-30). As `RotoNameFit` fits them, these would now read "A1 Comp" (from "A1
-Compressor") and "AUX1 Delay". Not yet run on the device.
+**Run 3, at `287b1a8` (with the first three changes under "Changed since").** Pigments on the
+KeyLab port. Bitwig was not yet talking to the relay for the first loads: "1986 Lead Arp", loaded
+from "Welcome", sent `03 0F`, only three values, and its screen 14 ms after `03 0F`. With fewer
+than five values, the relay did not take it for a load and read no file for it. Then, with Bitwig
+connected, "1986 Lead Arp" and "Hanging Threads" were loaded in turn: each time the relay renamed
+only knobs 3 and 4 (the presets share "Timbre" and "Time"), with no host names in between (seen).
+
+**Changed since.** At another preset, the last preset's names stay until the new file is read
+(at most 1 s) and the plugins described again no longer bring back the host's names; run 3 showed
+the first. "Mix" is left out of a Dry/Wet knob's name, since a knob that sets the amount of wet
+already implies the mix (Adam, 2026-11-30). As `RotoNameFit` fits them, these would now read "A1
+Comp" (from "A1 Compressor") and "AUX1 Delay"; not yet run on the device. After run 3, another
+preset's screen within 0.25 s of `03 0F` is a load, whatever the number of values: in the logs
+of tests 15 and 16, every load's screen came 13 to 64 ms after `03 0F`, and no screen browsed to
+came within 0.25 s of one. Not yet run on the device.

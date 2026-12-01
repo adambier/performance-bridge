@@ -477,6 +477,30 @@ final class ArturiaNameRelayTests: XCTestCase {
         XCTAssertEqual(relay.fromHost(learn(1, "Macro 1"), now: 20).message, learn(1, "Timbre"))
     }
 
+    func testALoadThatChangesFewValuesIsKnownByItsMark() {
+        // As seen with Pigments from "Welcome" to "1986 Lead Arp" (2026-11-30): the screen shown
+        // before, `03 0F`, three values, and then the loaded preset's screen 14 ms after `03 0F`.
+        var relay = relayWithPigments(hostNames: ["Macro 1"])
+        let first = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        _ = relay.setPresetFile(first, macroLabels: ["Timbre", nil, nil, nil], effects: nil)
+        _ = relay.fromInstrument(preset("Hanging Threads", "Evolving Keys", id: 13, picture: 45), now: 20)
+        _ = relay.fromInstrument(loadMark, now: 20.002)
+        for (item, real) in [(8, 92), (0, 57), (4, 104)] {
+            _ = relay.fromInstrument(value(UInt8(item), UInt8(real), id: 13), now: 20.004)
+        }
+        _ = relay.fromInstrument(preset("1986 Lead Arp", "Arpeggio", id: 13, picture: 45), now: 20.016)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+        XCTAssertEqual(relay.presetToRead?.name, "1986 Lead Arp")
+
+        // A screen browsed to later, with no `03 0F` just before it, is not a load.
+        _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 20.4)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+        // Nor is one 0.3 s after `03 0F` (as after the asking).
+        _ = relay.fromInstrument(loadMark, now: 30)
+        _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 30.3)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+    }
+
     func testTheExtensionsFittedNamesAreRecognized() {
         // As the extension sent them in docs/ARTURIA.md, test 16.
         let forms = ArturiaNameRelay.receivedForms(of: ["FX A1 Dry/Wet": "A1 Compressor", "FX AUX1 Dry/Wet": "AUX1 Delay"])
