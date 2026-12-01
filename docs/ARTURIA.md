@@ -1146,7 +1146,7 @@ words with a capital ("CityOfDemons", `4c6644b`).
 
 ### Test 16 (2026-11-30): renaming by the host's own names, through the relay
 
-**Setup.** Bitwig Studio, Roto-Control firmware 3.3.0, and a build of the extension that fits
+**Setup.** Bitwig Studio, Roto-Control firmware 3.3.0 (runs 1 to 4), and a build of the extension that fits
 names to 12 characters (as the names it sent show). `sbdev relay` at `96ce524`: run 1 with no
 KeyLab, run 2 with `--keyboard "KeyLab 61 mk3 MIDI"`. Their logs are kept outside this
 repository. "Seen" is Adam's report.
@@ -1198,9 +1198,22 @@ loaded from "Welcome", the plugin sent `03 0F`, four values, and the preset's sc
 `03 0F`. The relay took it for a load, read its file 17 ms after the screen, and renamed knobs 3
 and 4 "Delay" and "Noise" (in the log).
 
-**Changed since run 4.** A load known by its screen within 0.25 s also needs at least one value
+**Run 5, at `0ece8ce`, on Roto-Control firmware 4.0.0.** The device reported firmware 4.0.0
+and SysEx API 1.6, the same API as on 3.3.0. Pigments on the KeyLab port, with Bitwig connected.
+In 22 loads the relay read 22 files. Two loads of "Hang Me Some Melodies" sent only two values,
+and their screens came 18 and 20 ms after `03 0F`. For "Iron Tremors" the knobs read "Depth",
+"Time", "Static", and "Space" (seen). The standalone Memory V, left running on the real KeyLab,
+had been answering the encoder too, so the KeyLab's screen alternated between its preset and
+Pigments' until it was quit (seen).
+
+**Changed since runs 4 and 5.** A load known by its screen within 0.25 s also needs at least one value
 between `03 0F` and the screen. After the asking (Analog Lab V), the plugin sends `03 0F` with no
 values; without this, a preset scrolled to just after it would be taken for a load. Every load in
 the logs had at least three values there, and no `03 0F` after the asking had any within 0.25 s.
-Such a load asks only with the values the plugin reported for the new preset. Not yet run on the
-device.
+Such a load asks only with the values the plugin reported for the new preset.
+
+**Run 6, at `33c7efa`, on firmware 4.0.0.** Pigments on the KeyLab port, with Bitwig connected.
+In 13 loads the relay read 13 files. One load of "1986 Lead Arp" sent three values: its screen
+came 15 ms after `03 0F`, and the relay read its file 13 ms after the screen (in the log). With
+the encoder, "1986 Arp" read "Timbre", "Time", "Delay", and "Noise", and "1986 Lead Arp" read
+"Timbre", "Time", "Noise", and "Chorus" (seen). The asking's `03 0F` (Analog Lab V) was not run.
