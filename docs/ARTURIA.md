@@ -1139,3 +1139,38 @@ pattern: `03 0F 01 01 01 00`, the values, then the loaded preset's screen. A que
 again and the plugin gives no answer to one sent too soon after its last answer. Some fitted
 preset names read badly ("City ofDemns", "Clan deBanli"); a preset's name now joins its small
 words with a capital ("CityOfDemons", `4c6644b`).
+
+### Test 16 (2026-11-30): names by the host's own names, through the relay
+
+**Setup.** Bitwig Studio, Roto-Control firmware 3.3.0, and a build of the extension that fits
+names to 12 characters (as the names it sent show). `sbdev relay` at `96ce524`: run 1 with no
+KeyLab, run 2 with `--keyboard "KeyLab 61 mk3 MIDI"`. Their logs are kept outside this
+repository. "Seen" is Adam's report.
+
+**Run 1: Memory V, with no KeyLab port.** With "Triangle Tape Synth" loaded, the host described
+Memory V's first page as "Macro1" to "Macro4" and four levels (three oscillators and noise). The
+relay renamed the four macros "Brightness", "Timbre", "Time", and "Movement" as the host described
+them, and left the other four as they were (seen).
+
+**Run 2: Pigments on the KeyLab port.**
+
+- Memory V, still selected when the relay started again, got the same four names.
+- Pigments, added to another track, took the relay's KeyLab port. Its first preset screen named
+  "Welcome" ("Template") with the number 45, so the relay took it for Pigments. Two factory files
+  are named "Welcome": the type chose one, and its labels named the macros "Timbre", "Time",
+  "Unison", and "Reverb" about 0.1 s after the screen.
+- "Hanging Threads", loaded next, had its file read 60 ms after its screen: "Timbre", "Time",
+  "Inharmonicty" (fitted), and "Delay", with the extension's "Env Amp Atk", "Env Amp Dec",
+  "Env Amp Sus", and "Env Amp Rel" after them (seen).
+- None of Pigments' default pages has its effects' Dry/Wet or Bypass (seen). On a page built in
+  Bitwig with "FX A1 Dry/Wet", "FX AUX1 Dry/Wet", and "FX B1 Bypass", the extension sent the
+  first two as "FX A1Dry/Wet" and "FXAUX1Dr/Wet". The relay showed "A1 Comp Mix" and
+  "AUX1DelayMix", and "FX B1 Bypass", an empty slot, kept its name (seen).
+- Twice the relay sent the host's names between two sets of its own (in the log): for 60 ms at
+  the load of "Hanging Threads", until its file was read, and for 21 ms when the host described
+  its plugins again after the page was added.
+
+**Changed since.** At another preset, the last preset's names now stay until the new file is
+read (at most 1 s), and the plugins described again no longer bring back the host's names. "Mix"
+is left out of a Dry/Wet knob's name (Adam, 2026-11-30: the knob sets the amount of wet, which is
+the mix), so these read "A1 Compressor" and "AUX1 Delay", fitted. Not yet run on the device.

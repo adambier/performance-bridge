@@ -70,9 +70,9 @@ let relayUsage = """
         With --keyboard and Pigments on the KeyLab port, it reads the loaded preset's file
         (under /Library/Arturia/Presets/Pigments; nothing is written). It renames Pigments'
         "Macro 1" to "Macro 4" with the preset's labels, and each effect slot's "Dry/Wet" and
-        "Bypass" with its effect (e.g., "A1 Delay Mix"). These names follow the preset as
-        saved: an effect swapped or a label changed in Pigments' window is not seen until the
-        next preset loads.
+        "Bypass" with its effect (e.g., "A1 Delay" and "A1 Delay Bypass"). These names follow
+        the preset as saved: an effect swapped or a label changed in Pigments' window is not
+        seen until the next preset loads.
 
         Each line has the time since starting, the direction, the bytes, and the rule:
           device → host, host → device   passed on

@@ -429,8 +429,8 @@ final class ArturiaNameRelayTests: XCTestCase {
         let output = relay.setPresetFile(preset, macroLabels: ["Timbre", "Time", "Inharmonicity", ""],
                                          effects: [1: 13, 2: 15, 4: 0, 7: 8])
         XCTAssertNil(relay.presetToRead, "read once")
-        let wanted = RotoNameFit.fit(["Timbre", "Time", "Inharmonicity", "", "A1 Compressor Mix", "A2 Pitch Shift Delay Mix",
-                                      "AUX1 Delay Mix", ""], to: [Int](repeating: 12, count: 8))
+        let wanted = RotoNameFit.fit(["Timbre", "Time", "Inharmonicity", "", "A1 Compressor", "A2 Pitch Shift Delay",
+                                      "AUX1 Delay", ""], to: [Int](repeating: 12, count: 8))
         XCTAssertEqual(output.toDevice, [mapped(1, wanted[0]), mapped(2, wanted[1]), mapped(3, wanted[2]), mapped(5, wanted[4]),
                                          mapped(6, wanted[5]), mapped(7, wanted[6])])
         XCTAssertEqual(relay.fromHost(learn(4, "Macro 4"), now: 12).message, learn(4, "Macro 4"), "an empty label leaves the host's")
@@ -438,10 +438,29 @@ final class ArturiaNameRelayTests: XCTestCase {
         XCTAssertFalse(relay.isActive, "the asking is for Analog Lab V alone")
         XCTAssertEqual(relay.tick(now: 15).toInstrument, [])
 
-        // Another preset puts the host's names back until its file is read: once its screen has come.
+        // Another preset: the last names stay while its file is read, then give way to its own.
         let changed = loadPreset(&relay, "Welcome", "Template", values: [0, 0, 0, 0, 64, 64, 64, 64, 85], at: 20)
-        XCTAssertEqual(Array(changed.toDevice.prefix(3)), [mapped(1, "Macro 1"), mapped(2, "Macro 2"), mapped(3, "Macro 3")])
+        XCTAssertEqual(changed.toDevice, [], "no host names in between (seen for about 60 ms, 2026-11-30)")
         XCTAssertEqual(relay.presetToRead?.name, "Welcome")
+        let welcome = ArturiaNameRelayPreset(instrument: "Pigments", name: "Welcome", kind: "Template")
+        XCTAssertEqual(relay.setPresetFile(welcome, macroLabels: ["Timbre", "Time", "Unison", "Reverb"], effects: [7: 8, 8: 1]).toDevice,
+                       [mapped(3, "Unison"), mapped(4, "Reverb"), mapped(5, "FX A1 Dry/We"), mapped(6, "FX A2 Dry/We")],
+                       "AUX1's Delay is unchanged; A1 and A2 are empty")
+
+        // A preset whose file is not read in time: the host's names come back after a second.
+        _ = loadPreset(&relay, "Glass", "Pad", values: [1, 2, 3, 4, 64, 64, 64, 64, 85], at: 30)
+        XCTAssertEqual(relay.tick(now: 30.9).toDevice, [], "still waiting")
+        XCTAssertEqual(relay.tick(now: 31.1).toDevice.prefix(2), [mapped(1, "Macro 1"), mapped(2, "Macro 2")])
+    }
+
+    func testThePluginListDescribedAgainKeepsTheNames() {
+        var relay = relayWithPigments(hostNames: ["Macro 1"])
+        let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        XCTAssertEqual(relay.setPresetFile(preset, macroLabels: ["Timbre", nil, nil, nil], effects: nil).toDevice, [mapped(1, "Timbre")])
+        // As seen when a page was added: the plugin count, then the plugin's details again.
+        XCTAssertEqual(relay.fromHost(RotoOutgoing.pluginCount(1).bytes, now: 20).output.toDevice, [])
+        XCTAssertEqual(relay.fromHost(plugin(0, "Pigments"), now: 20).output.toDevice, [])
+        XCTAssertEqual(relay.fromHost(learn(1, "Macro 1"), now: 20).message, learn(1, "Timbre"))
     }
 
     func testPigmentsFileNamesNeedPigmentsOnBothSides() {
