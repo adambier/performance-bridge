@@ -2,7 +2,9 @@
 *.app
 .DS_Store
 .swiftpm/
-hw-tests/
+# hw-tests holds the owner's private files; only the release notes are tracked
+hw-tests/*
+!hw-tests/release-notes-*.md
 build/
 *.zip
 *.dSYM

@@ -1,0 +1,4 @@
+**OXI E16:** a channel that is muted or in PFL now shows four lights turning on an otherwise dark ring, orange for mute and pink for PFL (eight, alternating, when both are on), so a switch can't be mistaken for a level. While TotalMix FX's Mute Master is off, a muted channel's orange lights stand still and alternate with its level. A level or send now fills its ring at 0 dB and above. Push and turn an encoder to pan in LEVEL and SEND modes, or to set the level in PAN mode; start turning within a second of pushing, and the push neither mutes nor switches PFL. Pans now show red as soon as they move off center.
+
+
+**Internal:** the E16's per-LED message (test 5), push and turn (test 6), and 1.1.1 on the device (test 7) in `docs/OXI-E16.md`; `sbdev e16 led`, `sbdev e16 shapes`, and `sbdev e16 colors`.
