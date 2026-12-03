@@ -306,6 +306,21 @@ One file from each of nine other instruments had the labels the same way; MiniFr
 none. CZ V's files name the labels `Macro1Name` and DX7 V's `Macro 1 Name` (read 2026-11-30, in
 all their factory presets).
 
+What the host is given for the macros, and what the factory presets' files add (read 2026-11-30;
+the host's names from test 11):
+
+| Instruments | Names the host is given | What the files add |
+|---|---|---|
+| Pigments, Pure SUB | "Macro 1" to "Macro 4" | Each preset's own labels. |
+| CZ V, DX7 V | "Macro 1" to "Macro 4", and Brightness, Timbre, Time, and Movement | Each preset's own labels. |
+| Jup-8000 V | "Macro 1" to "Macro 4" | One set, Brightness, Timbre, Time, and Movement, in nearly every preset. |
+| Pure LoFi, SEM V3, Synthx V | "Macro1" to "Macro4" | The same one set, in nearly every preset. |
+| Memory V | "Macro1" to "Macro4" | Nothing: the labels are empty in nearly every preset. Its window has been observed to show the same four names for one such preset. |
+| MiniFreak V | "Macro 1", "Macro 2", Brightness, and Timbre | Nothing: its files have no label fields. |
+
+Where an instrument gives the host both sets of names (CZ V and DX7 V), which set Bitwig puts
+on its remote-controls pages has not been checked.
+
 **A preset's effects.** Read on 2026-11-30 in all 9,392 of Pigments' factory presets. Pigments'
 nine effect slots (bus A's three, bus B's three, and the aux bus's three, in that order) are the
 parameters `FX1_ModuleType` to `FX9_ModuleType`. Each one's value is the slot's effect's number
@@ -415,7 +430,7 @@ when the app quit, not when a preset loaded, so it can't say what is loaded now.
     parameters are "P2 Param0" to "P2 Param19" (test 11). If a Multi renames them and a preset
     of one part doesn't (an inference, not seen), a host could tell the two by name.
 15. Are the Audio Unit's and the standalone app's parameter lists the same as the VST3's
-    (test 11)?
+    (test 11)? For Pigments' Audio Unit, nearly (test 17); the standalone app's is untried.
 16. What decides which KeyLab port a plugin takes when it loads? With a real KeyLab 61 mk3 and
     a virtual port of another size's name both present, it took the virtual one in thirteen loads
     of fourteen (tests 12 to 15). The one exception was the first load after the tool that
@@ -1217,3 +1232,28 @@ In 13 loads the relay read 13 files. One load of "1986 Lead Arp" sent three valu
 came 15 ms after `03 0F`, and the relay read its file 13 ms after the screen (in the log). With
 the encoder, "1986 Arp" read "Timbre", "Time", "Delay", and "Noise", and "1986 Lead Arp" read
 "Timbre", "Time", "Noise", and "Chorus" (seen). The asking's `03 0F` (Analog Lab V) was not run.
+
+### Test 17 (2026-11-30): what Pigments' Audio Unit tells a host
+
+**Setup.** `sbdev auhost` (branch `au-probe`, with a `--state` option that saves the plugin's
+state) hosting Pigments 7.0.1's Audio Unit on Adam's Mac mini, with no audio running. Three
+states were saved: on opening, and after loading "Hanging Threads" and "1986 Lead Arp" in
+Pigments' window.
+
+- **Parameters.** The Audio Unit gave the host 2,301 parameters, none with a name the VST3's
+  list lacks (test 11), and none of the VST3's 49 MPE parameters and 16 program-change
+  parameters. The macros are "Macro 1" to "Macro 4". 21 pairs of parameters share a name (e.g.,
+  "Unsync Rate"). The VST3's list has no two names alike, which fits the survey's tool having
+  merged same-name parameters (an inference, not checked).
+- **Names don't follow the preset.** Loading the two presets (90 and 379 values changed)
+  changed no parameter's name, and the preset name the host is told stayed "Untitled".
+- **The state names the preset.** In all three states, the plugin's state held the whole
+  preset in the preset files' text serialization (section 4), with the preset's name and the
+  four macro labels. The labels matched Pigments' window (seen). The state also held the nine
+  effect slots.
+- **Effect slots.** The slots' values were steps of 1/23, as in files saved by 6.80 and later,
+  in the files' order (bus A, bus B, the aux bus; two presets).
+
+So a host that reads an Audio Unit's state after a preset change can learn the preset's name,
+its labels, and its effects, with no preset file and no asking. One instrument and one format:
+the VST3's state and the other instruments are untested.
