@@ -438,57 +438,11 @@ private final class OwnHostRoto: @unchecked Sendable {
     }
 }
 
-// MARK: - Parameter changes
-
-/// Notes which parameters change and when, from whatever thread the Audio Unit reports on.
-private final class OwnHostChanges: @unchecked Sendable {
-    private let lock = NSLock()
-    private let ignored: Set<AUParameterAddress>
-    private var addresses: Set<AUParameterAddress> = []
-    private var first: TimeInterval = 0
-    private var last: TimeInterval = 0
-
-    /// A finished burst of changes.
-    struct Burst { var parameters: Int; var first: TimeInterval; var last: TimeInterval }
-
-    /// How often each parameter has been reported, for `status`.
-    private var tally: [AUParameterAddress: Int] = [:]
-
-    /// The parameters reported most often, with their counts.
-    func busiest(_ number: Int) -> [(address: AUParameterAddress, count: Int)] {
-        lock.lock()
-        defer { lock.unlock() }
-        return tally.sorted { $0.value > $1.value }.prefix(number).map { ($0.key, $0.value) }
-    }
-
-    init(ignoring: [AUParameter]) { ignored = Set(ignoring.map(\.address)) }
-
-    func note(_ address: AUParameterAddress) {
-        let now = ownHostNow()
-        lock.lock()
-        tally[address, default: 0] += 1
-        guard !ignored.contains(address) else { lock.unlock(); return }
-        if addresses.isEmpty { first = now }
-        addresses.insert(address)
-        last = now
-        lock.unlock()
-    }
-
-    /// The burst that has been quiet for `seconds`, once.
-    func finished(quietFor seconds: TimeInterval) -> Burst? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !addresses.isEmpty, ownHostNow() - last >= seconds else { return nil }
-        defer { addresses = [] }
-        return Burst(parameters: addresses.count, first: first, last: last)
-    }
-}
-
 // MARK: - The host
 
 private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
-    /// How long parameter changes must have stopped before the state is read.
-    static let quietSeconds = 0.3
+    /// How long the instrument's notices of a new preset must have stopped before the state is read.
+    static let quietSeconds = 0.1
 
     let options: OwnHostOptions
     let engine = AVAudioEngine()
@@ -505,8 +459,10 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     var midi: OwnHostMIDI!
     var roto: OwnHostRoto!
     var macros: OwnHostMacros!
-    var changes: OwnHostChanges!
-    var observer: AUParameterObserverToken?
+    /// The first notice of a preset change not yet read, and the number of notices so far.
+    var firstNotice: TimeInterval?
+    var notices = 0
+    var shownPreset: ArturiaPresetFile?
     var signalSource: DispatchSourceSignal?
     var activity: NSObjectProtocol?
     var reads: [Double] = []
@@ -555,13 +511,13 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         let macros = (1...4).compactMap { number in all.first { $0.displayName == "Macro \(number)" } }
         ownHostLog("\(all.count) parameters; macros found: \(macros.count)")
         guard macros.count == 4 else { fail("This instrument has no parameters named \"Macro 1\" to \"Macro 4\".") }
-        // Meters are left out: a compressor's gain reduction may change for as long as sound plays,
-        // and a burst of changes would then never end (an inference from run 1, being tested).
-        let meters = all.filter { !$0.flags.contains(.flag_IsWritable) || $0.displayName.contains("GainReduction") }
-        ownHostLog("\(meters.count) meters among them are ignored")
-        let changes = OwnHostChanges(ignoring: macros + meters)
-        self.changes = changes
-        observer = unit.parameterTree?.token(byAddingParameterObserver: { address, _ in changes.note(address) })
+        // Pigments 7.0.1 has been observed to send this notice at each preset change made in its window,
+        // and to report none, or one, of the parameters the change moved.
+        AudioUnitAddPropertyListener(instrument.audioUnit, kAudioUnitProperty_PresentPreset, { context, _, _, _, _ in
+            let now = ownHostNow()
+            let host = Unmanaged<OwnHost>.fromOpaque(context).takeUnretainedValue()
+            DispatchQueue.main.async { host.presetChanged(at: now) }
+        }, Unmanaged.passUnretained(self).toOpaque())
         self.macros = OwnHostMacros(unit: instrument.audioUnit, parameters: macros, schedule: unit.scheduleParameterBlock)
         roto = OwnHostRoto(pluginName: name, macros: self.macros)
         if let port = options.roto { roto.start(port: port) }
@@ -579,7 +535,6 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
                 ownHostLog("AUDIO OVERLOAD: \(overloads - self.overloadsLogged) new, \(overloads) in all")
                 self.overloadsLogged = overloads
             }
-            if let burst = self.changes.finished(quietFor: Self.quietSeconds) { self.readPreset(after: burst) }
         }
         // Common modes, so that it runs while a control in the window is held too.
         RunLoop.main.add(timer, forMode: .common)
@@ -678,24 +633,45 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
 
     // MARK: The state
 
+    /// The instrument says its preset has changed: reads it once the notices stop, and looks again
+    /// 1 s later in case the state had not followed yet.
+    func presetChanged(at time: TimeInterval) {
+        notices += 1
+        let notice = notices
+        if firstNotice == nil { firstNotice = time }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietSeconds) {
+            guard notice == self.notices else { return }
+            let first = self.firstNotice
+            self.firstNotice = nil
+            self.readPreset(after: first)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard notice == self.notices, let state = self.instrument.auAudioUnit.fullState, let preset = ownHostPreset(inState: state),
+                  preset.name != self.shownPreset?.name || preset.macroLabels != self.shownPreset?.macroLabels else { return }
+            ownHostLog("State: it had not followed the notice yet; reading it again")
+            self.readPreset(after: time)
+        }
+    }
+
     /// Reads the preset's name and labels, shows them, and logs how long it took and what the
     /// audio did meanwhile. Overloads are reported a moment late, so they are counted 0.5 s on.
-    func readPreset(after burst: OwnHostChanges.Burst?) {
+    func readPreset(after notice: TimeInterval?) {
         let overloadsBefore = overloads, before = counts.pointee
         let began = ownHostNow()
         let state = instrument.auAudioUnit.fullState
         let ended = ownHostNow()
         let milliseconds = (ended - began) * 1000
         reads.append(milliseconds)
-        let cause = burst.map { "\($0.parameters) parameters changed over \(String(format: "%.3f", $0.last - $0.first)) s" } ?? "asked"
+        let cause = notice == nil ? "asked" : "new preset"
         guard let state else { return ownHostLog("State: none given (\(cause))") }
         guard let preset = ownHostPreset(inState: state) else {
             return ownHostLog("State: read in \(String(format: "%.1f", milliseconds)) ms, but no preset found in its keys: " + state.keys.sorted().joined(separator: ", "))
         }
+        shownPreset = preset
         roto.show(preset: preset) { names, sent in
             let now = ownHostNow()
             var text = "State: \"\(preset.name)\", knobs \(names.joined(separator: " | ")) (\(cause)); read in \(String(format: "%.1f", milliseconds)) ms, \(sent) messages sent"
-            if let burst { text += String(format: "; done %.3f s after the first change, %.3f s after the last", now - burst.first, now - burst.last) }
+            if let notice { text += String(format: "; shown %.3f s after the notice", now - notice) }
             ownHostLog(text)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -757,11 +733,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         let channels = midi.report()
         ownHostLog("MIDI passed on: " + (channels.isEmpty ? "none" : "\n             " + channels.joined(separator: "\n             ")))
         ownHostLog(roto.report())
-        let tree = instrument.auAudioUnit.parameterTree
-        ownHostLog("most reported parameters: " + changes.busiest(8).map { entry in
-            let parameter = tree?.parameter(withAddress: entry.address)
-            return "\(parameter?.displayName ?? "?") \(entry.count)\(parameter?.flags.contains(.flag_IsWritable) == true ? "" : " (read-only)")"
-        }.joined(separator: ", "))
+        ownHostLog("preset notices from the instrument: \(notices)")
         let sorted = reads.sorted()
         if let longest = sorted.last {
             ownHostLog(String(format: "state reads: %d, median %.1f ms, longest %.1f ms", sorted.count, sorted[sorted.count / 2], longest))
@@ -808,7 +780,25 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
             self.macros.set(0, to: 0.625)
             after(0.2) { look("0.2 s after setting it to 0.625") }
         }
-        after(6) { self.quit() }
+        // The arrow for the next preset at the top of Pigments 7.0.1's window, in its default size.
+        for time in [6.0, 7.5, 9.0] {
+            after(time) {
+                guard let window = self.windows.first, let content = window.contentView else { return }
+                let point = NSPoint(x: 778, y: content.frame.height - 23)
+                func click(_ type: NSEvent.EventType) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+                }
+                guard let view = content.hitTest(point), let move = click(.mouseMoved), let down = click(.leftMouseDown), let up = click(.leftMouseUp) else { return }
+                ownHostLog("check: clicking the next preset")
+                send([0x91, 55, 90])
+                view.mouseMoved(with: move)
+                after(0.05) { view.mouseDown(with: down) }
+                after(0.1) { view.mouseUp(with: up) }
+                after(1.2) { send([0x81, 55, 0]) }
+            }
+        }
+        after(10.5) { self.quit() }
     }
 }
 
