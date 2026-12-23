@@ -118,11 +118,13 @@ So for this instrument the names need no reading of the state, while for Pigment
   | State read, median | 19.5, 20.2 ms | 23.0, 22.0 ms |
   | Setting a macro | followed by its text and state | the same |
 
-  Whether the preset notice crosses to the tool was not settled: the self-check's simulated click does
-  not reach another process's window, and restoring a state gives no notice either way.
+  The preset notice crosses to the tool too, as run 11 showed. The self-check could not show it: its
+  simulated click does not reach another process's window, and restoring a state gives no notice
+  either way.
 - **Ending that process.** The tool kept running, twice, with silence from the instrument. The macros'
-  texts came back empty and the state was no longer given. macOS's notice of an ended Audio Unit was
-  not received. Watching the process itself worked. One of the two runs had one overload (7.485 ms) after it.
+  texts came back empty and the state was no longer given. macOS's notice of an ended Audio Unit had
+  not come when the self-checks ended, about 5 s later; in run 11 it came after 10 s. Watching the process
+  itself told the tool at once. One of the two runs had one overload (7.485 ms) after it.
 - **Other Arturia instruments (`--look`).** Each of the nine loaded, and each one's state held a preset
   that the existing reader understands, with a name. The labels are those of the preset each opens with, so
   "none" does not show that the instrument never has them.
@@ -143,8 +145,53 @@ So for this instrument the names need no reading of the state, while for Pigment
 - **Two instruments in one copy (`--second`).** Pigments and Serum 2 together: average cycle 0.041 ms,
   longest 0.815 ms, no overload.
 
+### At the controls (runs 7 to 13, 2026-12-23, 48,000 Hz, 64 samples)
+
+| Run | What it was for | Overloads | Average cycle | Longest cycle |
+|---|---|---|---|---|
+| 7 | Serum 2, full version | 0 in 84,059 cycles | 0.039 ms | 0.953 ms |
+| 9 | Run 7's state restored | 0 in 107,327 | 0.049 ms | 1.219 ms |
+| 10 | Pigments through the app's port | 2 in 58,238 | 0.026 ms | 3.263 ms |
+| 11 | Pigments in a separate process | 2 in 298,952 | 0.019 ms (silent for about the last half) | 3.746 ms |
+| 12a | Pigments on outputs 1/2, beside 12b | 0 in 150,876 | 0.016 ms | 0.220 ms |
+| 12b | Serum 2 on outputs 3/4, beside 12a | 0 in 146,559 | 0.056 ms | 0.787 ms |
+| 13 | Both in one copy | 0 in 131,392 | 0.060 ms | 0.743 ms |
+
+Averages include the time between notes. Run 8 stopped at once, from a fault in the tool: it looked for "Macro 1"
+after restoring the state, and the macros had the preset's own names by then. It now looks first. The
+tool also printed out-of-date texts for Serum 2's macros after a preset change, now fixed.
+
+1. **Serum 2, full version (2.1.5): passed.**
+   - "DEMO" is gone from its window (seen). All eight knobs were in use. The empty first preset showed
+     "Macro 1" to "Macro 8", and a named preset's eight names matched the window (seen).
+   - Its state now changes size with the preset: "Processor State" from 1,258 to 10,189 bytes over
+     run 7's presets, where the demo's never changed.
+   - After saving and reopening, the eight names were back (log), and knob 8 stood at 4 o'clock (seen), its
+     saved 0.891. Whether the patch sounded the same was not stated.
+2. **Beside the app: passed.** A debug build of the app from this branch ran with `--bitwig --log-relay`,
+   and the tool with `--roto "Performance Bridge"`.
+   - MIX mode controlled TotalMix FX before and after the tool started (seen).
+   - PLUGIN mode showed Pigments' macro names, the knobs worked both ways, and a preset change was
+     followed (seen).
+   - With the tool gone, the app logged that nothing answered, PLUGIN mode's screens were blank, and
+     MIX mode worked again (seen).
+   - The relay does not tell the program on its port when the Roto-Control leaves PLUGIN mode, so
+     the tool went on believing that it was in PLUGIN mode. Going back to PLUGIN mode while the tool still
+     ran was not tried.
+   - Of the 2 overloads, one came 1.2 s after a preset change and one with no preset change near it.
+3. **A separate process, by ear: passed.** Sound, window, knobs, and ten preset notices worked as in the
+   tool's own process (seen, heard). New names were shown 0.117–0.149 s after the notice. One overload came at a
+   quick preset change. The other came when the process was ended by hand: the sound went silent (heard),
+   the tool kept running, and the knobs kept the last preset's names (seen). A finished host has to
+   show that the instrument is gone. What the window showed then was not checked.
+4. **Two instruments: passed.** As two copies, each showed on its own software playback channel in
+   TotalMix FX (seen), and both sounded clean, as did both in one copy (heard). In one copy they render one after
+   the other, so their times add up.
+5. **A longer run: not done.** Adam had no time for it. Neither 15 minutes at 64 samples nor 5 minutes at 128
+   was run. The nearest is run 5: Pigments and AUDelay, about an hour, 1 overload, not all of it played.
+
 ## 6. Not tried
 
 Several instruments at once, instruments other than these two, more than one effect, effect names on knobs, MIX
-mode with TotalMix FX in the same run, other sample rates and buffers, a long session, and
+mode with TotalMix FX in the same run, other sample rates and buffers, a long session of steady playing, and
 unplugging a device while playing. SysEx and clock from keyboards are not passed on.
