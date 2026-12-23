@@ -192,6 +192,6 @@ tool also printed out-of-date texts for Serum 2's macros after a preset change, 
 
 ## 6. Not tried
 
-Several instruments at once, instruments other than these two, more than one effect, effect names on knobs, MIX
-mode with TotalMix FX in the same run, other sample rates and buffers, a long session of steady playing, and
-unplugging a device while playing. SysEx and clock from keyboards are not passed on.
+More than two instruments at once, playing instruments other than these two, more than one effect, effect
+names on knobs, other sample rates and buffers, a long session of steady playing, and unplugging a
+device while playing. SysEx and clock from keyboards are not passed on.
