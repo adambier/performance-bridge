@@ -748,7 +748,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         roto.close()
         engine.stop()
         flushOutput()
-        // Not `exit`: Pigments 7.0.1 has been observed to abort the program in its own clean-up then.
+        // Not `exit`, which has been observed to abort in clean-up while the instrument is still loaded.
         _exit(saved ? 0 : 1)
     }
 
