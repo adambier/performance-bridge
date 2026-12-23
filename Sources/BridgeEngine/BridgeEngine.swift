@@ -335,6 +335,8 @@ public final class BridgeEngine: @unchecked Sendable {
     private var hostPortError: String?
     private var lastHostPortTry: Double?
     private var openingHostPort = false
+    /// Bytes for the host while its port is opening: a host may be heard before `hostPort` is set.
+    private var hostBacklog: [UInt8] = []
     private var socket: UDPSocket?
     private var midi: MIDIConnection?
     private var ticker: Thread?
@@ -594,6 +596,7 @@ public final class BridgeEngine: @unchecked Sendable {
         switch result {
         case .success(let port) where running:
             hostPort = port
+            if !hostBacklog.isEmpty { try? port.send(hostBacklog) }
             hostPortError = nil
             pendingLogs.append("Published the MIDI port \"\(name)\" for Bitwig Studio's Roto-Control controller")
         case .success(let port):
@@ -603,6 +606,7 @@ public final class BridgeEngine: @unchecked Sendable {
             if message != hostPortError { pendingLogs.append(message + "; trying again every \(Self.seconds(settings.retryInterval))") }
             hostPortError = message
         }
+        hostBacklog = []
         lock.unlock()
         unused?.close()
     }
@@ -1147,7 +1151,9 @@ public final class BridgeEngine: @unchecked Sendable {
 
     private func carryOut(_ step: RotoSessionStep) {
         pendingLogs += step.log
-        if !step.toHost.isEmpty { try? hostPort?.send(step.toHost) }
+        if !step.toHost.isEmpty {
+            if hostPort == nil, openingHostPort { hostBacklog += step.toHost } else { try? hostPort?.send(step.toHost) }
+        }
         sendToRoto(step.toDevice)
         dispatch(step.core)
     }

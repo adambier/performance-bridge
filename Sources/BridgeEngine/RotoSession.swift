@@ -53,8 +53,8 @@ struct RotoSession {
     var logsRelay = false
 
     private let id: SurfaceID
-    /// The message the host has yet to answer, and when it was passed on.
-    private var unanswered: (message: [UInt8], since: Double)?
+    /// The messages the host has yet to answer, and when each was passed on, oldest first.
+    private var unanswered: [(message: [UInt8], since: Double)] = []
 
     /// A session for the surface `id`, with a relay if `relays`.
     init(id: SurfaceID, relays: Bool = false, hostHasMixMode: Bool = false) {
@@ -62,13 +62,13 @@ struct RotoSession {
         driver = RotoDriver(id: id)
         guard relays else { return }
         var relay = RotoRelay()
-        _ = relay.setHostOwnsMixMode(hostHasMixMode)
+        _ = relay.setHostHasMixMode(hostHasMixMode)
         self.relay = relay
         driver.hostHasMixMode = hostHasMixMode
     }
 
     /// Whether the host has MIX mode as well as PLUGIN mode.
-    var hostHasMixMode: Bool { relay?.hostOwnsMixMode ?? false }
+    var hostHasMixMode: Bool { relay?.hostHasMixMode ?? false }
     /// Whether the Roto-Control is in PLUGIN mode, as far as the relay knows; false without one.
     var isInPluginMode: Bool { relay?.knobMode == .plugin }
 
@@ -80,7 +80,7 @@ struct RotoSession {
         driver = RotoDriver(id: id)
         driver.hostHasMixMode = hostHasMixMode
         relay?.deviceRestarted()
-        unanswered = nil
+        unanswered = []
     }
 
     /// Starts the handshake for ports just opened: the bytes for the device.
@@ -106,9 +106,12 @@ struct RotoSession {
     mutating func fromHost(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
         guard !bytes.isEmpty, let output = relay?.fromHost(bytes) else { return step }
-        if !hostAnswers { step.log.append("Something is connected to the Roto-Control port for Bitwig Studio") }
-        hostAnswers = true
-        unanswered = nil
+        // Only the Roto-Control's own messages count: other programs may send, e.g., a clock to every port.
+        if output.decisions.contains(where: { $0.source == .host && RotoSysEx.unframe($0.bytes) != nil }) {
+            if !hostAnswers { step.log.append("A program is sending Roto-Control messages to the MIDI port for Bitwig Studio") }
+            hostAnswers = true
+            unanswered = []
+        }
         carryOut(output, hub: &hub, now: now, into: &step)
         return step
     }
@@ -116,7 +119,7 @@ struct RotoSession {
     /// Gives MIX mode to the host, or takes it back; nothing without a relay.
     mutating func setHostHasMixMode(_ on: Bool, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
-        guard let output = relay?.setHostOwnsMixMode(on) else { return step }
+        guard let output = relay?.setHostHasMixMode(on) else { return step }
         driver.hostHasMixMode = on
         if on { driver.handToHost() }
         carryOut(output, hub: &hub, now: now, into: &step)
@@ -127,12 +130,13 @@ struct RotoSession {
     mutating func tick(hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
         step.toDevice += driver.tick(now: now, hub: hub)
-        if let unanswered, now - unanswered.since >= Self.hostTimeout {
-            self.unanswered = nil
+        if let first = unanswered.first, now - first.since >= Self.hostTimeout {
+            let messages = unanswered.map(\.message)
+            unanswered = []
             hostAnswers = false
             relay?.forgetHost()
-            step.log.append("No answer on the Roto-Control port for Bitwig Studio")
-            toDriver(unanswered.message, hub: &hub, now: now, into: &step)
+            step.log.append("No answer on the MIDI port for Bitwig Studio; the app answers the Roto-Control itself")
+            for message in messages { toDriver(message, hub: &hub, now: now, into: &step) }
         }
         return step
     }
@@ -170,26 +174,31 @@ struct RotoSession {
         case .requestTransportStatus:
             break
         case .allTracksMode, .singleTrackMode:
-            unanswered = nil
+            unanswered = []
             return
         default:
+            // With no host, the driver follows the rest of PLUGIN mode's messages as it does without a relay.
+            if !hostAnswers, isInPluginMode { toDriver(bytes, hub: &hub, now: now, into: &step) }
             return
         }
         if hostAnswers {
-            unanswered = (bytes, now)
+            if !unanswered.contains(where: { $0.message == bytes }) { unanswered.append((bytes, now)) }
         } else {
             toDriver(bytes, hub: &hub, now: now, into: &step)
         }
     }
 
     private mutating func toDriver(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
+        let wasConnected = driver.isConnected
         let result = driver.receive(bytes, hub: &hub, now: now)
         step.toDevice += result.midi
         step.core.append(result.core)
+        // The handshake has just ended and the host has MIX mode: it is told the mode, to draw its page.
+        if !wasConnected, driver.isConnected, let relay, relay.hostHasMixMode { step.toHost += relay.lastMixMode }
         // Back in MIX mode, an answer for PLUGIN mode or the transport switches is no longer due.
         if let message = RotoIncoming(sysEx: bytes) {
             switch message {
-            case .allTracksMode, .singleTrackMode, .pingDAW: unanswered = nil
+            case .allTracksMode, .singleTrackMode, .pingDAW: unanswered = []
             default: break
             }
         }

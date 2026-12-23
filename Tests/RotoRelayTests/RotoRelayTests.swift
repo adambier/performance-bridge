@@ -443,8 +443,8 @@ final class RotoRelayTests: XCTestCase {
         var relay = RotoRelay()
         let mixPan = sx(0x0C, 0x01, 0x00, 0x01, 0x00, 0x00)
         _ = relay.fromDevice(mixPan)
-        XCTAssertEqual(relay.setHostOwnsMixMode(true).toHost, [mixPan])
-        XCTAssertTrue(relay.setHostOwnsMixMode(true).decisions.isEmpty, "no change")
+        XCTAssertEqual(relay.setHostHasMixMode(true).toHost, [mixPan])
+        XCTAssertTrue(relay.setHostHasMixMode(true).decisions.isEmpty, "no change")
         XCTAssertEqual(relay.fromDevice(setMixTrack).toHost, [setMixTrack])
         XCTAssertEqual(relay.fromDevice([0xBF, 12, 0x40]).toHost, [[0xBF, 12, 0x40]])
         XCTAssertEqual(relay.fromDevice(sx(0x0A, 0x02)).forLocal, [sx(0x0A, 0x02)], "the handshake stays local")
@@ -452,15 +452,15 @@ final class RotoRelayTests: XCTestCase {
         XCTAssertEqual(relay.fromHost([0xBF, 12, 0x10]).toDevice, [[0xBF, 12, 0x10]])
         XCTAssertEqual(relay.fromHost(sx(0x0A, 0x01)).toHost, [setMixTrack], "a host that starts again is told the mode")
         XCTAssertEqual(relay.fromDevice(setPluginMode).decisions.count, 1, "nothing to replay: no other page has been drawn")
-        XCTAssertTrue(relay.setHostOwnsMixMode(false).decisions.isEmpty, "PLUGIN mode is the host's either way")
+        XCTAssertTrue(relay.setHostHasMixMode(false).decisions.isEmpty, "PLUGIN mode is the host's either way")
         XCTAssertEqual(relay.fromDevice(setMixAllTracks).forLocal, [setMixAllTracks])
     }
 
     func testTakingMixModeBackLeavesTheModeForTheLocalOwner() {
         var relay = RotoRelay()
-        _ = relay.setHostOwnsMixMode(true)
+        _ = relay.setHostHasMixMode(true)
         _ = relay.fromDevice(setMixTrack)
-        XCTAssertEqual(relay.setHostOwnsMixMode(false).forLocal, [setMixTrack])
+        XCTAssertEqual(relay.setHostHasMixMode(false).forLocal, [setMixTrack])
         XCTAssertEqual(relay.fromHost([0xBF, 12, 0x10]).toDevice, [])
     }
 

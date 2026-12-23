@@ -383,6 +383,7 @@ and step names.
     came once more and that time Bitwig answered all eight with LEARN PARAM, 5–7 ms later. Its
     PLUGIN DETAILS for the plugin ended `01 01` then, where test 16's ended `00 01`; what in
     Bitwig differed between the two is not known.
+    In test 21 the knobs and Pigments' macros followed each other only with Show Remote Controls on.
 11. **A name change that may not arrive** (test 16). A preset change in Analog Lab V sent new
     names for knobs 1–3 and none for knob 4, twice. Whether knob 4's name had changed the first
     time was not noted. In test 17, with no preset change, the same message came for all eight
@@ -1250,28 +1251,28 @@ Shortcuts). The tenth build is the one left in Adam's Extensions folder.
 
 **Setup.** Adam's Roto-Control, firmware 4.0.0 (as it reported), a test build of the app from branch
 `bitwig-relay` at `55dca45` with `--bitwig --log-relay`, TotalMix FX, and Bitwig Studio (version not
-recorded) with one track, Pigments. The app's log prints SysEx, not control changes, so the knobs,
-buttons, and motors rest on what Adam saw. Three logs, kept outside this repository.
+recorded) with two tracks, Pigments and "Audio 2". The app's log prints SysEx, not control changes, so
+the knobs, buttons, and motors rest on what Adam saw. Three logs, kept outside this repository.
 
-- **MIX mode, before Bitwig Studio was opened:** channel names, a knob, and a mute worked as usual
+- **MIX mode, before Bitwig Studio was opened.** Channel names, a knob, and a mute worked as usual
   (seen).
-- **Connecting.** Bitwig Studio had two Roto-Control controllers: one set to the app's port and one
-  still on the device's own ports. Until the second was turned off, the Roto-Control sent PING DAW
-  three more times and the handshake ran again each time.
-- **Both modes.** Macro 1 to Macro 4 showed; a knob moved its macro and a macro moved its knob; and
+- **Connecting.** Bitwig Studio had two Roto-Control controllers, one set to the app's port and one
+  still on the device's own ports (seen). Before the second was turned off, the Roto-Control sent PING
+  DAW three more times, with a new handshake each time; the log doesn't show the cause.
+- **Both modes.** Macro 1 to Macro 4 showed. A knob moved its macro and a macro moved its knob, and
   switching between MIX and PLUGIN mode several times gave each side its own page back (seen).
 - **Transport, from MIX mode.** Play and stop reached Bitwig Studio (seen). While the transport
-  switches were showing, the knobs did nothing in TotalMix FX (seen). A log of the device's port
-  (`sbdev midi`) has 251 messages from knob 1 before the tape button was pressed. After it, it has
-  the two switches' presses and releases, and none from the knob, which Adam had been asked to turn. So
-  in transport mode the device sends no knob positions.
+  switches were showing, the knobs did nothing in TotalMix FX (seen).
+- **Knobs in transport mode.** A log of the device's port (`sbdev midi`) has 252 control changes from
+  knob 1 (126 positions) before the tape button was pressed. After that it has the presses and
+  releases of transport switches 1 and 2, and nothing from the knob, which Adam was asked to turn and
+  reported done. So the device sent no knob positions in transport mode.
 - **Bitwig Studio quit.** On SET PLUGIN MODE the app waited, logged that nothing answered, and
-  answered in its place; the next time it answered at once (screens blank, seen).
-- **The app started again with Bitwig Studio open,** in PLUGIN mode: the extension sent DAW STARTED to
-  the new port and its plugin list followed, with nothing touched in Bitwig Studio.
-- **The remote controls panel.** The knobs moved the macros only while Bitwig Studio's remote controls
-  panel was open (seen). That answers part of section 8, item 10.
+  answered in its place (screens blank, seen).
+- **The app started again with Bitwig Studio open,** in PLUGIN mode. The extension sent DAW STARTED to
+  the new port and its plugin list followed.
+- **Show Remote Controls.** The knobs and the macros followed each other only while it was on (seen).
 
-**Consequences.** The relay works from the app. Its guide has to say that the knobs pause while the
-transport switches show, that a controller left on the device's own ports has to be turned off, and
-that the panel has to be open.
+**Consequences.** The relay worked from the app in this test. The app's guide has to say that the knobs
+pause while the transport switches show, that a controller left on the device's own ports has to be
+turned off, and that Show Remote Controls has to be on.

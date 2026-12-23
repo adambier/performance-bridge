@@ -102,7 +102,7 @@ public struct RotoDriver: Sendable {
     /// (`handToHost()`). Nothing is drawn, and controls do nothing, until the
     /// Roto-Control enters MIX mode.
     private var inPluginMode = false
-    /// Whether another host has MIX mode (the app's relay), so that connecting draws no page.
+    /// Whether a host on the app's virtual port has MIX mode, so that connecting draws no page.
     public var hostHasMixMode = false
     private var selectedTrack = 0
     private var trackSet: RotoTrackSet = .audio
@@ -308,9 +308,9 @@ public struct RotoDriver: Sendable {
 
         switch message {
         case .pluginMode:
-            // PLUGIN mode is not driven yet. The answer is the start of the sequence `sbdev roto`
-            // sent in tests 2 and 3, with no plugins; that it settles the Roto-Control with no
-            // plugins is an inference, still to be tested.
+            // The driver has no plugins to show. The answer is the start of the sequence `sbdev roto`
+            // sent in tests 2 and 3, with none; the screens have been observed to go blank
+            // (docs/ROTO-CONTROL.md, tests 14 and 21).
             handToHost()
             step.midi += [RotoOutgoing.pluginCount(0), .firstPlugin(0), .pluginDetailsEnd].flatMap(\.bytes)
         case .allTracksMode(let mode):

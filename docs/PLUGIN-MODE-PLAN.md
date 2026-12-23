@@ -5,7 +5,9 @@ PLUGIN mode, what is known, and the tests that decide each part. The Bitwig Stud
 3) is in the app behind a command-line option ("In the app", below); nothing else here is. What
 else exists is for the tests: the probe (`sbdev vport`), the `ArturiaControl` library, and three
 prototypes (`sbdev roto`'s macro commands, `sbdev relay`, and `sbdev arturia`), each first run on
-Adam's Roto-Control on 2026-11-14 (section 7) and since then in the tests named below. Statements about the Roto-Control rest on
+Adam's Roto-Control on 2026-11-14 (section 7) and since then in the tests named below.
+
+Statements about the Roto-Control rest on
 `docs/ROTO-CONTROL.md`, and those about Arturia's instruments on `docs/ARTURIA.md`; statements
 about Melbourne Instruments' Bitwig extension and Logic Pro integration come from reading their code
 in [roto_control](https://github.com/Melbourne-Instruments/roto_control) (commit 2d43a72) on
@@ -53,8 +55,8 @@ shortened names, a page count that follows, and "P1" dropped for Analog Lab V's 
 part (test 19).
 
 **In the app** (2026-12-23; run that day, `docs/ROTO-CONTROL.md`, test 21). `PerformanceBridge --bitwig`
-publishes a virtual MIDI port named "Performance Bridge", for the ports of Bitwig Studio's
-Roto-Control controller. The app's engine then routes by the device's mode (`RotoSession`, on
+publishes a virtual MIDI port named "Performance Bridge", to be chosen in Bitwig Studio's settings as
+the input and output of its Roto-Control controller. The app's engine then routes by the device's mode (`RotoSession`, on
 `RotoRelay`):
 
 - **MIX mode** is the app's own page, on TotalMix FX. With `--mix-to-bitwig` it goes to Bitwig Studio
@@ -64,7 +66,7 @@ Roto-Control controller. The app's engine then routes by the device's mode (`Rot
   port (no plugins). If a program that has been heard doesn't answer within 1 second (a
   starting value), the app answers then. A program heard later takes over.
 - **A new handshake** (PING DAW) keeps the port away from the device until the device says that it
-  is in PLUGIN mode again.
+  is in PLUGIN mode again, unless the port has MIX mode too.
 
 `--log-relay` prints the SysEx messages that pass. Settings, a setup page, and the names in
 section 10, item 10, are not in the app.
@@ -143,10 +145,10 @@ Test 16 then showed them: a macro plugin and LEARN PARAM, with no learning
 
 ## 4. Transport, for Bitwig
 
-The transport switches can go to Bitwig while the device is otherwise in MIX mode on TotalMix FX, though
-the device has been observed to send no knob positions while they show (test 21), since
-TotalMix FX has no transport and the transport switches of Melbourne Instruments' Bitwig extension
-work apart from its knobs.
+The transport switches can go to Bitwig while the device is otherwise in MIX mode on TotalMix FX,
+since TotalMix FX has no transport and the transport switches of Melbourne Instruments' Bitwig
+extension work apart from its knobs. While they show, the device has been observed to send no knob
+positions (`docs/ROTO-CONTROL.md`, test 21).
 Forward REQUEST TRANSPORT STATUS and CCs 28–37; pass back TRANSPORT STATUS and CCs 28–35; drop the
 rest. Two things to know: the loop and punch-in flags in the extension's TRANSPORT STATUS are
 filled from the wrong settings (an apparent bug in its code; the lights it sends as CCs afterward

@@ -71,7 +71,7 @@ private struct Rig {
 }
 
 final class RotoSessionTests: XCTestCase {
-    private let level = TotalMixEvent.channel(bus: .input, channel: 0, parameter: "name", value: .text("Renamed"))
+    private let rename = TotalMixEvent.channel(bus: .input, channel: 0, parameter: "name", value: .text("Renamed"))
 
     func testWithoutARelayTheDriverAnswersPluginModeAsBefore() {
         var rig = Rig(relays: false)
@@ -105,7 +105,7 @@ final class RotoSessionTests: XCTestCase {
         rig.fromHost(list + [0xBF, 12, 0x40])
         XCTAssertEqual(rig.device, list + [0xBF, 12, 0x40])
         rig.clear()
-        rig.totalMix(level)
+        rig.totalMix(rename)
         rig.wait(3)
         XCTAssertEqual(rig.device, [], "no page, light, or late answer of the driver's")
         rig.fromDevice([0xBF, 12, 0x22, 0xBF, 44, 0x01, 0xBF, 20, 0x7F])
@@ -171,6 +171,36 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertEqual(rig.device, Rig.noPlugins, "its old track page is forgotten")
     }
 
+    func testEveryUnansweredMessageIsAnsweredForAGoneHost() {
+        var rig = Rig()
+        rig.fromHost(Rig.dawStarted)
+        rig.fromDevice(Rig.pluginMode)
+        rig.wait(0.5)
+        rig.fromDevice(Rig.transport)
+        rig.clear()
+        rig.wait(1)
+        XCTAssertTrue(rig.deviceHas(Rig.noPlugins))
+        XCTAssertTrue(rig.deviceHas(RotoOutgoing.transportStatus(RotoTransportStatus()).bytes))
+    }
+
+    func testWithNoHostTheRestOfPluginModeIsAsWithoutARelay() {
+        var plain = Rig(relays: false), relayed = Rig()
+        for message in [Rig.pluginMode, Rig.sx(0x0C, 0x07, 0x00), Rig.sx(0x0A, 0x09, 0x00, 0x02), Rig.mixMode] {
+            plain.fromDevice(message)
+            relayed.fromDevice(message)
+        }
+        XCTAssertFalse(plain.device.isEmpty)
+        XCTAssertEqual(relayed.device, plain.device)
+    }
+
+    func testOtherMIDIOnThePortIsNoHost() {
+        var rig = Rig()
+        rig.fromHost([0xFE, 0xF8, 0xBF, 12, 0x40])
+        XCTAssertFalse(rig.session.hostAnswers)
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertEqual(rig.device, Rig.noPlugins, "answered at once")
+    }
+
     func testLeavingPluginModeBeforeTheTimeoutLeavesMixModeAlone() {
         for mix in [false, true] {
             var rig = Rig(hostHasMixMode: mix)
@@ -222,7 +252,7 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertEqual(rig.host, Rig.pluginMode)
         rig.fromHost(Rig.sx(0x0B, 0x02, 0x01))
         rig.clear()
-        rig.totalMix(level)
+        rig.totalMix(rename)
         rig.wait(3)
         XCTAssertEqual(rig.device, [])
     }
@@ -248,7 +278,7 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertEqual(rig.host, Rig.mixMode, "the host is told the mode, to draw its page")
         let count = Rig.sx(0x0A, 0x04, 0x00, 0x02)
         rig.fromHost(count)
-        rig.totalMix(level)
+        rig.totalMix(rename)
         rig.wait(1)
         rig.fromDevice([0xBF, 20, 0x7F])
         XCTAssertEqual(rig.device, count, "the driver holds its output")
@@ -263,15 +293,17 @@ final class RotoSessionTests: XCTestCase {
     func testConnectingWithMixModeAtTheHostDrawsNoPage() {
         var rig = Rig(hostHasMixMode: true, connect: false)
         _ = rig.session.start(now: 0)
-        rig.fromDevice(Rig.sx(0x0A, 0x02) + Rig.sx(0x0A, 0x0C) + Rig.mixMode)
+        rig.fromHost(Rig.dawStarted)
+        rig.clear()
+        rig.fromDevice(Rig.sx(0x0A, 0x02) + Rig.sx(0x0A, 0x0C))
         rig.wait(1)
         XCTAssertFalse(rig.pageDrawn)
-        XCTAssertEqual(rig.host, Rig.mixMode)
+        XCTAssertEqual(rig.host, Rig.mixMode, "the host is told, though the device says nothing in MIX mode")
     }
 
     /// A knob held in MIX mode when PLUGIN mode takes over: its release goes to the host, and
     /// back in MIX mode TotalMix FX moves the knob again.
-    func testAHeldKnobIsLetGoWhenTheHostTakesOver() {
+    func testAKnobHeldWhenTheHostTakesOverMovesAgainInMixMode() {
         for relays in [false, true] {
             var rig = Rig(relays: relays)
             rig.fromDevice([0xBF, 52, 0x7F])
@@ -290,6 +322,10 @@ final class RotoSessionTests: XCTestCase {
         var settings = BridgeSettings()
         settings.takeRotoHostOptions(from: ["app"])
         XCTAssertNil(settings.rotoHostPortName, "off unless asked for")
+        var plain = BridgeSettings()
+        plain.takeRotoHostOptions(from: ["app", "--bitwig"])
+        XCTAssertEqual(plain.rotoHostPortName, "Performance Bridge")
+        XCTAssertFalse(plain.rotoHostHasMixMode)
         settings.takeRotoHostOptions(from: ["app", "--mix-to-bitwig", "--log-relay"])
         XCTAssertEqual(settings.rotoHostPortName, "Performance Bridge")
         XCTAssertTrue(settings.rotoHostHasMixMode)
