@@ -24,10 +24,13 @@ Not affiliated with or endorsed by Arturia, Melbourne Instruments, or RME.
 | 2 | Sound, after the fix | 0 |
 | 3 | The Roto-Control: labels, a preset change, knobs both ways | 0 in 157,826 cycles |
 | 4 | Run 3's state restored | 0 in 118,242 cycles |
-| 5 | Run 4's state restored, with Apple's AUDelay after Pigments, and the KeyLab's controls | 0 logged; still running when counted |
+| 5 | Run 4's state restored, with Apple's AUDelay after Pigments, and the KeyLab's controls | 1 in 2,686,564 cycles, over about an hour |
+| 6 | Xfer Records' Serum 2 (section 4) | 3 in about 12 minutes |
 
 The longest cycle in runs 3 and 4 took 0.371 ms and 0.517 ms, of 1.333 ms available. Neither run had
-a late cycle or a gap. Runs 1 and 2 left no closing count of cycles.
+a late cycle or a gap. Run 5's one overload, with one late cycle of 4.757 ms, came within 0.5 s of a
+preset change, during several quick changes. Whether loading the preset or reading the state
+caused it was not separated. Runs 1, 2, and 6 left no closing count of cycles.
 
 ## 2. The checks
 
@@ -43,14 +46,15 @@ a late cycle or a gap. Runs 1 and 2 left no closing count of cycles.
    - A knob moved its macro smoothly (seen, heard), and a macro dragged with the mouse moved its
      knob. Large moves were smooth and very small ones slightly ratcheted (seen). The cause was
      not looked for.
-   - A state read took 15.5–21.0 ms in the five runs, with no overload in runs 2 to 5. Reading it on
-     the main thread did not disturb the audio.
+   - In run 5, sixteen more preset changes were shown 0.130–0.258 s after the notice.
+   - A state read took 15.5–22.1 ms in the five runs.
 4. **Save and reopen: passed.** The same preset came back (seen). Pluck It, moved in run 3, and Timbre,
    moved in run 4, both came back where they had been left (seen; Timbre was saved at 0.646).
 5. **The KeyLab mk3: passed.** Its controls moved Pigments, and its screen showed parameter names (seen).
    It did not show the preset's macro labels (seen), as in earlier tests without this host
-   (`docs/ARTURIA.md`). Which path carried the controls, this tool's MIDI or Pigments' own
-   connection to the KeyLab, was not separated.
+   (`docs/ARTURIA.md`). The tool passed on 2,269 control
+   changes on channel 1 in that run. Whether those or Pigments' own connection to the KeyLab moved
+   the controls was not separated.
 6. **One effect: passed.** AUDelay's echoes were heard. Adam expects to want several effects in a
    chain. The prototype takes one.
 
@@ -71,8 +75,34 @@ a late cycle or a gap. Runs 1 and 2 left no closing count of cycles.
 - **Quitting.** Calling `exit` with the instrument still loaded ended in an abort in the clean-up that
   runs then. The tool leaves with `_exit` once the state is saved.
 
-## 4. Not tried
+## 4. Another maker's instrument: Serum 2 (run 6)
 
-Several instruments at once, other instruments, more than one effect, effect names on knobs, MIX
+Xfer Records' Serum 2, version 2.1.5, showing "DEMO" in its window (seen), in the same setup. Not
+affiliated with or endorsed by Xfer Records. These are observations from one run and one self-check.
+
+- **Loading.** It loaded with no change to the tool, since it has parameters named "Macro 1" to
+  "Macro 8". The tool shows the first four. Adam noticed the other four missing, and all eight would fit
+  the Roto-Control's page. The change made was to the names and the log: where the state holds no
+  Arturia preset, the knobs show the names the plugin gives a host.
+- **Sound.** It played from the KeyLab at 64 samples (heard), with 3 overloads. Two came 0.5 s and 2.2 s
+  after a preset change, and the third 415 s after the last one.
+- **Knobs.** The Roto-Control's knobs worked its macros, and a macro dragged with the mouse moved its
+  knob (seen). Two macros of one preset had little effect, and the same little effect when turned in
+  the plugin's window (heard). In a separate muted measurement, a scheduled change of its main
+  volume changed the level of the sound.
+- **Names.** The names it gives a host became the preset's own macro names at each of five preset
+  changes. After the fifth, the four on the Roto-Control matched its window exactly (seen). They are in
+  capitals, as in the window.
+- **Notice.** It sent the preset-change notice Pigments sends, once at each of the five changes.
+- **State.** Its keys that hold data are "Controller State" (354 bytes), "Processor State" (352 bytes), and
+  "data" (20,988 bytes), the same sizes at every read. None of the four macro names was readable in
+  the state. Saving and restoring was not tried. The constant size suggests that this demo's state
+  may not carry the loaded preset (an inference).
+
+So for this instrument the names need no reading of the state, while for Pigments they do.
+
+## 5. Not tried
+
+Several instruments at once, instruments other than these two, more than one effect, effect names on knobs, MIX
 mode with TotalMix FX in the same run, other sample rates and buffers, a long session, and
 unplugging a device while playing. SysEx and clock from keyboards are not passed on.
