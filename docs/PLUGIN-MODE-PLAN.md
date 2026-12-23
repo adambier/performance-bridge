@@ -52,7 +52,7 @@ parameters were read with a small host (`docs/ARTURIA.md`, test 11) and a fifth 
 shortened names, a page count that follows, and "P1" dropped for Analog Lab V's presets of one
 part (test 19).
 
-**In the app** (2026-12-23; not yet run on a Mac or with a device). `PerformanceBridge --bitwig`
+**In the app** (2026-12-23; run that day, `docs/ROTO-CONTROL.md`, test 21). `PerformanceBridge --bitwig`
 publishes a virtual MIDI port named "Performance Bridge", for the ports of Bitwig Studio's
 Roto-Control controller. The app's engine then routes by the device's mode (`RotoSession`, on
 `RotoRelay`):
@@ -143,7 +143,8 @@ Test 16 then showed them: a macro plugin and LEARN PARAM, with no learning
 
 ## 4. Transport, for Bitwig
 
-The transport switches can go to Bitwig while the knobs stay in MIX mode on TotalMix FX, since
+The transport switches can go to Bitwig while the device is otherwise in MIX mode on TotalMix FX, though
+the device has been observed to send no knob positions while they show (test 21), since
 TotalMix FX has no transport and the transport switches of Melbourne Instruments' Bitwig extension
 work apart from its knobs.
 Forward REQUEST TRANSPORT STATUS and CCs 28–37; pass back TRANSPORT STATUS and CCs 28–35; drop the

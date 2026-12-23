@@ -204,6 +204,10 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertEqual(rig.device, [0xBF, 28, 0x7F], "its lights, but not its knobs")
         rig.fromDevice([0xBF, 20, 0x7F])
         XCTAssertEqual(rig.core.messages.count, 1, "the mutes are still TotalMix FX's")
+        rig.core = CoreOutput()
+        rig.fromDevice([0xBF, 12, 0x20, 0xBF, 44, 0x00])
+        rig.wait(0.1)
+        XCTAssertFalse(rig.core.messages.isEmpty, "and so are the knobs, if the device sends them")
     }
 
     /// The device says SET PLUGIN MODE right after CONNECTED, here in one delivery.
