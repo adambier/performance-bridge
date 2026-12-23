@@ -101,7 +101,49 @@ affiliated with or endorsed by Xfer Records. These are observations from one run
 
 So for this instrument the names need no reading of the state, while for Pigments they do.
 
-## 5. Not tried
+## 5. Tests before the host is built into the app
+
+### Without anyone at the controls (self-checks, muted, 48,000 Hz, 64 samples)
+
+- **Eight macros.** An instrument with "Macro 1" to "Macro 8" gets all eight knobs. Pigments keeps four.
+- **A separate process (`--separate`).** macOS loaded Pigments in a process of its own
+  (`AUHostingServiceXPC_arrow`) when asked, and in the tool's process otherwise.
+  `AUAudioUnit.isLoadedInProcess` says which. Two runs each way, alternating:
+
+  | | In the tool's process | In a separate process |
+  |---|---|---|
+  | Average cycle, of 1.333 ms | 0.034, 0.035 ms | 0.035, 0.037 ms |
+  | Longest cycle | 0.480, 0.341 ms | 0.215, 0.314 ms |
+  | Overloads, late cycles, gaps | 0 | 0 |
+  | State read, median | 19.5, 20.2 ms | 23.0, 22.0 ms |
+  | Setting a macro | followed by its text and state | the same |
+
+  Whether the preset notice crosses to the tool was not settled: the self-check's simulated click does
+  not reach another process's window, and restoring a state gives no notice either way.
+- **Ending that process.** The tool kept running, twice, with silence from the instrument. The macros'
+  texts came back empty and the state was no longer given. macOS's notice of an ended Audio Unit was
+  not received. Watching the process itself worked. One of the two runs had one overload (7.485 ms) after it.
+- **Other Arturia instruments (`--look`).** Each of the nine loaded, and each one's state held a preset
+  that the existing reader understands, with a name. The labels are those of the preset each opens with, so
+  "none" does not show that the instrument never has them.
+
+  | Instrument | Macro labels | Macro parameters |
+  |---|---|---|
+  | Jup-8000 V 1.0.1 | yes | "Macro 1" to "Macro 4" |
+  | Memory V 1.0.0 | none | "Macro1" to "Macro4" |
+  | Pure LoFi 1.0.1 | yes | "Macro1" to "Macro4" |
+  | Pure SUB 1.0.1 | yes | "Macro 1" to "Macro 4" |
+  | SEM V3 3.0.1 | yes | "Macro1" to "Macro4" |
+  | Synthx V 1.0.7 | yes | "Macro1" to "Macro4" |
+  | CZ V 1.9.4 | none | "Macro 1" to "Macro 4" |
+  | DX7 V 1.13.4 | none | "Macro 1" to "Macro 4" |
+  | MiniFreak V 5.1.2 | none | "Macro 1" and "Macro 2", each twice |
+- **An output pair (`--outputs 3-4`).** The device's 16 outputs were mapped to that pair only, read back
+  from the output unit.
+- **Two instruments in one copy (`--second`).** Pigments and Serum 2 together: average cycle 0.041 ms,
+  longest 0.815 ms, no overload.
+
+## 6. Not tried
 
 Several instruments at once, instruments other than these two, more than one effect, effect names on knobs, MIX
 mode with TotalMix FX in the same run, other sample rates and buffers, a long session, and

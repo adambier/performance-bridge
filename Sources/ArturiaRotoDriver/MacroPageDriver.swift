@@ -4,7 +4,7 @@ import RotoControl
 #endif
 
 // A prototype driver for a plugin that this project hosts itself (`sbdev host`,
-// docs/OWN-HOST-PROTOTYPE.md): the plugin's four macros on knobs 1–4 of one macro page in the
+// docs/OWN-HOST-PROTOTYPE.md): the plugin's macros (four, or up to eight) on the knobs of one macro page in the
 // Roto-Control's PLUGIN mode. The messages and their order are those of `ArturiaRotoDriver` with
 // `waitsForControlMapped`, which worked on the device (docs/ROTO-CONTROL.md, test 15;
 // docs/ARTURIA.md, test 2). Here the host reads the plugin's values directly, so they are always
@@ -14,12 +14,12 @@ import RotoControl
 public struct MacroPageOutput: Equatable, Sendable {
     /// Messages for the Roto-Control, in order.
     public var toDevice: [ArturiaRotoDeviceMessage] = []
-    /// A macro (0–3) the user turned, with its new value from 0 to 1.
+    /// A macro (from 0) the user turned, with its new value from 0 to 1.
     public var turned: Turn?
 
     /// A macro and its new value.
     public struct Turn: Equatable, Sendable {
-        /// The macro, 0–3.
+        /// The macro, from 0.
         public var macro: Int
         /// The value, 0–1.
         public var value: Double
@@ -32,11 +32,11 @@ public struct MacroPageOutput: Equatable, Sendable {
     }
 }
 
-/// A hosted plugin's four macros on one macro page of the Roto-Control. Pure: no I/O, and the
+/// A hosted plugin's macros, up to eight, on one macro page of the Roto-Control. Pure: no I/O, and the
 /// time is passed in, in seconds. It sends the device nothing outside PLUGIN mode.
 public struct MacroPageDriver: Sendable {
-    /// The number of macros.
-    public static let macroCount = 4
+    /// The number of macros, 1–8: knob 1 is macro 1, and so on.
+    public let macroCount: Int
 
     /// The plugin's name, as the MENU window's top line shows it.
     public let pluginName: String
@@ -44,29 +44,33 @@ public struct MacroPageDriver: Sendable {
     public private(set) var isInPluginMode = false
     /// The loaded preset's name, or `nil` while it is unknown.
     public private(set) var presetName: String?
-    /// The names on knobs 1–4, fitted to the device's screens.
+    /// The names on the knobs, fitted to the device's screens.
     public private(set) var names: [String]
 
-    private var values = [Double](repeating: 0, count: macroCount)
-    private var texts = [String](repeating: "", count: macroCount)
+    private var values: [Double]
+    private var texts: [String]
     /// The position each knob stands at, by its last report or the last position sent to it.
-    private var knobPosition = [Int?](repeating: nil, count: macroCount)
-    private var lastTurn = [TimeInterval?](repeating: nil, count: macroCount)
-    private var lastText = [TimeInterval?](repeating: nil, count: macroCount)
-    private var shownText = [String?](repeating: nil, count: macroCount)
+    private var knobPosition: [Int?] = []
+    private var lastTurn: [TimeInterval?] = []
+    private var lastText: [TimeInterval?] = []
+    private var shownText: [String?] = []
 
-    /// Makes a driver for a plugin. Until `setPreset`, the knobs are named "Macro 1" to "Macro 4".
-    public init(pluginName: String) {
+    /// Makes a driver for a plugin. Until `setPreset`, the knobs are named "Macro 1" and so on.
+    public init(pluginName: String, macroCount: Int = 4) {
         self.pluginName = String(pluginName.prefix(RotoSysEx.nameFieldLength - 1))
-        names = Self.fitted([])
+        self.macroCount = min(max(macroCount, 1), 8)
+        names = Self.fitted([], count: self.macroCount)
+        values = [Double](repeating: 0, count: self.macroCount)
+        texts = [String](repeating: "", count: self.macroCount)
+        forgetKnobs()
     }
 
-    private static func fitted(_ labels: [String?]) -> [String] {
-        let full = (0..<macroCount).map { index -> String in
+    private static func fitted(_ labels: [String?], count: Int) -> [String] {
+        let full = (0..<count).map { index -> String in
             let label = index < labels.count ? labels[index] ?? "" : ""
             return label.isEmpty ? "Macro \(index + 1)" : label
         }
-        return RotoNameFit.fit(full, to: [Int](repeating: RotoSysEx.nameFieldLength - 1, count: macroCount))
+        return RotoNameFit.fit(full, to: [Int](repeating: RotoSysEx.nameFieldLength - 1, count: count))
     }
 
     private static func position(_ value: Double) -> Int {
@@ -79,26 +83,26 @@ public struct MacroPageDriver: Sendable {
     /// leaves the knob "Macro 1" and so on.
     public mutating func setPreset(name: String?, labels: [String?]) -> MacroPageOutput {
         let before = names, nameBefore = presetName
-        names = Self.fitted(labels)
+        names = Self.fitted(labels, count: macroCount)
         presetName = name
         guard isInPluginMode else { return MacroPageOutput() }
         var messages: [ArturiaRotoDeviceMessage] = []
-        for macro in 0..<Self.macroCount where names[macro] != before[macro] {
+        for macro in 0..<macroCount where names[macro] != before[macro] {
             messages.append(.message(.mappedControlName(parameterIndex: macro + 1, hash: .macroParameter(macro + 1), name: names[macro])))
         }
         if presetName != nameBefore { messages += trackName }
         return MacroPageOutput(toDevice: messages)
     }
 
-    /// Takes the four macros' values (0–1) and value texts as the plugin has them now. Call it
+    /// Takes the macros' values (0–1) and value texts as the plugin has them now. Call it
     /// every 20 ms or so: a value held back while its knob is turned is sent by a later call.
     public mutating func setValues(_ values: [Double], texts: [String], now: TimeInterval) -> MacroPageOutput {
-        guard values.count == Self.macroCount, texts.count == Self.macroCount else { return MacroPageOutput() }
+        guard values.count == macroCount, texts.count == macroCount else { return MacroPageOutput() }
         self.values = values
         self.texts = texts
         guard isInPluginMode else { return MacroPageOutput() }
         var messages: [ArturiaRotoDeviceMessage] = []
-        for macro in 0..<Self.macroCount {
+        for macro in 0..<macroCount {
             let isHeld = lastTurn[macro].map { now - $0 < ArturiaRotoDriver.holdSeconds } ?? false
             let position = Self.position(values[macro])
             // A knob not yet asked for with CONTROL MAPPED has no position and is left alone.
@@ -133,12 +137,12 @@ public struct MacroPageDriver: Sendable {
             return MacroPageOutput(toDevice: pluginList)
         case .message(.controlMapped(let mapping)) where isInPluginMode:
             let macro = mapping.parameterIndex - 1
-            guard (0..<Self.macroCount).contains(macro) else { return MacroPageOutput() }
+            guard (0..<macroCount).contains(macro) else { return MacroPageOutput() }
             let position = Self.position(values[macro])
             knobPosition[macro] = position
             shownText[macro] = texts[macro]
             return MacroPageOutput(toDevice: [.message(.learnParameter(.macro(macro + 1, name: names[macro], position: position)))])
-        case .control(.knob(let knob, let position)) where isInPluginMode && (0..<Self.macroCount).contains(knob):
+        case .control(.knob(let knob, let position)) where isInPluginMode && (0..<macroCount).contains(knob):
             lastTurn[knob] = now
             knobPosition[knob] = position
             let value = Double(position) / Double(RotoSysEx.maximum14Bit)
@@ -150,10 +154,10 @@ public struct MacroPageDriver: Sendable {
     }
 
     private mutating func forgetKnobs() {
-        knobPosition = [Int?](repeating: nil, count: Self.macroCount)
-        lastTurn = [TimeInterval?](repeating: nil, count: Self.macroCount)
-        lastText = [TimeInterval?](repeating: nil, count: Self.macroCount)
-        shownText = [String?](repeating: nil, count: Self.macroCount)
+        knobPosition = [Int?](repeating: nil, count: macroCount)
+        lastTurn = [TimeInterval?](repeating: nil, count: macroCount)
+        lastText = [TimeInterval?](repeating: nil, count: macroCount)
+        shownText = [String?](repeating: nil, count: macroCount)
     }
 
     private var pluginList: [ArturiaRotoDeviceMessage] {

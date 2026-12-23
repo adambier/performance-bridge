@@ -1,5 +1,5 @@
 // sbdev host: a prototype that hosts an Arturia instrument's Audio Unit itself, plays it from MIDI
-// keyboards through an audio device, and shows its four macros on the Roto-Control's PLUGIN mode,
+// keyboards through an audio device, and shows its macros on the Roto-Control's PLUGIN mode,
 // with no DAW in between (docs/OWN-HOST-PROTOTYPE.md has what was run).
 //
 // Threads: CoreMIDI's thread passes each channel message straight to the Audio Unit; Core Audio's
@@ -23,6 +23,12 @@ let ownHostUsage = """
       --buffer N       the buffer in samples (default 64)
       --midi NAME      take MIDI from this source only (default: every source but the Roto-Control's)
       --effect NAME    place this effect Audio Unit after the instrument, and show its window
+      --outputs A-B    the pair of the device's outputs to play to, e.g. 3-4 (default 1-2)
+      --separate       ask macOS to load the instrument in a process of its own
+      --second NAME    a second instrument in this same program, played by the same keyboards and
+                       mixed into the same outputs; the Roto-Control stays with the first
+      --look           load the instrument with no window or sound, say yes or no about its preset
+                       and macros, and quit
       --load FILE      restore a state saved with --save
       --save FILE      save the instrument's state on quitting (keep such files in hw-tests/)
       --roto NAME      the Roto-Control's MIDI port (default "Roto")
@@ -35,6 +41,7 @@ let ownHostCommandHelp = """
       status        prints the audio counts, the MIDI counts by channel, and the macros
       read          reads the preset's name and macro labels now
       find A, B     says whether each text is readable in the instrument's state
+      load FILE     restores a saved state now
       mark <text>   prints a line with the time and the text
       help          this list
       quit          saves (with --save) and exits
@@ -62,6 +69,10 @@ private struct OwnHostOptions {
     var buffer: UInt32 = 64
     var midi: String?
     var effect: String?
+    var firstOutput = 1
+    var separate = false
+    var second: String?
+    var look = false
     var load: String?
     var save: String?
     var roto: String? = "Roto"
@@ -84,6 +95,13 @@ private func parseOwnHostOptions(_ arguments: ArraySlice<String>) -> OwnHostOpti
             options.buffer = size
         case "--midi": options.midi = value(argument)
         case "--effect": options.effect = value(argument)
+        case "--outputs":
+            let pair = value(argument).split(separator: "-").compactMap { Int($0) }
+            guard pair.count == 2, pair[0] >= 1, pair[1] == pair[0] + 1 else { fail("--outputs needs two neighboring outputs, e.g. 3-4.") }
+            options.firstOutput = pair[0]
+        case "--separate": options.separate = true
+        case "--second": options.second = value(argument)
+        case "--look": options.look = true
         case "--load": options.load = (value(argument) as NSString).expandingTildeInPath
         case "--save": options.save = (value(argument) as NSString).expandingTildeInPath
         case "--roto": options.roto = value(argument)
@@ -129,6 +147,9 @@ private struct OwnHostRenderCounts {
     /// Cycles that did not begin at the sample where the one before ended.
     var gaps: UInt64 = 0
     var longestTicks: UInt64 = 0
+    var totalTicks: UInt64 = 0
+    /// Cycles whose rendering took more than half of the time available.
+    var overHalf: UInt64 = 0
     var frames: UInt32 = 0
     var began: UInt64 = 0
     var nextSample: Double = -1
@@ -147,6 +168,8 @@ private let ownHostRenderNotify: AURenderCallback = { context, flags, time, _, f
     } else if flags.pointee.contains(.unitRenderAction_PostRender) {
         let took = mach_absolute_time() - counts.pointee.began
         counts.pointee.cycles += 1
+        counts.pointee.totalTicks += took
+        if Double(took) * 2 > Double(frames) * counts.pointee.ticksPerSample { counts.pointee.overHalf += 1 }
         if took > counts.pointee.longestTicks { counts.pointee.longestTicks = took }
         if Double(took) > Double(frames) * counts.pointee.ticksPerSample { counts.pointee.late += 1 }
     }
@@ -226,11 +249,13 @@ private final class OwnHostMIDI: @unchecked Sendable {
     private let only: String?
     private let excluded: String?
     private let send: AUScheduleMIDIEventBlock
+    private let second: AUScheduleMIDIEventBlock?
     private var connected: Set<MIDIEndpointRef> = []
     /// Messages passed on, by status (8–E, less 8) × 16 + channel; then those for CC 74 by channel.
     private let counts = UnsafeMutablePointer<UInt64>.allocate(capacity: 8 * 16 + 16)
 
-    init(only: String?, excluded: String?, send: @escaping AUScheduleMIDIEventBlock) {
+    init(only: String?, excluded: String?, send: @escaping AUScheduleMIDIEventBlock, second: AUScheduleMIDIEventBlock?) {
+        self.second = second
         self.only = only
         self.excluded = excluded
         self.send = send
@@ -238,7 +263,7 @@ private final class OwnHostMIDI: @unchecked Sendable {
     }
 
     func start() {
-        let counts = counts, send = send
+        let counts = counts, send = send, second = second
         var status = MIDIClientCreateWithBlock("sbdev host" as CFString, &client) { [weak self] note in
             guard note.pointee.messageID == .msgSetupChanged else { return }
             DispatchQueue.main.async { self?.connectSources() }
@@ -262,7 +287,9 @@ private final class OwnHostMIDI: @unchecked Sendable {
                     counts[(kind - 8) * 16 + channel] += 1
                     if kind == 0xB, bytes.1 == 74 { counts[8 * 16 + channel] += 1 }
                     withUnsafeBytes(of: bytes) { raw in
-                        send(AUEventSampleTimeImmediate, 0, kind == 0xC || kind == 0xD ? 2 : 3, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+                        let start = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                        send(AUEventSampleTimeImmediate, 0, kind == 0xC || kind == 0xD ? 2 : 3, start)
+                        second?(AUEventSampleTimeImmediate, 0, kind == 0xC || kind == 0xD ? 2 : 3, start)
                     }
                 }
             }
@@ -311,7 +338,7 @@ private final class OwnHostMIDI: @unchecked Sendable {
 
 // MARK: - The macros
 
-/// The instrument's four macros, as fractions of their range.
+/// The instrument's macros, as fractions of their range.
 ///
 /// A value is set through the Audio Unit's schedule block: Pigments 7.0.1 has been observed to
 /// take a value set that way (its text and its saved state follow), and to keep its old one when it
@@ -370,7 +397,7 @@ private final class OwnHostRoto: @unchecked Sendable {
     private var lastTurnLogged: TimeInterval = -1
 
     init(pluginName: String, macros: OwnHostMacros) {
-        driver = MacroPageDriver(pluginName: pluginName)
+        driver = MacroPageDriver(pluginName: pluginName, macroCount: macros.parameters.count)
         self.macros = macros
     }
 
@@ -469,6 +496,10 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     var overloadsLogged = 0
     var instrument: AVAudioUnit!
     var effect: AVAudioUnit?
+    var second: AVAudioUnit?
+    var processWatches: [DispatchSourceProcess] = []
+    var lateLogged: UInt64 = 0
+    var gapsLogged: UInt64 = 0
     var windows: [NSWindow] = []
     var midi: OwnHostMIDI!
     var roto: OwnHostRoto!
@@ -500,8 +531,28 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Playing an instrument")
         let component = ownHostComponent(options.name, type: kAudioUnitType_MusicDevice, kind: "instrument")
         ownHostLog("Loading \(component.manufacturerName) \(component.name) \(component.versionString)")
-        load(component) { unit in
+        let hostsBefore = Self.hostProcesses()
+        load(component, separate: options.separate) { unit in
             self.instrument = unit
+            // macOS may load it in this process all the same; this is how it says so.
+            let own = Self.hostProcesses().subtracting(hostsBefore).sorted()
+            ownHostLog("Loaded in \(unit.auAudioUnit.isLoadedInProcess ? "this process" : "a separate process")"
+                + (own.isEmpty ? "" : "; new process: " + own.joined(separator: ", ")))
+            for pid in own.compactMap({ $0.split(separator: " ").first.flatMap { pid_t($0) } }) {
+                let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+                watch.setEventHandler { ownHostLog("PROCESS \(pid) ENDED, the one the instrument ran in") }
+                watch.resume()
+                self.processWatches.append(watch)
+            }
+            if self.options.look { return self.look(component.name) }
+            if let name = self.options.second {
+                let second = ownHostComponent(name, type: kAudioUnitType_MusicDevice, kind: "instrument")
+                ownHostLog("Loading \(second.manufacturerName) \(second.name) \(second.versionString)")
+                return self.load(second) { unit in
+                    self.second = unit
+                    self.run(component.name)
+                }
+            }
             guard let name = self.options.effect else { return self.run(component.name) }
             let effect = ownHostComponent(name, type: kAudioUnitType_Effect, kind: "effect")
             ownHostLog("Loading \(effect.manufacturerName) \(effect.name) \(effect.versionString)")
@@ -512,8 +563,35 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         }
     }
 
-    private func load(_ component: AVAudioUnitComponent, then: @escaping (AVAudioUnit) -> Void) {
-        AVAudioUnit.instantiate(with: component.audioComponentDescription, options: []) { unit, error in
+    /// The processes macOS runs Audio Units in, as "pid name".
+    private static func hostProcesses() -> Set<String> {
+        let ps = Process(), pipe = Pipe()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-axo", "pid=,comm="]
+        ps.standardOutput = pipe
+        guard (try? ps.run()) != nil else { return [] }
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return Set(text.split(separator: "\n").compactMap { line in
+            let words = line.split(separator: " ", maxSplits: 1)
+            guard words.count == 2, words[1].contains("AUHosting") else { return nil }
+            return "\(words[0]) \((String(words[1]) as NSString).lastPathComponent)"
+        })
+    }
+
+    /// `--look`: yes or no about the preset and the macros; nothing from the state itself.
+    private func look(_ name: String) {
+        let preset = instrument.auAudioUnit.fullState.flatMap { ownHostPreset(inState: $0) }
+        let names = (instrument.auAudioUnit.parameterTree?.allParameters ?? []).map(\.displayName)
+        let macros = names.filter { $0.lowercased().hasPrefix("macro") }
+        func answer(_ yes: Bool) -> String { yes ? "yes" : "no" }
+        ownHostLog("look: \(name) | preset read: \(answer(preset != nil)) | has a name: \(answer(!(preset?.name ?? "").isEmpty))"
+            + " | macro labels: \(preset?.macroLabels.filter { !($0 ?? "").isEmpty }.count ?? 0) of \(preset?.macroLabels.count ?? 0)"
+            + " | parameters: \(names.count), macros: \(macros.isEmpty ? "none so named" : macros.prefix(8).joined(separator: ", "))")
+        _exit(0)
+    }
+
+    private func load(_ component: AVAudioUnitComponent, separate: Bool = false, then: @escaping (AVAudioUnit) -> Void) {
+        AVAudioUnit.instantiate(with: component.audioComponentDescription, options: separate ? .loadOutOfProcess : []) { unit, error in
             DispatchQueue.main.async {
                 guard let unit else { fail("Could not load \(component.name): \(error?.localizedDescription ?? "no error given").") }
                 then(unit)
@@ -526,9 +604,10 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         startAudio()
         if let path = options.load { restore(path) }
         let all = unit.parameterTree?.allParameters ?? []
-        let macros = (1...4).compactMap { number in all.first { $0.displayName == "Macro \(number)" } }
+        var macros = (1...8).compactMap { number in all.first { $0.displayName == "Macro \(number)" } }
+        if macros.count < 8 { macros = Array(macros.prefix(4)) }
         ownHostLog("\(all.count) parameters; macros found: \(macros.count)")
-        guard macros.count == 4 else { fail("This instrument has no parameters named \"Macro 1\" to \"Macro 4\".") }
+        guard macros.count >= 4 else { fail("This instrument has no parameters named \"Macro 1\" to \"Macro 4\".") }
         // Pigments 7.0.1 has been observed to send this notice at each preset change made in its window,
         // and to report none, or one, of the parameters the change moved.
         AudioUnitAddPropertyListener(instrument.audioUnit, kAudioUnitProperty_PresentPreset, { context, _, _, _, _ in
@@ -536,6 +615,10 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
             let host = Unmanaged<OwnHost>.fromOpaque(context).takeUnretainedValue()
             DispatchQueue.main.async { host.presetChanged(at: now) }
         }, Unmanaged.passUnretained(self).toOpaque())
+        // The instrument's own process ended.
+        NotificationCenter.default.addObserver(forName: NSNotification.Name(kAudioComponentInstanceInvalidationNotification as String), object: nil, queue: nil) { _ in
+            ownHostLog("THE INSTRUMENT'S PROCESS ENDED (macOS's notice)")
+        }
         self.macros = OwnHostMacros(unit: instrument.audioUnit, parameters: macros, schedule: unit.scheduleParameterBlock)
         roto = OwnHostRoto(pluginName: name, macros: self.macros)
         if let port = options.roto { roto.start(port: port) }
@@ -543,15 +626,21 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         if options.check {
             do { checkPort = try VirtualMIDIPort(clientName: "sbdev host check", name: "sbdev host check") { _ in } } catch { fail("\(error)") }
         }
-        midi = OwnHostMIDI(only: options.check ? "sbdev host check" : options.midi, excluded: options.roto, send: send)
+        midi = OwnHostMIDI(only: options.check ? "sbdev host check" : options.midi, excluded: options.roto, send: send, second: second?.auAudioUnit.scheduleMIDIEventBlock)
         midi.start()
         showWindow(of: unit, title: name)
         if let effect { showWindow(of: effect.auAudioUnit, title: effect.name) }
+        if let second { showWindow(of: second.auAudioUnit, title: second.name) }
         let timer = Timer(timeInterval: 0.02, repeats: true) { _ in
             let overloads = self.overloads
             if overloads > self.overloadsLogged {
                 ownHostLog("AUDIO OVERLOAD: \(overloads - self.overloadsLogged) new, \(overloads) in all")
                 self.overloadsLogged = overloads
+            }
+            let now = self.counts.pointee
+            if now.late > self.lateLogged || now.gaps > self.gapsLogged {
+                ownHostLog("AUDIO: \(now.late - self.lateLogged) new late cycles, \(now.gaps - self.gapsLogged) new gaps")
+                (self.lateLogged, self.gapsLogged) = (now.late, now.gaps)
             }
         }
         // Common modes, so that it runs while a control in the window is held too.
@@ -591,6 +680,11 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         }
         engine.connect(last, to: engine.mainMixerNode, format: format)
         engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        if let second {
+            engine.attach(second)
+            engine.connect(second, to: engine.mainMixerNode, format: format)
+        }
+        if options.firstOutput > 1 { choosePair(output) }
         if options.check {
             engine.mainMixerNode.outputVolume = 0
             last.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in
@@ -622,10 +716,31 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         }
     }
 
+    /// Sends the mix to the chosen pair of the device's outputs, and nothing to the others.
+    private func choosePair(_ output: AudioUnit) {
+        var streams = OwnHostDevice.address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &size) == noErr, size > 0 else { fail("Could not count the device's outputs.") }
+        let memory = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
+        defer { memory.deallocate() }
+        guard AudioObjectGetPropertyData(device, &streams, 0, nil, &size, memory) == noErr else { fail("Could not count the device's outputs.") }
+        let channels = UnsafeMutableAudioBufferListPointer(memory.assumingMemoryBound(to: AudioBufferList.self)).reduce(0) { $0 + Int($1.mNumberChannels) }
+        guard options.firstOutput < channels else { fail("The device has \(channels) outputs.") }
+        var map = [Int32](repeating: -1, count: channels)
+        map[options.firstOutput - 1] = 0
+        map[options.firstOutput] = 1
+        let status = AudioUnitSetProperty(output, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Global, 0, &map, UInt32(channels * 4))
+        guard status == noErr else { fail("Could not choose the outputs (status \(status)).") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            var back = [Int32](repeating: -9, count: channels), size = UInt32(channels * 4)
+            let status = AudioUnitGetProperty(output, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Global, 0, &back, &size)
+            ownHostLog("Audio: outputs \(back.indices.filter { back[$0] >= 0 }.map { String($0 + 1) }.joined(separator: "-")) of \(channels)" + (status == noErr ? "" : " (status \(status))"))
+        }
+    }
+
     private func audioReport() -> String {
         let now = counts.pointee
-        return String(format: "audio: %d overloads, %llu late cycles, %llu gaps, in %llu cycles; the longest took %.3f ms of %.3f ms", overloads, now.late, now.gaps,
-                      now.cycles, ownHostMilliseconds(ticks: now.longestTicks), ownHostMilliseconds(ticks: UInt64(Double(now.frames) * now.ticksPerSample)))
+        return String(format: "audio: %d overloads, %llu late cycles, %llu gaps, in %llu cycles; the average took %.3f ms, %llu took over half the time, the longest took %.3f ms of %.3f ms", overloads, now.late, now.gaps,
+                      now.cycles, ownHostMilliseconds(ticks: now.totalTicks / max(now.cycles, 1)), now.overHalf, ownHostMilliseconds(ticks: now.longestTicks), ownHostMilliseconds(ticks: UInt64(Double(now.frames) * now.ticksPerSample)))
     }
 
     // MARK: The window
@@ -646,8 +761,8 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // The instrument's window closes the program; an effect's only itself.
-        if let window = notification.object as? NSWindow, window.title != effect?.name { quit() }
+        // The instrument's window closes the program; an effect's or a second instrument's only itself.
+        if let window = notification.object as? NSWindow, window.title != effect?.name, window.title != second?.name { quit() }
     }
 
     // MARK: The state
@@ -796,6 +911,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         case "status": report()
         case "read": readPreset(after: nil)
         case "find": find(words.dropFirst().joined(separator: " ").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        case "load": restore((words.dropFirst().joined(separator: " ") as NSString).expandingTildeInPath)
         case "mark": ownHostLog("mark  " + words.dropFirst().joined(separator: " "))
         default: ownHostLog("Unknown command. Type `help`.")
         }

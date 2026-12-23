@@ -79,4 +79,16 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.setValues([0, 0, 0, 0], texts: texts("2"), now: 1.02).toDevice, [])
         XCTAssertEqual(driver.setValues([0, 0, 0, 0], texts: texts("2"), now: 1.1).toDevice, [.message(.showValue(.knob, control: 0, text: "2"))])
     }
+
+    func testEightMacrosFillThePage() {
+        var driver = MacroPageDriver(pluginName: "Serum 2", macroCount: 8)
+        _ = driver.setPreset(name: nil, labels: ["PLUCK"])
+        XCTAssertEqual(driver.names.count, 8)
+        XCTAssertEqual(driver.names[7], "Macro 8")
+        _ = driver.setValues([0, 0, 0, 0, 0, 0, 0, 1], texts: [String](repeating: "", count: 8), now: 0)
+        _ = driver.fromDevice(.message(.pluginMode), now: 0)
+        XCTAssertEqual(driver.fromDevice(mapped(8), now: 0).toDevice,
+                       [.message(.learnParameter(.macro(8, name: "Macro 8", position: RotoSysEx.maximum14Bit)))])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(7, position: 0)), now: 1).turned, .init(macro: 7, value: 0))
+    }
 }
