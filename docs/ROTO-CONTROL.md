@@ -66,6 +66,8 @@ words ("inference", "untested").
     (2026-11-15), section 9; firmware not read again.
 [^test-19]: [Test 19](#test-19-2026-11-15-a-fifth-build-in-bitwig-studio-p1-dropped-and-the-page-count)
     (2026-11-15), section 9; firmware 3.3.0.
+[^test-21]: [Test 21](#test-21-2026-12-23-the-apps-own-relay-to-bitwig-studio) (2026-12-23), section 9;
+    firmware 4.0.0.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
@@ -286,7 +288,7 @@ doc, which only pairs the knob CCs. That CCs 12–19 carry the high 7 bits and C
 bits is from Bitwig's and Logic's code.[^bitwig][^logic] The rest:
 
 - **Switch values.** In MIX mode, with type `02`, a switch sends 127 on each press and nothing on release, and changes no state by itself: the host decides the new state and sets the light (section 6). This holds in record-arm, mute, and solo modes.[^test-1][^test-2][^test-3] With type `01` a switch also sends 0 on release, and still changes nothing by itself.[^test-3] In PLUGIN mode a switch sends the mapped parameter's value instead (section 4a).[^test-2] `RotoControlDecoder` reports the value as sent, and a driver reads it as a press or a value depending on the mode. Bitwig treats 127 as pressed and 0 as released.[^bitwig]
-- **Transport switches.** Ableton reads them as play, stop, record, session record, loop, punch-in, punch-out, and re-enable automation.[^ableton] That order matches TRANSPORT STATUS.[^sysex-1.6] With type `02` the Roto-Control sends them in transport mode, 127 on press and 0 on release, and asks for TRANSPORT STATUS when that mode is entered.[^test-2]
+- **Transport switches.** Ableton reads them as play, stop, record, session record, loop, punch-in, punch-out, and re-enable automation.[^ableton] That order matches TRANSPORT STATUS.[^sysex-1.6] With type `02` the Roto-Control sends them in transport mode, 127 on press and 0 on release, and asks for TRANSPORT STATUS when that mode is entered.[^test-2] In that mode it has been observed to send no knob positions.[^test-21]
 - **CCs 36 and 37.** Ableton also listens on these, the two CCs after the transport switches, for rewind and fast-forward.[^ableton][^bitwig] The SysEx doc does not list them. `RotoControl` reports them as other CCs.
 - **CC 64.** The Roto-Control sends it, with a knob's index as the value, and Ableton then sets that knob's parameter to its default.[^ableton] The SysEx doc names it "level at 0 dB" without saying what triggers it. With type `01`, in all-tracks level mode, the Roto-Control sent it each time a knob landed in its 0 dB indent: ten times out of ten passes, always with the knob reporting exactly 13926 in the same millisecond, and the knob then said nothing for 32–601 ms. Seen: the indent was too weak to feel. With type `02` there was no CC 64 in 31 passes of knob 1 through 13926 (12 in level mode, 19 in pan mode).[^test-3] Melbourne Instruments' release notes add 0 dB indents for volume (3.0.1, Logic) and for volume and send knobs (3.1.0, all three DAWs).[^release-notes] Sends, and the exact position of the `02` indent (section 3), are untested. With type `01`, CC 64 has therefore been observed only as a notice that a knob reached the indent, not as a reset gesture; a TotalMix FX driver that claims `02` will not see it.
 - **Meters hold.** A meter has been observed to stay where it was set until the host sets it again; the host sends the falls as well as the rises.[^test-2]
@@ -381,6 +383,7 @@ and step names.
     came once more and that time Bitwig answered all eight with LEARN PARAM, 5–7 ms later. Its
     PLUGIN DETAILS for the plugin ended `01 01` then, where test 16's ended `00 01`; what in
     Bitwig differed between the two is not known.
+    In test 21 the knobs and Pigments' macros followed only with Show Remote Controls on.
 11. **A name change that may not arrive** (test 16). A preset change in Analog Lab V sent new
     names for knobs 1–3 and none for knob 4, twice. Whether knob 4's name had changed the first
     time was not noted. In test 17, with no preset change, the same message came for all eight
@@ -1243,3 +1246,33 @@ at 17.6 s Bitwig described Pigments with two pages (a third log, 482 lines).
   and removed once more, the same (287.5 s and 289.9 s). Bitwig's controller console opens with a keyboard
 shortcut that has to be assigned first ("Show Control Script Console", in Settings,
 Shortcuts). The tenth build is the one left in Adam's Extensions folder.
+
+### Test 21 (2026-12-23): the app's own relay to Bitwig Studio
+
+**Setup.** Adam's Roto-Control, firmware 4.0.0 (as it reported), a test build of the app from branch
+`bitwig-relay` at `55dca45` with `--bitwig --log-relay`, TotalMix FX, and Bitwig Studio (version not
+recorded) with two tracks, Pigments and "Audio 2". The app's log prints SysEx, not control changes, so
+the knobs, buttons, and motors rest on what Adam saw. Three logs, kept outside this repository.
+
+- **MIX mode, before Bitwig Studio was opened.** Channel names, a knob, and a mute worked as usual
+  (seen).
+- **Connecting.** Bitwig Studio had two Roto-Control controllers, one set to the app's port and one
+  still on the device's own ports (seen). Before the second was turned off, the Roto-Control sent PING
+  DAW three more times, with a new handshake each time; the log doesn't show the cause.
+- **Both modes.** Macro 1 to Macro 4 showed. A knob moved its macro and a macro moved its knob, and
+  switching between MIX and PLUGIN mode several times gave each side its own page back (seen).
+- **Transport, from MIX mode.** Play and stop reached Bitwig Studio (seen). While the transport
+  switches were showing, the knobs did nothing in TotalMix FX (seen).
+- **Knobs in transport mode.** A log of the device's port (`sbdev midi`) has 252 control changes from
+  knob 1 (126 positions) before the tape button was pressed. After that it has the presses and
+  releases of transport switches 1 and 2, and nothing from the knob, which Adam was asked to turn and
+  reported done. So the device sent no knob positions in transport mode.
+- **Bitwig Studio quit.** On SET PLUGIN MODE the app waited, logged that nothing answered, and
+  answered in its place (screens blank, seen).
+- **The app started again with Bitwig Studio open,** in PLUGIN mode. The extension sent DAW STARTED to
+  the new port and its plugin list followed.
+- **Show Remote Controls.** The knobs and the macros followed only while it was on (seen).
+
+**Consequences.** The relay worked from the app in this test. The app's guide has to say that the knobs
+pause while the transport switches show, that a controller left on the device's own ports has to be
+turned off, and that Show Remote Controls has to be on.

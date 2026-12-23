@@ -163,6 +163,7 @@ SOURCES=(
     Sources/UDPTransport/*.swift
     Sources/SurfaceCore/*.swift
     Sources/RotoDriver/*.swift
+    Sources/RotoRelay/*.swift
     Sources/LaunchControl/*.swift
     Sources/LaunchControlDriver/*.swift
     Sources/OXIE16/*.swift
