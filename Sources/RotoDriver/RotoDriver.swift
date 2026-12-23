@@ -309,8 +309,8 @@ public struct RotoDriver: Sendable {
         switch message {
         case .pluginMode:
             // The driver has no plugins to show. The answer is the start of the sequence `sbdev roto`
-            // sent in tests 2 and 3, with none; the screens have been observed to go blank
-            // (docs/ROTO-CONTROL.md, tests 14 and 21).
+            // sent in tests 2 and 3, with none; the track screens have been observed to go dark
+            // or blank (docs/ROTO-CONTROL.md, tests 14 and 21).
             handToHost()
             step.midi += [RotoOutgoing.pluginCount(0), .firstPlugin(0), .pluginDetailsEnd].flatMap(\.bytes)
         case .allTracksMode(let mode):

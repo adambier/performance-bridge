@@ -383,7 +383,7 @@ and step names.
     came once more and that time Bitwig answered all eight with LEARN PARAM, 5–7 ms later. Its
     PLUGIN DETAILS for the plugin ended `01 01` then, where test 16's ended `00 01`; what in
     Bitwig differed between the two is not known.
-    In test 21 the knobs and Pigments' macros followed each other only with Show Remote Controls on.
+    In test 21 the knobs and Pigments' macros followed only with Show Remote Controls on.
 11. **A name change that may not arrive** (test 16). A preset change in Analog Lab V sent new
     names for knobs 1–3 and none for knob 4, twice. Whether knob 4's name had changed the first
     time was not noted. In test 17, with no preset change, the same message came for all eight
@@ -1271,7 +1271,7 @@ the knobs, buttons, and motors rest on what Adam saw. Three logs, kept outside t
   answered in its place (screens blank, seen).
 - **The app started again with Bitwig Studio open,** in PLUGIN mode. The extension sent DAW STARTED to
   the new port and its plugin list followed.
-- **Show Remote Controls.** The knobs and the macros followed each other only while it was on (seen).
+- **Show Remote Controls.** The knobs and the macros followed only while it was on (seen).
 
 **Consequences.** The relay worked from the app in this test. The app's guide has to say that the knobs
 pause while the transport switches show, that a controller left on the device's own ports has to be
