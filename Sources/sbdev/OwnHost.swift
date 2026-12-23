@@ -451,12 +451,23 @@ private final class OwnHostChanges: @unchecked Sendable {
     /// A finished burst of changes.
     struct Burst { var parameters: Int; var first: TimeInterval; var last: TimeInterval }
 
+    /// How often each parameter has been reported, for `status`.
+    private var tally: [AUParameterAddress: Int] = [:]
+
+    /// The parameters reported most often, with their counts.
+    func busiest(_ number: Int) -> [(address: AUParameterAddress, count: Int)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return tally.sorted { $0.value > $1.value }.prefix(number).map { ($0.key, $0.value) }
+    }
+
     init(ignoring: [AUParameter]) { ignored = Set(ignoring.map(\.address)) }
 
     func note(_ address: AUParameterAddress) {
-        guard !ignored.contains(address) else { return }
         let now = ownHostNow()
         lock.lock()
+        tally[address, default: 0] += 1
+        guard !ignored.contains(address) else { lock.unlock(); return }
         if addresses.isEmpty { first = now }
         addresses.insert(address)
         last = now
@@ -483,7 +494,11 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     let engine = AVAudioEngine()
     let counts = UnsafeMutablePointer<OwnHostRenderCounts>.allocate(capacity: 1)
     var device = AudioObjectID(0)
-    var overloads = 0 // on the main queue
+    let overloadQueue = DispatchQueue(label: "sbdev host overloads", qos: .userInteractive)
+    /// Written only on `overloadQueue`; a reader may see it a moment late.
+    let overloadCount = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+    var overloads: Int { overloadCount.pointee }
+    var overloadsLogged = 0
     var instrument: AVAudioUnit!
     var effect: AVAudioUnit?
     var windows: [NSWindow] = []
@@ -502,6 +517,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     init(options: OwnHostOptions) {
         self.options = options
         counts.initialize(to: OwnHostRenderCounts())
+        overloadCount.initialize(to: 0)
     }
 
     // MARK: Starting
@@ -539,7 +555,11 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         let macros = (1...4).compactMap { number in all.first { $0.displayName == "Macro \(number)" } }
         ownHostLog("\(all.count) parameters; macros found: \(macros.count)")
         guard macros.count == 4 else { fail("This instrument has no parameters named \"Macro 1\" to \"Macro 4\".") }
-        let changes = OwnHostChanges(ignoring: macros)
+        // Meters are left out: a compressor's gain reduction may change for as long as sound plays,
+        // and a burst of changes would then never end (an inference from run 1, being tested).
+        let meters = all.filter { !$0.flags.contains(.flag_IsWritable) || $0.displayName.contains("GainReduction") }
+        ownHostLog("\(meters.count) meters among them are ignored")
+        let changes = OwnHostChanges(ignoring: macros + meters)
         self.changes = changes
         observer = unit.parameterTree?.token(byAddingParameterObserver: { address, _ in changes.note(address) })
         self.macros = OwnHostMacros(unit: instrument.audioUnit, parameters: macros, schedule: unit.scheduleParameterBlock)
@@ -553,9 +573,16 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         midi.start()
         showWindow(of: unit, title: name)
         if let effect { showWindow(of: effect.auAudioUnit, title: effect.name) }
-        Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+        let timer = Timer(timeInterval: 0.02, repeats: true) { _ in
+            let overloads = self.overloads
+            if overloads > self.overloadsLogged {
+                ownHostLog("AUDIO OVERLOAD: \(overloads - self.overloadsLogged) new, \(overloads) in all")
+                self.overloadsLogged = overloads
+            }
             if let burst = self.changes.finished(quietFor: Self.quietSeconds) { self.readPreset(after: burst) }
         }
+        // Common modes, so that it runs while a control in the window is held too.
+        RunLoop.main.add(timer, forMode: .common)
         readPreset(after: nil)
         signal(SIGINT, SIG_IGN)
         // Control-C also ends a `tee` the log goes through; the state must still be saved.
@@ -603,10 +630,11 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         counts.pointee.ticksPerSample = 1e6 / ownHostMilliseconds(ticks: 1_000_000) * 1000 / rate
         AudioUnitAddRenderNotify(output, ownHostRenderNotify, counts)
         var overload = OwnHostDevice.address(kAudioDeviceProcessorOverload)
-        AudioObjectAddPropertyListenerBlock(device, &overload, .main) { _, _ in
-            self.overloads += 1
-            ownHostLog("AUDIO OVERLOAD, number \(self.overloads)")
-        }
+        // Core Audio's audio thread waits for this block to return (seen in a sample of the running
+        // program), so it only counts, on a queue of its own. Run on the main queue, one overload
+        // at a preset change caused the next, and the sound stopped (docs/OWN-HOST-PROTOTYPE.md, run 1).
+        let count = overloadCount
+        AudioObjectAddPropertyListenerBlock(device, &overload, overloadQueue) { _, _ in count.pointee += 1 }
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
             ownHostLog("Audio: the device's settings changed; starting again")
             self.counts.pointee.nextSample = -1
@@ -729,6 +757,11 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         let channels = midi.report()
         ownHostLog("MIDI passed on: " + (channels.isEmpty ? "none" : "\n             " + channels.joined(separator: "\n             ")))
         ownHostLog(roto.report())
+        let tree = instrument.auAudioUnit.parameterTree
+        ownHostLog("most reported parameters: " + changes.busiest(8).map { entry in
+            let parameter = tree?.parameter(withAddress: entry.address)
+            return "\(parameter?.displayName ?? "?") \(entry.count)\(parameter?.flags.contains(.flag_IsWritable) == true ? "" : " (read-only)")"
+        }.joined(separator: ", "))
         let sorted = reads.sorted()
         if let longest = sorted.last {
             ownHostLog(String(format: "state reads: %d, median %.1f ms, longest %.1f ms", sorted.count, sorted[sorted.count / 2], longest))
