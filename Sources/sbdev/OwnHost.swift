@@ -1,0 +1,796 @@
+// sbdev host: a prototype that hosts an Arturia instrument's Audio Unit itself, plays it from MIDI
+// keyboards through an audio device, and shows its four macros on the Roto-Control's PLUGIN mode,
+// with no DAW in between (docs/OWN-HOST-PROTOTYPE.md has what was run).
+//
+// Threads: CoreMIDI's thread passes each channel message straight to the Audio Unit; Core Audio's
+// thread renders, with a notify callback that only counts; `queue` owns the Roto-Control, its
+// driver, and the macros' values; the main thread owns the windows and reads the saved state.
+
+import Foundation
+import RotoControl
+import ArturiaControl
+import ArturiaRotoDriver
+import MIDITransport
+
+let ownHostUsage = """
+    Usage: sbdev host NAME [options]
+
+      Loads the instrument Audio Unit called NAME (part of a name is enough, e.g. Pigments), shows
+      its window, plays it from MIDI keyboards, and shows its macros on a Roto-Control in PLUGIN
+      mode. Quit Performance Bridge and Bitwig Studio first. A prototype.
+
+      --device NAME    the audio output device (default: the Mac's default output)
+      --buffer N       the buffer in samples (default 64)
+      --midi NAME      take MIDI from this source only (default: every source but the Roto-Control's)
+      --effect NAME    place this effect Audio Unit after the instrument, and show its window
+      --load FILE      restore a state saved with --save
+      --save FILE      save the instrument's state on quitting (keep such files in hw-tests/)
+      --roto NAME      the Roto-Control's MIDI port (default "Roto")
+      --no-roto        leave the Roto-Control alone
+      --check          a check with nobody playing: muted, plays notes from a virtual MIDI source,
+                       reports what was heard and how long reads take, and quits
+    """
+
+let ownHostCommandHelp = """
+      status        prints the audio counts, the MIDI counts by channel, and the macros
+      read          reads the preset's name and macro labels now
+      mark <text>   prints a line with the time and the text
+      help          this list
+      quit          saves (with --save) and exits
+    """
+
+/// The preset's name and macro labels in the state an Arturia instrument gives its host: the
+/// text form `ArturiaPresetFile` reads, under the key "Controller State".
+func ownHostPreset(inState state: [String: Any]) -> ArturiaPresetFile? {
+    switch state["Controller State"] {
+    case let data as Data: return ArturiaPresetFile(bytes: Array(data))
+    case let text as String: return ArturiaPresetFile(bytes: Array(text.utf8))
+    default: return nil
+    }
+}
+
+#if canImport(AVFoundation) && canImport(AppKit) && canImport(CoreAudioKit) && canImport(CoreMIDI)
+import AppKit
+import AVFoundation
+import CoreAudioKit
+import CoreMIDI
+
+private struct OwnHostOptions {
+    var name = ""
+    var device: String?
+    var buffer: UInt32 = 64
+    var midi: String?
+    var effect: String?
+    var load: String?
+    var save: String?
+    var roto: String? = "Roto"
+    var check = false
+}
+
+private func parseOwnHostOptions(_ arguments: ArraySlice<String>) -> OwnHostOptions {
+    var options = OwnHostOptions()
+    var words: [String] = []
+    var rest = arguments
+    func value(_ option: String) -> String {
+        guard let text = rest.popFirst() else { fail("\(option) needs a value.\n\n\(ownHostUsage)") }
+        return text
+    }
+    while let argument = rest.popFirst() {
+        switch argument {
+        case "--device": options.device = value(argument)
+        case "--buffer":
+            guard let size = UInt32(value(argument)), size >= 16, size <= 4096 else { fail("--buffer needs a number from 16 to 4096.") }
+            options.buffer = size
+        case "--midi": options.midi = value(argument)
+        case "--effect": options.effect = value(argument)
+        case "--load": options.load = (value(argument) as NSString).expandingTildeInPath
+        case "--save": options.save = (value(argument) as NSString).expandingTildeInPath
+        case "--roto": options.roto = value(argument)
+        case "--no-roto": options.roto = nil
+        case "--check": options.check = true
+        case "-h", "--help": print(ownHostUsage + "\n\nCommands while it runs:\n" + ownHostCommandHelp); exit(0)
+        default:
+            guard !argument.hasPrefix("-") else { fail("Unknown option \(argument).\n\n\(ownHostUsage)") }
+            words.append(argument)
+        }
+    }
+    guard !words.isEmpty else { fail(ownHostUsage) }
+    options.name = words.joined(separator: " ")
+    return options
+}
+
+// MARK: - The log
+
+private let ownHostStart = DispatchTime.now().uptimeNanoseconds
+private let ownHostLogLock = NSLock()
+
+private func ownHostNow() -> TimeInterval {
+    // Read first: a global is set when it is first used, which must not be after the time now.
+    let start = ownHostStart
+    return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+}
+
+private func ownHostLog(_ text: String) {
+    ownHostLogLock.lock()
+    print(String(format: "%9.3f  ", ownHostNow()) + text)
+    flushOutput()
+    ownHostLogLock.unlock()
+}
+
+// MARK: - Audio counts
+
+/// What the render callback counts. Plain numbers in fixed memory: the audio thread takes no lock
+/// and allocates nothing, and a reader may see a count one cycle old.
+private struct OwnHostRenderCounts {
+    var cycles: UInt64 = 0
+    /// Cycles whose rendering took longer than the cycle lasts.
+    var late: UInt64 = 0
+    /// Cycles that did not begin at the sample where the one before ended.
+    var gaps: UInt64 = 0
+    var longestTicks: UInt64 = 0
+    var frames: UInt32 = 0
+    var began: UInt64 = 0
+    var nextSample: Double = -1
+    /// Ticks one sample lasts.
+    var ticksPerSample: Double = 0
+}
+
+private let ownHostRenderNotify: AURenderCallback = { context, flags, time, _, frames, _ in
+    let counts = context.assumingMemoryBound(to: OwnHostRenderCounts.self)
+    if flags.pointee.contains(.unitRenderAction_PreRender) {
+        counts.pointee.began = mach_absolute_time()
+        let sample = time.pointee.mSampleTime
+        if counts.pointee.nextSample >= 0, abs(sample - counts.pointee.nextSample) > 0.5 { counts.pointee.gaps += 1 }
+        counts.pointee.nextSample = sample + Double(frames)
+        counts.pointee.frames = frames
+    } else if flags.pointee.contains(.unitRenderAction_PostRender) {
+        let took = mach_absolute_time() - counts.pointee.began
+        counts.pointee.cycles += 1
+        if took > counts.pointee.longestTicks { counts.pointee.longestTicks = took }
+        if Double(took) > Double(frames) * counts.pointee.ticksPerSample { counts.pointee.late += 1 }
+    }
+    return noErr
+}
+
+private func ownHostMilliseconds(ticks: UInt64) -> Double {
+    var base = mach_timebase_info_data_t()
+    mach_timebase_info(&base)
+    return Double(ticks) * Double(base.numer) / Double(base.denom) / 1e6
+}
+
+// MARK: - The audio device
+
+private enum OwnHostDevice {
+    static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    static func read<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: Value) -> Value? {
+        var address = address(selector), size = UInt32(MemoryLayout<Value>.size), value = initial
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
+        return status == noErr ? value : nil
+    }
+
+    static func name(_ device: AudioObjectID) -> String {
+        var address = address(kAudioObjectPropertyName), size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var name: Unmanaged<CFString>?
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr, let name else { return "(unnamed)" }
+        return name.takeRetainedValue() as String
+    }
+
+    static func outputs() -> [AudioObjectID] {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = address(kAudioHardwarePropertyDevices), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
+        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &devices) == noErr else { return [] }
+        return devices.filter {
+            var streams = Self.address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), size: UInt32 = 0
+            return AudioObjectGetPropertyDataSize($0, &streams, 0, nil, &size) == noErr && size > 0
+        }
+    }
+
+    static func find(_ name: String?) -> AudioObjectID {
+        guard let name else {
+            guard let device = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), device != 0 else {
+                fail("The Mac has no default output device.")
+            }
+            return device
+        }
+        let devices = outputs()
+        let matches = devices.filter { Self.name($0).localizedCaseInsensitiveContains(name) }
+        guard let device = matches.first(where: { Self.name($0).caseInsensitiveCompare(name) == .orderedSame }) ?? (matches.count == 1 ? matches[0] : nil) else {
+            fail("No single output device matches \"\(name)\". The output devices are: " + devices.map(Self.name).joined(separator: ", "))
+        }
+        return device
+    }
+}
+
+private func ownHostComponent(_ name: String, type: OSType, kind: String) -> AVAudioUnitComponent {
+    let any = AudioComponentDescription(componentType: type, componentSubType: 0, componentManufacturer: 0, componentFlags: 0, componentFlagsMask: 0)
+    let matches = AVAudioUnitComponentManager.shared().components(matching: any).filter { $0.name.localizedCaseInsensitiveContains(name) }
+    guard let found = matches.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) ?? (matches.count == 1 ? matches[0] : nil) else {
+        fail(matches.isEmpty ? "No \(kind) Audio Unit's name contains \"\(name)\"." : "More than one \(kind) matches: " + matches.map(\.name).joined(separator: ", "))
+    }
+    return found
+}
+
+// MARK: - MIDI in
+
+/// Every wanted MIDI source, passed to the Audio Unit one channel message at a time, unchanged and
+/// on CoreMIDI's thread. SysEx and clock are left out.
+private final class OwnHostMIDI: @unchecked Sendable {
+    private var client = MIDIClientRef()
+    private var port = MIDIPortRef()
+    private let only: String?
+    private let excluded: String?
+    private let send: AUScheduleMIDIEventBlock
+    private var connected: Set<MIDIEndpointRef> = []
+    /// Messages passed on, by status (8–E, less 8) × 16 + channel; then those for CC 74 by channel.
+    private let counts = UnsafeMutablePointer<UInt64>.allocate(capacity: 8 * 16 + 16)
+
+    init(only: String?, excluded: String?, send: @escaping AUScheduleMIDIEventBlock) {
+        self.only = only
+        self.excluded = excluded
+        self.send = send
+        counts.initialize(repeating: 0, count: 8 * 16 + 16)
+    }
+
+    func start() {
+        let counts = counts, send = send
+        var status = MIDIClientCreateWithBlock("sbdev host" as CFString, &client) { [weak self] note in
+            guard note.pointee.messageID == .msgSetupChanged else { return }
+            DispatchQueue.main.async { self?.connectSources() }
+        }
+        guard status == noErr else { fail("CoreMIDI gave no client (status \(status)).") }
+        status = MIDIInputPortCreateWithProtocol(client, "sbdev host in" as CFString, ._1_0, &port) { list, _ in
+            for packet in list.unsafeSequence() {
+                let offset = MemoryLayout<MIDIEventPacket>.offset(of: \MIDIEventPacket.words) ?? 12
+                let words = UnsafeRawPointer(packet).advanced(by: offset).assumingMemoryBound(to: UInt32.self)
+                var index = 0
+                let count = Int(packet.pointee.wordCount)
+                while index < count {
+                    let word = words[index]
+                    let type = word >> 28
+                    // Words in a message, by its type (the UMP format).
+                    index += type <= 2 || type == 6 || type == 7 ? 1 : type == 3 || type == 4 || (8...10).contains(type) ? 2 : type == 11 || type == 12 ? 3 : 4
+                    guard type == 2 else { continue }
+                    let bytes = (UInt8(truncatingIfNeeded: word >> 16), UInt8(truncatingIfNeeded: word >> 8), UInt8(truncatingIfNeeded: word))
+                    let kind = Int(bytes.0 >> 4), channel = Int(bytes.0 & 0x0F)
+                    guard kind >= 8, kind <= 14 else { continue }
+                    counts[(kind - 8) * 16 + channel] += 1
+                    if kind == 0xB, bytes.1 == 74 { counts[8 * 16 + channel] += 1 }
+                    withUnsafeBytes(of: bytes) { raw in
+                        send(AUEventSampleTimeImmediate, 0, kind == 0xC || kind == 0xD ? 2 : 3, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+                    }
+                }
+            }
+        }
+        guard status == noErr else { fail("CoreMIDI gave no input port (status \(status)).") }
+        connectSources()
+        if connected.isEmpty { ownHostLog("MIDI: no source to play from\(only.map { " matches \"\($0)\"" } ?? "").") }
+    }
+
+    private static func name(_ endpoint: MIDIEndpointRef) -> String {
+        var name: Unmanaged<CFString>?
+        MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &name)
+        return (name?.takeRetainedValue() as String?) ?? "(unnamed)"
+    }
+
+    private func connectSources() {
+        let all = (0..<MIDIGetNumberOfSources()).map { MIDIGetSource($0) }
+        connected.formIntersection(all)
+        let exact = all.filter { source in only.map { Self.name(source).caseInsensitiveCompare($0) == .orderedSame } ?? false }
+        for source in all where !connected.contains(source) {
+            let name = Self.name(source)
+            if let only {
+                guard exact.isEmpty ? name.localizedCaseInsensitiveContains(only) : exact.contains(source) else { continue }
+            } else if name.localizedCaseInsensitiveContains("Roto-Control") || excluded.map({ name.localizedCaseInsensitiveContains($0) }) ?? false {
+                continue
+            }
+            let status = MIDIPortConnectSource(port, source, nil)
+            if status == noErr { connected.insert(source) }
+            ownHostLog("MIDI from \"\(name)\"" + (status == noErr ? "" : ": could not listen (status \(status))"))
+        }
+    }
+
+    /// The messages passed on so far, by channel.
+    func report() -> [String] {
+        let kinds = ["note off", "note on", "poly pressure", "CC", "program", "pressure", "bend"]
+        return (0..<16).compactMap { channel in
+            var parts = kinds.indices.compactMap { kind -> String? in
+                let count = counts[kind * 16 + channel]
+                return count == 0 ? nil : "\(kinds[kind]) \(count)"
+            }
+            if counts[8 * 16 + channel] > 0 { parts.append("(CC 74: \(counts[8 * 16 + channel]))") }
+            return parts.isEmpty ? nil : "channel \(channel + 1): " + parts.joined(separator: ", ")
+        }
+    }
+}
+
+// MARK: - The macros
+
+/// The instrument's four macros, as fractions of their range.
+///
+/// A value is set through the Audio Unit's schedule block: Pigments 7.0.1 has been observed to
+/// take a value set that way (its text and its saved state follow), and to keep its old one when it
+/// is set with `AUParameter.value` or `AudioUnitSetParameter` alone. A value is read with
+/// `AudioUnitGetParameter`, since `AUParameter.value` has been observed to lag behind it.
+private struct OwnHostMacros: @unchecked Sendable {
+    let unit: AudioUnit
+    let parameters: [AUParameter]
+    let schedule: AUScheduleParameterBlock
+
+    var values: [Double] {
+        parameters.map { parameter in
+            var value: AudioUnitParameterValue = 0
+            AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value)
+            let span = parameter.maxValue - parameter.minValue
+            return span > 0 ? Double((value - parameter.minValue) / span) : 0
+        }
+    }
+
+    /// The plugin's own text for each value.
+    var texts: [String] { parameters.map { $0.string(fromValue: nil) } }
+
+    func set(_ macro: Int, to fraction: Double) {
+        guard parameters.indices.contains(macro) else { return }
+        let parameter = parameters[macro]
+        schedule(AUEventSampleTimeImmediate, 0, parameter.address,
+                 parameter.minValue + AUValue(fraction) * (parameter.maxValue - parameter.minValue))
+    }
+}
+
+// MARK: - The Roto-Control
+
+/// The Roto-Control and its driver. Everything runs on `queue`.
+private final class OwnHostRoto: @unchecked Sendable {
+    let queue = DispatchQueue(label: "sbdev host roto", qos: .userInteractive)
+    private var driver: MacroPageDriver
+    private var local = RelayLocalOwner()
+    private var decoder = RotoInputDecoder()
+    private var device: MIDIConnection?
+    private let macros: OwnHostMacros
+    private var timer: DispatchSourceTimer?
+    private var turns = 0
+    private var lastTurnLogged: TimeInterval = -1
+
+    init(pluginName: String, macros: OwnHostMacros) {
+        driver = MacroPageDriver(pluginName: pluginName)
+        self.macros = macros
+    }
+
+    func start(port: String) {
+        queue.sync {
+            do {
+                device = try MIDIConnection(clientName: "sbdev host roto", sourceName: port, destinationName: port) { [weak self] bytes in
+                    self?.queue.async { self?.fromDevice(bytes) }
+                }
+            } catch {
+                ownHostLog("Roto-Control: \(error) Going on without it.")
+                return
+            }
+            ownHostLog("Roto-Control: \"\(device!.source.name)\"")
+            send(local.handshake.start().map { .message($0) })
+        }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
+        self.timer = timer
+    }
+
+    func close() { queue.sync { timer?.cancel(); device?.close(); device = nil } }
+
+    private func tick() {
+        guard driver.isInPluginMode else { return }
+        send(driver.setValues(macros.values, texts: macros.texts, now: ownHostNow()).toDevice)
+    }
+
+    private func fromDevice(_ bytes: [UInt8]) {
+        for input in decoder.feed(bytes) {
+            let wasInPluginMode = driver.isInPluginMode
+            // The values are read first, so that a mode change or CONTROL MAPPED shows them as they are.
+            if case .message = input {
+                _ = driver.setValues(macros.values, texts: macros.texts, now: ownHostNow())
+            }
+            let output = driver.fromDevice(input, now: ownHostNow())
+            if wasInPluginMode != driver.isInPluginMode { ownHostLog("Roto-Control: now in \(driver.isInPluginMode ? "PLUGIN" : "MIX") mode") }
+            if let turn = output.turned {
+                macros.set(turn.macro, to: turn.value)
+                turns += 1
+                if ownHostNow() - lastTurnLogged > 0.5 { ownHostLog("Roto-Control: knob \(turn.macro + 1) turned") }
+                lastTurnLogged = ownHostNow()
+            }
+            send(output.toDevice)
+            if case .message(let message) = input {
+                if case .controlMapped(let mapping) = message { ownHostLog("Roto-Control: asked for macro \(mapping.parameterIndex)") }
+                if arturiaIsForLocalOwner(message, inPluginMode: driver.isInPluginMode) {
+                    send(local.react(to: message).map { .message($0) })
+                }
+            }
+        }
+    }
+
+    /// Shows a preset's name and labels, then calls `done` on this queue once they are sent.
+    func show(preset: ArturiaPresetFile, done: @escaping @Sendable (_ names: [String], _ sent: Int) -> Void) {
+        queue.async { [self] in
+            let messages = driver.setPreset(name: preset.name, labels: preset.macroLabels).toDevice
+            send(messages)
+            done(driver.names, messages.count)
+        }
+    }
+
+    func report() -> String {
+        queue.sync {
+            "macros: " + zip(driver.names, macros.texts).map { "\"\($0)\" \($1)" }.joined(separator: ", ")
+                + "; Roto-Control \(device == nil ? "not connected" : driver.isInPluginMode ? "in PLUGIN mode" : "not in PLUGIN mode"), \(turns) knob messages"
+        }
+    }
+
+    private func send(_ messages: [ArturiaRotoDeviceMessage]) {
+        guard let device else { return }
+        for message in messages {
+            do { try device.send(message.bytes) } catch { ownHostLog("Roto-Control: could not send: \(error)") }
+            // The pause after a SysEx message that every sbdev command keeps.
+            if message.bytes.first == 0xF0 { Thread.sleep(forTimeInterval: 0.005) }
+        }
+    }
+}
+
+// MARK: - Parameter changes
+
+/// Notes which parameters change and when, from whatever thread the Audio Unit reports on.
+private final class OwnHostChanges: @unchecked Sendable {
+    private let lock = NSLock()
+    private let ignored: Set<AUParameterAddress>
+    private var addresses: Set<AUParameterAddress> = []
+    private var first: TimeInterval = 0
+    private var last: TimeInterval = 0
+
+    /// A finished burst of changes.
+    struct Burst { var parameters: Int; var first: TimeInterval; var last: TimeInterval }
+
+    init(ignoring: [AUParameter]) { ignored = Set(ignoring.map(\.address)) }
+
+    func note(_ address: AUParameterAddress) {
+        guard !ignored.contains(address) else { return }
+        let now = ownHostNow()
+        lock.lock()
+        if addresses.isEmpty { first = now }
+        addresses.insert(address)
+        last = now
+        lock.unlock()
+    }
+
+    /// The burst that has been quiet for `seconds`, once.
+    func finished(quietFor seconds: TimeInterval) -> Burst? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !addresses.isEmpty, ownHostNow() - last >= seconds else { return nil }
+        defer { addresses = [] }
+        return Burst(parameters: addresses.count, first: first, last: last)
+    }
+}
+
+// MARK: - The host
+
+private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
+    /// How long parameter changes must have stopped before the state is read.
+    static let quietSeconds = 0.3
+
+    let options: OwnHostOptions
+    let engine = AVAudioEngine()
+    let counts = UnsafeMutablePointer<OwnHostRenderCounts>.allocate(capacity: 1)
+    var device = AudioObjectID(0)
+    var overloads = 0 // on the main queue
+    var instrument: AVAudioUnit!
+    var effect: AVAudioUnit?
+    var windows: [NSWindow] = []
+    var midi: OwnHostMIDI!
+    var roto: OwnHostRoto!
+    var macros: OwnHostMacros!
+    var changes: OwnHostChanges!
+    var observer: AUParameterObserverToken?
+    var signalSource: DispatchSourceSignal?
+    var activity: NSObjectProtocol?
+    var reads: [Double] = []
+    var checkPort: VirtualMIDIPort?
+    var peak: Float = 0 // on the main queue
+    var isQuitting = false
+
+    init(options: OwnHostOptions) {
+        self.options = options
+        counts.initialize(to: OwnHostRenderCounts())
+    }
+
+    // MARK: Starting
+
+    func start() {
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Playing an instrument")
+        let component = ownHostComponent(options.name, type: kAudioUnitType_MusicDevice, kind: "instrument")
+        ownHostLog("Loading \(component.manufacturerName) \(component.name) \(component.versionString)")
+        load(component) { unit in
+            self.instrument = unit
+            guard let name = self.options.effect else { return self.run(component.name) }
+            let effect = ownHostComponent(name, type: kAudioUnitType_Effect, kind: "effect")
+            ownHostLog("Loading \(effect.manufacturerName) \(effect.name) \(effect.versionString)")
+            self.load(effect) { unit in
+                self.effect = unit
+                self.run(component.name)
+            }
+        }
+    }
+
+    private func load(_ component: AVAudioUnitComponent, then: @escaping (AVAudioUnit) -> Void) {
+        AVAudioUnit.instantiate(with: component.audioComponentDescription, options: []) { unit, error in
+            DispatchQueue.main.async {
+                guard let unit else { fail("Could not load \(component.name): \(error?.localizedDescription ?? "no error given").") }
+                then(unit)
+            }
+        }
+    }
+
+    private func run(_ name: String) {
+        let unit = instrument.auAudioUnit
+        startAudio()
+        if let path = options.load { restore(path) }
+        let all = unit.parameterTree?.allParameters ?? []
+        let macros = (1...4).compactMap { number in all.first { $0.displayName == "Macro \(number)" } }
+        ownHostLog("\(all.count) parameters; macros found: \(macros.count)")
+        guard macros.count == 4 else { fail("This instrument has no parameters named \"Macro 1\" to \"Macro 4\".") }
+        let changes = OwnHostChanges(ignoring: macros)
+        self.changes = changes
+        observer = unit.parameterTree?.token(byAddingParameterObserver: { address, _ in changes.note(address) })
+        self.macros = OwnHostMacros(unit: instrument.audioUnit, parameters: macros, schedule: unit.scheduleParameterBlock)
+        roto = OwnHostRoto(pluginName: name, macros: self.macros)
+        if let port = options.roto { roto.start(port: port) }
+        guard let send = unit.scheduleMIDIEventBlock else { fail("The Audio Unit takes no MIDI.") }
+        if options.check {
+            do { checkPort = try VirtualMIDIPort(clientName: "sbdev host check", name: "sbdev host check") { _ in } } catch { fail("\(error)") }
+        }
+        midi = OwnHostMIDI(only: options.check ? "sbdev host check" : options.midi, excluded: options.roto, send: send)
+        midi.start()
+        showWindow(of: unit, title: name)
+        if let effect { showWindow(of: effect.auAudioUnit, title: effect.name) }
+        Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+            if let burst = self.changes.finished(quietFor: Self.quietSeconds) { self.readPreset(after: burst) }
+        }
+        readPreset(after: nil)
+        signal(SIGINT, SIG_IGN)
+        // Control-C also ends a `tee` the log goes through; the state must still be saved.
+        signal(SIGPIPE, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        source.setEventHandler { self.quit() }
+        source.resume()
+        signalSource = source
+        readCommands()
+        if options.check { runCheck() } else { ownHostLog("Ready. Type `help` for commands, `quit` to stop.") }
+    }
+
+    // MARK: Audio
+
+    private func startAudio() {
+        device = OwnHostDevice.find(options.device)
+        guard let output = engine.outputNode.audioUnit else { fail("The audio engine has no output unit.") }
+        var status = AudioUnitSetProperty(output, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioObjectID>.size))
+        guard status == noErr else { fail("Could not use \(OwnHostDevice.name(device)) (status \(status)).") }
+        var address = OwnHostDevice.address(kAudioDevicePropertyBufferFrameSize), frames = options.buffer
+        status = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &frames)
+        if status != noErr { ownHostLog("Audio: the device refused a buffer of \(frames) (status \(status))") }
+        guard let rate = OwnHostDevice.read(device, kAudioDevicePropertyNominalSampleRate, Float64(0)), rate > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else { fail("Could not read the device's sample rate.") }
+
+        engine.attach(instrument)
+        var last: AVAudioNode = instrument
+        if let effect {
+            engine.attach(effect)
+            engine.connect(instrument, to: effect, format: format)
+            last = effect
+        }
+        engine.connect(last, to: engine.mainMixerNode, format: format)
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        if options.check {
+            engine.mainMixerNode.outputVolume = 0
+            last.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in
+                var peak: Float = 0
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    for frame in 0..<Int(buffer.frameLength) { peak = max(peak, abs(buffer.floatChannelData?[channel][frame] ?? 0)) }
+                }
+                DispatchQueue.main.async { self.peak = max(self.peak, peak) }
+            }
+        }
+        counts.pointee.ticksPerSample = 1e6 / ownHostMilliseconds(ticks: 1_000_000) * 1000 / rate
+        AudioUnitAddRenderNotify(output, ownHostRenderNotify, counts)
+        var overload = OwnHostDevice.address(kAudioDeviceProcessorOverload)
+        AudioObjectAddPropertyListenerBlock(device, &overload, .main) { _, _ in
+            self.overloads += 1
+            ownHostLog("AUDIO OVERLOAD, number \(self.overloads)")
+        }
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+            ownHostLog("Audio: the device's settings changed; starting again")
+            self.counts.pointee.nextSample = -1
+            do { try self.engine.start() } catch { ownHostLog("Audio: could not start again: \(error.localizedDescription)") }
+        }
+        do { try engine.start() } catch { fail("Could not start the audio: \(error.localizedDescription)") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            let rate = OwnHostDevice.read(self.device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
+            let frames = OwnHostDevice.read(self.device, kAudioDevicePropertyBufferFrameSize, UInt32(0)) ?? 0
+            ownHostLog("Audio: \"\(OwnHostDevice.name(self.device))\", \(Int(rate)) Hz, buffer \(frames) samples; each cycle renders \(self.counts.pointee.frames)")
+        }
+    }
+
+    private func audioReport() -> String {
+        let now = counts.pointee
+        return String(format: "audio: %d overloads, %llu late cycles, %llu gaps, in %llu cycles; the longest took %.3f ms of %.3f ms", overloads, now.late, now.gaps,
+                      now.cycles, ownHostMilliseconds(ticks: now.longestTicks), ownHostMilliseconds(ticks: UInt64(Double(now.frames) * now.ticksPerSample)))
+    }
+
+    // MARK: The window
+
+    private func showWindow(of unit: AUAudioUnit, title: String) {
+        unit.requestViewController { controller in
+            DispatchQueue.main.async {
+                guard let controller else { ownHostLog("\(title) gave no window."); return }
+                let window = NSWindow(contentViewController: controller)
+                window.title = title
+                window.isReleasedWhenClosed = false
+                window.delegate = self
+                window.makeKeyAndOrderFront(nil)
+                if !self.options.check { NSApplication.shared.activate(ignoringOtherApps: true) }
+                self.windows.append(window)
+            }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // The instrument's window closes the program; an effect's only itself.
+        if let window = notification.object as? NSWindow, window.title != effect?.name { quit() }
+    }
+
+    // MARK: The state
+
+    /// Reads the preset's name and labels, shows them, and logs how long it took and what the
+    /// audio did meanwhile. Overloads are reported a moment late, so they are counted 0.5 s on.
+    func readPreset(after burst: OwnHostChanges.Burst?) {
+        let overloadsBefore = overloads, before = counts.pointee
+        let began = ownHostNow()
+        let state = instrument.auAudioUnit.fullState
+        let ended = ownHostNow()
+        let milliseconds = (ended - began) * 1000
+        reads.append(milliseconds)
+        let cause = burst.map { "\($0.parameters) parameters changed over \(String(format: "%.3f", $0.last - $0.first)) s" } ?? "asked"
+        guard let state else { return ownHostLog("State: none given (\(cause))") }
+        guard let preset = ownHostPreset(inState: state) else {
+            return ownHostLog("State: read in \(String(format: "%.1f", milliseconds)) ms, but no preset found in its keys: " + state.keys.sorted().joined(separator: ", "))
+        }
+        roto.show(preset: preset) { names, sent in
+            let now = ownHostNow()
+            var text = "State: \"\(preset.name)\", knobs \(names.joined(separator: " | ")) (\(cause)); read in \(String(format: "%.1f", milliseconds)) ms, \(sent) messages sent"
+            if let burst { text += String(format: "; done %.3f s after the first change, %.3f s after the last", now - burst.first, now - burst.last) }
+            ownHostLog(text)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            let after = self.counts.pointee
+            if self.overloads > overloadsBefore || after.late > before.late || after.gaps > before.gaps {
+                ownHostLog("State: within 0.5 s of that read, \(self.overloads - overloadsBefore) overloads, \(after.late - before.late) late cycles, \(after.gaps - before.gaps) gaps")
+            }
+        }
+    }
+
+    private func restore(_ path: String) {
+        do {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            guard let state = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { fail("\(path) holds no saved state.") }
+            instrument.auAudioUnit.fullState = state
+            ownHostLog("Restored \(path) (\(data.count) bytes)")
+        } catch {
+            fail("Could not read \(path): \(error.localizedDescription)")
+        }
+    }
+
+    @discardableResult
+    private func save(_ path: String) -> Bool {
+        do {
+            guard let state = instrument.auAudioUnit.fullState else { ownHostLog("Not saved: the instrument gave no state."); return false }
+            let data = try PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0)
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            ownHostLog("Saved \(path) (\(data.count) bytes)")
+            return true
+        } catch {
+            ownHostLog("Could not save \(path): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    // MARK: Commands
+
+    private func readCommands() {
+        Thread.detachNewThread {
+            while let line = readLine() { DispatchQueue.main.async { self.run(command: line) } }
+        }
+    }
+
+    private func run(command line: String) {
+        let words = line.split(separator: " ").map(String.init)
+        switch words.first?.lowercased() {
+        case nil: break
+        case "quit", "exit", "q": quit()
+        case "help", "?": print(ownHostCommandHelp); flushOutput()
+        case "status": report()
+        case "read": readPreset(after: nil)
+        case "mark": ownHostLog("mark  " + words.dropFirst().joined(separator: " "))
+        default: ownHostLog("Unknown command. Type `help`.")
+        }
+    }
+
+    private func report() {
+        ownHostLog(audioReport())
+        let channels = midi.report()
+        ownHostLog("MIDI passed on: " + (channels.isEmpty ? "none" : "\n             " + channels.joined(separator: "\n             ")))
+        ownHostLog(roto.report())
+        let sorted = reads.sorted()
+        if let longest = sorted.last {
+            ownHostLog(String(format: "state reads: %d, median %.1f ms, longest %.1f ms", sorted.count, sorted[sorted.count / 2], longest))
+        }
+    }
+
+    func quit() {
+        guard !isQuitting else { return }
+        isQuitting = true
+        report()
+        let saved = options.save.map(save) ?? true
+        roto.close()
+        engine.stop()
+        flushOutput()
+        // Not `exit`: Pigments 7.0.1 has been observed to abort the program in its own clean-up then.
+        _exit(saved ? 0 : 1)
+    }
+
+    // MARK: --check
+
+    /// Plays two notes on two channels with bend, pressure, and CC 74, and reports the loudest sample.
+    private func runCheck() {
+        func send(_ bytes: [UInt8]) { do { try checkPort?.send(bytes) } catch { ownHostLog("check: \(error)") } }
+        func after(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+        after(2) {
+            ownHostLog("check: loudest sample before any note \(self.peak)")
+            self.peak = 0
+            for channel in UInt8(1)...2 {
+                send([0xE0 | channel, 0, 0x40]); send([0xB0 | channel, 74, 64]); send([0xD0 | channel, 40])
+                send([0x90 | channel, 48 + 7 * channel, 90])
+            }
+        }
+        after(4) {
+            for channel in UInt8(1)...2 { send([0x80 | channel, 48 + 7 * channel, 0]) }
+            ownHostLog("check: loudest sample while notes were held \(self.peak)")
+            for _ in 0..<10 { self.readPreset(after: nil) }
+        }
+        after(5) {
+            func look(_ when: String) {
+                let saved = self.instrument.auAudioUnit.fullState.flatMap { ownHostPreset(inState: $0) }?.macroValues[0] ?? -1
+                ownHostLog("check: Macro 1 \(when): value \(self.macros.values[0]), text \"\(self.macros.texts[0])\", in the state \(saved)")
+            }
+            look("before setting it")
+            self.macros.set(0, to: 0.625)
+            after(0.2) { look("0.2 s after setting it to 0.625") }
+        }
+        after(6) { self.quit() }
+    }
+}
+
+func ownHost(_ arguments: ArraySlice<String>) -> Never {
+    let host = OwnHost(options: parseOwnHostOptions(arguments))
+    let application = NSApplication.shared
+    application.setActivationPolicy(.regular)
+    host.start()
+    application.run()
+    _ = host
+    exit(0)
+}
+#else
+func ownHost(_ arguments: ArraySlice<String>) -> Never {
+    if arguments.contains("-h") || arguments.contains("--help") { print(ownHostUsage); exit(0) }
+    fail("sbdev host needs macOS.")
+}
+#endif
