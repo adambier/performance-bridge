@@ -1,8 +1,9 @@
 # PLUGIN mode: the plan
 
 This is a plan, not a record. It sets out how Performance Bridge could use the Roto-Control's
-PLUGIN mode, what is known, and the tests that decide each part. Nothing here is in the app. What
-exists is for the tests: the probe (`sbdev vport`), the `ArturiaControl` library, and three
+PLUGIN mode, what is known, and the tests that decide each part. The Bitwig Studio relay (section
+3) is in the app behind a command-line option ("In the app", below); nothing else here is. What
+else exists is for the tests: the probe (`sbdev vport`), the `ArturiaControl` library, and three
 prototypes (`sbdev roto`'s macro commands, `sbdev relay`, and `sbdev arturia`), each first run on
 Adam's Roto-Control on 2026-11-14 (section 7) and since then in the tests named below. Statements about the Roto-Control rest on
 `docs/ROTO-CONTROL.md`, and those about Arturia's instruments on `docs/ARTURIA.md`; statements
@@ -50,6 +51,23 @@ at full resolution (`docs/ROTO-CONTROL.md`, test 18). Then every installed Artur
 parameters were read with a small host (`docs/ARTURIA.md`, test 11) and a fifth build ran:
 shortened names, a page count that follows, and "P1" dropped for Analog Lab V's presets of one
 part (test 19).
+
+**In the app** (2026-12-23; not yet run on a Mac or with a device). `PerformanceBridge --bitwig`
+publishes a virtual MIDI port named "Performance Bridge", for the ports of Bitwig Studio's
+Roto-Control controller. The app's engine then routes by the device's mode (`RotoSession`, on
+`RotoRelay`):
+
+- **MIX mode** is the app's own page, on TotalMix FX. With `--mix-to-bitwig` it goes to Bitwig Studio
+  instead (section 2's one owner, for use without TotalMix FX), and nothing changes that by itself.
+- **PLUGIN mode and the transport switches** go to the port. A virtual port can't tell whether
+  anyone listens, so if nothing has been heard on it, the app also answers as it does without the
+  port (no plugins). If a program that has been heard doesn't answer within 1 second (a
+  starting value), the app answers then. A program heard later takes over.
+- **A new handshake** (PING DAW) keeps the port away from the device until the device says that it
+  is in PLUGIN mode again.
+
+`--log-relay` prints the SysEx messages that pass. Settings, a setup page, and the names in
+section 10, item 10, are not in the app.
 
 ## 1. The aim
 
@@ -112,7 +130,8 @@ From the extension's code:
   PING DAW).
 - **The relay's port name.** "PB Roto Relay" contains "Roto", the name `sbdev` and the engine
   look for the device by, and `sbdev relay` could not find the device until it opened the device
-  first. The app needs a name that can't be taken for the device, or an exact match.
+  first. The app's port is named "Performance Bridge", and the engine refuses a name that contains the
+  device's.
 
 What the user gets is what the extension gives: remote-control pages mapped to the eight
 knobs with no learning, or learned mappings stored on the device, with names, motor positions, and

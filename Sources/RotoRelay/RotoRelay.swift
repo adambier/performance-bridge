@@ -125,6 +125,16 @@ public struct RotoRelay: Sendable {
     /// through the relay (see `isSwallowedFromHost`).
     public var firmwareVersionReply: [UInt8]?
 
+    /// Whether the host has MIX mode too, so that the device works as it would connected to the host
+    /// alone, apart from the handshake, which stays with the local owner. Off by default. Change it
+    /// with `setHostOwnsMixMode(_:)`, which returns the messages the change calls for.
+    public private(set) var hostOwnsMixMode = false
+    /// Whether the host has the device now: in PLUGIN mode, or in either mode if it has MIX mode too.
+    public var hostHasDevice: Bool { knobMode == .plugin || hostOwnsMixMode }
+    /// The device's last SET MIX ALL TRACKS MODE or SET MIX TRACK MODE, complete, or SET MIX ALL
+    /// TRACKS MODE with every byte 0 (audio tracks, level, mute, send 0) if it has sent neither.
+    public private(set) var lastMixMode: [UInt8] = [0xF0, 0x00, 0x22, 0x03, 0x02, 0x0C, 0x01, 0x00, 0x00, 0x00, 0x00, 0xF7]
+
     private var deviceParser = RotoMIDIParser()
     private var hostParser = RotoMIDIParser()
     private var remembered = Remembered()
@@ -132,6 +142,31 @@ public struct RotoRelay: Sendable {
     /// Makes a relay that takes the device to be in `initialMode`.
     public init(initialMode: RotoRelayKnobMode = .mix) {
         knobMode = initialMode
+    }
+
+    /// Gives MIX mode to the host, or takes it back. In MIX mode the new owner has to be told the
+    /// mode to draw its page, so the output holds the device's last mode message, for the host or
+    /// left for the local owner; in PLUGIN mode, or with no change, it is empty.
+    public mutating func setHostOwnsMixMode(_ on: Bool) -> RotoRelayOutput {
+        guard on != hostOwnsMixMode else { return RotoRelayOutput() }
+        hostOwnsMixMode = on
+        guard knobMode == .mix else { return RotoRelayOutput() }
+        return RotoRelayOutput(decisions: [RotoRelayDecision(source: .relay, route: on ? .toHost : .forLocal, bytes: lastMixMode,
+                                                             rule: "the device's mode, for MIX mode's new owner")])
+    }
+
+    /// Takes the device to have started again: its mode is unknown until it says, so MIX mode is
+    /// assumed, as at the start, and a message it had half sent is dropped. What the host sent is kept.
+    public mutating func deviceRestarted() {
+        knobMode = .mix
+        transportSwitchesActive = false
+        deviceParser = RotoMIDIParser()
+    }
+
+    /// Forgets the host's track page and sends, for a host that is gone.
+    public mutating func forgetHost() {
+        remembered = Remembered()
+        hostParser = RotoMIDIParser()
     }
 
     // MARK: The host's last track page and sends
@@ -246,16 +281,21 @@ public struct RotoRelay: Sendable {
         }
     }
 
-    /// Whether a SysEx message from the device is never passed to the host, in any mode: SET MIX
+    /// Whether a SysEx message from the device is never passed to a host that has only PLUGIN mode: SET MIX
     /// ALL TRACKS MODE, SET MIX TRACK MODE, and SET ALL TRACKS MODE, which the local owner
     /// answers; and ROTO-DAW CONNECTED, PING DAW, ROTO FW VERSION, and ROTO SYSEX API VERSION,
     /// which belong to the local owner's handshake.
     static func isAlwaysLocal(_ group: UInt8, _ command: UInt8) -> Bool {
         switch (group, command) {
         case (0x0C, 0x01), (0x0C, 0x02), (0x0C, 0x05): return true
-        case (0x0A, 0x0C), (0x0A, 0x02), (0x0A, 0x0E), (0x0A, 0x10): return true
-        default: return false
+        default: return isHandshake(group, command)
         }
+    }
+
+    /// Whether a SysEx message from the device belongs to the local owner's handshake: ROTO-DAW
+    /// CONNECTED, PING DAW, ROTO FW VERSION, or ROTO SYSEX API VERSION.
+    static func isHandshake(_ group: UInt8, _ command: UInt8) -> Bool {
+        group == 0x0A && [0x0C, 0x02, 0x0E, 0x10].contains(command)
     }
 
     /// Whether a SysEx message from the device goes to the host in PLUGIN mode: every PLUGIN
@@ -302,6 +342,13 @@ public struct RotoRelay: Sendable {
             return
         }
         if group == 0x0A, command == 0x0E { firmwareVersionReply = bytes }
+        // PING DAW starts a handshake: the local owner draws MIX mode once it is done, and the
+        // device then says its mode if that is PLUGIN mode (docs/ROTO-CONTROL.md, test 1's SET
+        // PLUGIN MODE right after CONNECTED). Until then the host is kept away.
+        if group == 0x0A, command == 0x02 {
+            knobMode = .mix
+            transportSwitchesActive = false
+        }
         if group == 0x0A, command == 0x0A { transportSwitchesActive = true }
 
         if let mode = Self.knobMode(setBy: group, command) {
@@ -310,15 +357,24 @@ public struct RotoRelay: Sendable {
             transportSwitchesActive = false
             if mode == .plugin {
                 decide(.toHost, entering ? "SET PLUGIN MODE: now in PLUGIN mode" : "SET PLUGIN MODE: still in PLUGIN mode")
-                if entering {
+                if entering, !hostOwnsMixMode {
                     for replay in replayOnEnteringPluginMode {
                         output.decisions.append(RotoRelayDecision(source: .relay, route: .toDevice, bytes: replay,
                                                                   rule: "replayed on entering PLUGIN mode"))
                     }
                 }
             } else {
-                decide(.forLocal, "now in MIX mode; never passed to the host")
+                lastMixMode = bytes
+                if hostOwnsMixMode {
+                    decide(.toHost, "now in MIX mode, which the host has")
+                } else {
+                    decide(.forLocal, "now in MIX mode; never passed to the host")
+                }
             }
+            return
+        }
+        if hostOwnsMixMode, knobMode == .mix, !Self.isHandshake(group, command) {
+            decide(.toHost, "MIX mode, which the host has")
             return
         }
         if Self.isAlwaysLocal(group, command) {
@@ -349,6 +405,9 @@ public struct RotoRelay: Sendable {
             }
             return RotoRelayDecision(source: .device, route: .forLocal, bytes: bytes, rule: "PLUGIN mode, not a control for the host")
         case .mix:
+            if hostOwnsMixMode {
+                return RotoRelayDecision(source: .device, route: .toHost, bytes: bytes, rule: "MIX mode, which the host has")
+            }
             if transportSwitchesActive, Self.isDeviceTransportCC(channel: channel, controller: controller) {
                 return RotoRelayDecision(source: .device, route: .toHost, bytes: bytes, rule: "MIX mode, transport switches active")
             }
@@ -384,8 +443,8 @@ public struct RotoRelay: Sendable {
 
     /// What the relay itself sends the host on DAW STARTED, so that an extension the host has
     /// loaded again in the middle of a session comes up: SET PLUGIN MODE if the device is in
-    /// PLUGIN mode, then REQUEST TRANSPORT STATUS if the transport switches are active; nothing
-    /// in MIX mode without them.
+    /// PLUGIN mode, or the device's last MIX mode message if the host has MIX mode; then REQUEST
+    /// TRANSPORT STATUS if the transport switches are active; nothing in MIX mode otherwise.
     ///
     /// The reason is from the extension's code: a new instance drops every SysEx message until
     /// it receives SET PLUGIN MODE, SET MIX ALL TRACKS MODE, or REQUEST TRANSPORT STATUS. Seen
@@ -394,7 +453,11 @@ public struct RotoRelay: Sendable {
     /// inference that the extension then asks for nothing more).
     var sentToHostOnDAWStarted: [[UInt8]] {
         var messages: [[UInt8]] = []
-        if knobMode == .plugin { messages.append(Self.setPluginModeForHost) }
+        if knobMode == .plugin {
+            messages.append(Self.setPluginModeForHost)
+        } else if hostOwnsMixMode {
+            messages.append(lastMixMode)
+        }
         if transportSwitchesActive { messages.append(Self.requestTransportStatusForHost) }
         return messages
     }
@@ -423,7 +486,7 @@ public struct RotoRelay: Sendable {
         }
         guard let (group, command, _) = RotoSysEx.unframe(bytes) else {
             // SysEx that is not the Roto-Control's follows the mode, like everything else.
-            decide(knobMode == .plugin ? .toDevice : .dropped, knobMode == .plugin ? "PLUGIN mode" : "MIX mode")
+            decide(hostHasDevice ? .toDevice : .dropped, knobMode == .plugin ? "PLUGIN mode" : "MIX mode")
             return
         }
         if Self.isSwallowedFromHost(group, command) {
@@ -449,7 +512,9 @@ public struct RotoRelay: Sendable {
         case .plugin:
             decide(.toDevice, "PLUGIN mode")
         case .mix:
-            if transportSwitchesActive, Self.passesToDeviceWithTransportInMixMode(group, command) {
+            if hostOwnsMixMode {
+                decide(.toDevice, "MIX mode, which the host has")
+            } else if transportSwitchesActive, Self.passesToDeviceWithTransportInMixMode(group, command) {
                 decide(.toDevice, "MIX mode, transport switches active")
             } else {
                 decide(.dropped, "MIX mode")
@@ -462,6 +527,9 @@ public struct RotoRelay: Sendable {
         case .plugin:
             return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: "PLUGIN mode")
         case .mix:
+            if hostOwnsMixMode {
+                return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: "MIX mode, which the host has")
+            }
             if transportSwitchesActive, isTransportLight {
                 return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: "MIX mode, transport switches active")
             }

@@ -4,7 +4,9 @@
 // outgoing port and the Roto-Control's MIDI ports. make-app.sh builds the app bundle, with Sparkle.
 // The hardware controller is chosen in Settings → Connections. `--launch-control xl3`, `lc3`, or
 // `lc3-sim` (`LaunchControlSetting(arguments:)`) overrides it, e.g., for the Launch Control 3's
-// layout on an XL 3, which Settings doesn't offer.
+// layout on an XL 3, which Settings doesn't offer. `--bitwig` publishes a MIDI port for Bitwig
+// Studio's Roto-Control controller, which then has PLUGIN mode; `--mix-to-bitwig` gives it MIX mode
+// too; `--log-relay` prints what passes (docs/PLUGIN-MODE-PLAN.md, "In the app").
 
 import AppKit
 import SwiftUI
@@ -513,6 +515,7 @@ final class BridgeModel: ObservableObject {
             ?? saved.controller.launchControl.map { LaunchControlSetting(layout: $0) }
         settings.e16Enabled = settings.launchControl == nil && saved.controller == .e16
         settings.rotoEnabled = settings.launchControl == nil && !settings.e16Enabled
+        settings.takeRotoHostOptions(from: CommandLine.arguments)
         if let brightness = UserDefaults.standard.object(forKey: e16BrightnessKey) as? Double {
             settings.e16Brightness = min(max(brightness, 0), 1)
         }

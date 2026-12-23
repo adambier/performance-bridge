@@ -18,7 +18,7 @@ import Foundation
 //   ArturiaControl what an Arturia instrument sends a controller it takes for a first KeyLab, and
 //                  what the controller sends back (docs/ARTURIA.md); Foundation only
 //   RotoRelay      a relay between a Roto-Control and Bitwig Studio's integration, routed by the
-//                  device's mode (docs/PLUGIN-MODE-PLAN.md; a prototype for sbdev); Foundation only
+//                  device's mode (docs/PLUGIN-MODE-PLAN.md); used by BridgeEngine and sbdev; Foundation only
 //   ArturiaRotoDriver  an Arturia instrument as one macro plugin on the Roto-Control's PLUGIN
 //                  mode (docs/PLUGIN-MODE-PLAN.md, section 6; a prototype for sbdev); Foundation only
 //   ArturiaNameRelay   an Arturia plugin's own names put into a DAW integration's messages to the
@@ -72,7 +72,7 @@ var targets: [Target] = [
     .target(name: "OXIE16"),
     .target(name: "E16Driver", dependencies: ["OSCCodec", "TotalMixOSC", "OXIE16", "SurfaceCore"]),
     .target(name: "BridgeEngine", dependencies: ["OSCCodec", "TotalMixOSC", "RotoControl", "MIDITransport", "UDPTransport",
-                                                 "SurfaceCore", "RotoDriver", "LaunchControl", "LaunchControlDriver", "OXIE16", "E16Driver"]),
+                                                 "SurfaceCore", "RotoDriver", "RotoRelay", "LaunchControl", "LaunchControlDriver", "OXIE16", "E16Driver"]),
     .executableTarget(name: "sbdev", dependencies: ["OSCCodec", "TotalMixOSC", "RotoControl", "LaunchControl", "ArturiaControl", "RotoRelay", "ArturiaRotoDriver", "ArturiaNameRelay", "MIDITransport", "UDPTransport",
                                                    "SurfaceCore", "RotoDriver", "LaunchControlDriver", "OXIE16", "E16Driver"]),
 ]
@@ -115,7 +115,8 @@ if includeTests {
     targets.append(.testTarget(name: "UDPTransportTests", dependencies: ["UDPTransport"]))
     targets.append(.testTarget(name: "SurfaceCoreTests", dependencies: ["SurfaceCore", "TotalMixOSC", "OSCCodec"]))
     targets.append(.testTarget(name: "BridgeEngineTests", dependencies: ["BridgeEngine", "SurfaceCore", "TotalMixOSC", "OSCCodec", "UDPTransport",
-                                                                   "LaunchControl", "LaunchControlDriver", "MIDITransport"]))
+                                                                   "LaunchControl", "LaunchControlDriver", "MIDITransport",
+                                                                   "RotoControl", "RotoDriver", "RotoRelay"]))
     targets.append(.testTarget(name: "LaunchControlDriverTests", dependencies: ["LaunchControlDriver", "LaunchControl", "SurfaceCore", "TotalMixOSC", "OSCCodec"]))
     targets.append(.testTarget(name: "RotoDriverTests", dependencies: ["RotoDriver", "RotoControl", "SurfaceCore", "TotalMixOSC", "OSCCodec"]))
     targets.append(.testTarget(name: "OXIE16Tests", dependencies: ["OXIE16"]))

@@ -435,4 +435,47 @@ final class RotoRelayTests: XCTestCase {
         _ = relay.fromDevice(setMixTrack)
         XCTAssertEqual(relay.fromDevice(setPluginMode).decisions.last?.direction, "relay → device")
     }
+
+    // MARK: A host that has MIX mode too
+
+    /// The host gets everything but the handshake, and is told the device's mode when it takes over.
+    func testAHostWithMixModeHasTheDeviceInBothModes() {
+        var relay = RotoRelay()
+        let mixPan = sx(0x0C, 0x01, 0x00, 0x01, 0x00, 0x00)
+        _ = relay.fromDevice(mixPan)
+        XCTAssertEqual(relay.setHostOwnsMixMode(true).toHost, [mixPan])
+        XCTAssertTrue(relay.setHostOwnsMixMode(true).decisions.isEmpty, "no change")
+        XCTAssertEqual(relay.fromDevice(setMixTrack).toHost, [setMixTrack])
+        XCTAssertEqual(relay.fromDevice([0xBF, 12, 0x40]).toHost, [[0xBF, 12, 0x40]])
+        XCTAssertEqual(relay.fromDevice(sx(0x0A, 0x02)).forLocal, [sx(0x0A, 0x02)], "the handshake stays local")
+        XCTAssertEqual(relay.fromHost(sx(0x0A, 0x04, 0x00, 0x02)).toDevice, [sx(0x0A, 0x04, 0x00, 0x02)])
+        XCTAssertEqual(relay.fromHost([0xBF, 12, 0x10]).toDevice, [[0xBF, 12, 0x10]])
+        XCTAssertEqual(relay.fromHost(sx(0x0A, 0x01)).toHost, [setMixTrack], "a host that starts again is told the mode")
+        XCTAssertEqual(relay.fromDevice(setPluginMode).decisions.count, 1, "nothing to replay: no other page has been drawn")
+        XCTAssertTrue(relay.setHostOwnsMixMode(false).decisions.isEmpty, "PLUGIN mode is the host's either way")
+        XCTAssertEqual(relay.fromDevice(setMixAllTracks).forLocal, [setMixAllTracks])
+    }
+
+    func testTakingMixModeBackLeavesTheModeForTheLocalOwner() {
+        var relay = RotoRelay()
+        _ = relay.setHostOwnsMixMode(true)
+        _ = relay.fromDevice(setMixTrack)
+        XCTAssertEqual(relay.setHostOwnsMixMode(false).forLocal, [setMixTrack])
+        XCTAssertEqual(relay.fromHost([0xBF, 12, 0x10]).toDevice, [])
+    }
+
+    /// A new handshake keeps the host away until the device says it is in PLUGIN mode again, and
+    /// its page is then replayed over the one the local owner drew.
+    func testAPingEndsPluginModeUntilTheDeviceSaysSo() {
+        var relay = relayInPluginMode()
+        let count = sx(0x0A, 0x04, 0x00, 0x02)
+        _ = relay.fromHost(count)
+        _ = relay.fromDevice(sx(0x0A, 0x02))
+        XCTAssertEqual(relay.knobMode, .mix)
+        XCTAssertEqual(relay.fromHost([0xBF, 12, 0x10]).toDevice, [])
+        XCTAssertEqual(relay.fromDevice(setPluginMode).toDevice, [count])
+        relay.forgetHost()
+        _ = relay.fromDevice(setMixAllTracks)
+        XCTAssertEqual(relay.fromDevice(setPluginMode).toDevice, [])
+    }
 }

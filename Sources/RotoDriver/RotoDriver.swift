@@ -98,7 +98,12 @@ public struct RotoDriver: Sendable {
     private var handshake: RotoHandshake
     private let indent: Double?
     private var decoder = RotoInputDecoder()
+    /// Whether the knobs are not this driver's: PLUGIN mode, or a host has the device
+    /// (`handToHost()`). Nothing is drawn, and controls do nothing, until the
+    /// Roto-Control enters MIX mode.
     private var inPluginMode = false
+    /// Whether another host has MIX mode (the app's relay), so that connecting draws no page.
+    public var hostHasMixMode = false
     private var selectedTrack = 0
     private var trackSet: RotoTrackSet = .audio
     private var infos: [StripInfo?] = Array(repeating: nil, count: RotoCC.controlCount)
@@ -283,13 +288,17 @@ public struct RotoDriver: Sendable {
         return step
     }
 
+    /// Gives the knobs up to a host: nothing more is drawn until the Roto-Control enters MIX mode,
+    /// when the whole page is.
+    public mutating func handToHost() { inPluginMode = true }
+
     private mutating func handle(_ message: RotoIncoming, hub: inout SurfaceHub, now: Double, into step: inout RotoStep) {
         let (reply, justConnected) = handshake.handle(message)
         step.midi += reply.flatMap(\.bytes)
         // A ping means the handshake is moving: the retry waits a full interval from here.
         if case .pingDAW = message, lastStart != nil { lastStart = now }
         if justConnected {
-            inPluginMode = false
+            inPluginMode = hostHasMixMode
             let thresholds = Self.meterThresholds
             step.midi += RotoOutgoing.meterThresholds(yellow: thresholds.yellow, red: thresholds.red).bytes
             take(hub.resend(id, now: now), hub: hub, now: now, into: &step)
@@ -302,7 +311,7 @@ public struct RotoDriver: Sendable {
             // PLUGIN mode is not driven yet. The answer is the start of the sequence `sbdev roto`
             // sent in tests 2 and 3, with no plugins; that it settles the Roto-Control with no
             // plugins is an inference, still to be tested.
-            inPluginMode = true
+            handToHost()
             step.midi += [RotoOutgoing.pluginCount(0), .firstPlugin(0), .pluginDetailsEnd].flatMap(\.bytes)
         case .allTracksMode(let mode):
             inPluginMode = false

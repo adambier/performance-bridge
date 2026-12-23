@@ -20,6 +20,9 @@ import SurfaceCore
 #if canImport(RotoDriver)
 import RotoDriver
 #endif
+#if canImport(RotoRelay)
+import RotoRelay
+#endif
 #if canImport(LaunchControl)
 import LaunchControl
 #endif
@@ -103,6 +106,19 @@ public struct BridgeSettings: Equatable, Sendable {
     /// Whether to connect the Roto-Control. The app uses one hardware controller at a time (Adam,
     /// 2026-11-01), so it turns this off when a Launch Control or the E16 is chosen.
     public var rotoEnabled = true
+    /// The name of the virtual MIDI port the app publishes for Bitwig Studio's Roto-Control
+    /// controller, or `nil` for none (the default for now: docs/PLUGIN-MODE-PLAN.md). With it,
+    /// PLUGIN mode and the transport switches go to whatever uses the port; MIX mode stays on
+    /// TotalMix FX unless `rotoHostHasMixMode`.
+    public var rotoHostPortName: String?
+    /// Whether the program on `rotoHostPortName` has MIX mode too: for a user without TotalMix FX,
+    /// or away from the interface (Adam, 2026-12-06). It changes only when set, never by itself.
+    public var rotoHostHasMixMode = false
+    /// Whether the SysEx passed between the Roto-Control and that program is logged, for tests.
+    public var logsRotoRelay = false
+    /// The usual name for `rotoHostPortName`. It must not contain the Roto-Control's own port name
+    /// (`rotoPortName`), by which the engine finds the device.
+    public static let defaultRotoHostPortName = "Performance Bridge"
     /// Whether to connect an OXI E16 (in its Remote Mode).
     public var e16Enabled = false
     /// The name of the E16's first USB MIDI port.
@@ -133,6 +149,20 @@ public struct BridgeSettings: Equatable, Sendable {
         self.playbacksOnNewPage = playbacksOnNewPage
         self.retryInterval = retryInterval
     }
+
+    /// Takes up the options for trying the relay to Bitwig Studio before the app has settings for
+    /// it: `--bitwig` publishes the port, `--mix-to-bitwig` gives it MIX mode too, and
+    /// `--log-relay` logs what passes.
+    public mutating func takeRotoHostOptions(from arguments: [String]) {
+        if arguments.contains("--bitwig") || arguments.contains("--mix-to-bitwig") { rotoHostPortName = Self.defaultRotoHostPortName }
+        if arguments.contains("--mix-to-bitwig") { rotoHostHasMixMode = true }
+        if arguments.contains("--log-relay") { logsRotoRelay = true }
+    }
+}
+
+/// The virtual port's name contains the name the Roto-Control is found by.
+struct RotoHostPortNameError: Error, CustomStringConvertible {
+    var description: String { "its name could be taken for the Roto-Control's own port" }
 }
 
 /// An output that can be the home submix, for a menu.
@@ -180,6 +210,14 @@ public struct BridgeStatus: Equatable, Sendable {
     public var listening = false
     /// Whether the Roto-Control's MIDI ports are open (it is plugged in), handshake or not.
     public var rotoFound = false
+    /// Whether the virtual port for Bitwig Studio is published (`BridgeSettings.rotoHostPortName`).
+    public var rotoHostPortOpen = false
+    /// Whether something on that port has been heard and still answers.
+    public var rotoHostAnswering = false
+    /// Whether that port has MIX mode too.
+    public var rotoHostHasMixMode = false
+    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on.
+    public var rotoInPluginMode = false
     /// The Launch Control the engine uses, by name (e.g., "Launch Control XL 3"), or `nil` for none.
     public var launchControlName: String?
     /// Whether the Launch Control's DAW ports are open (it is plugged in).
@@ -288,7 +326,15 @@ public final class BridgeEngine: @unchecked Sendable {
     private let lock = NSLock()
     private let startDate = Date()
     private var hub = SurfaceHub()
-    private var driver = RotoDriver(id: SurfaceID("roto"))
+    private let rotoID = SurfaceID("roto")
+    /// The Roto-Control's driver, and the relay to the virtual port if there is one.
+    private var roto: RotoSession
+    /// The virtual port for Bitwig Studio; open whether or not the Roto-Control is plugged in, so
+    /// that Bitwig Studio's port choice stays put.
+    private var hostPort: VirtualMIDIPort?
+    private var hostPortError: String?
+    private var lastHostPortTry: Double?
+    private var openingHostPort = false
     private var socket: UDPSocket?
     private var midi: MIDIConnection?
     private var ticker: Thread?
@@ -338,6 +384,9 @@ public final class BridgeEngine: @unchecked Sendable {
     /// An engine for these settings; nothing starts until `start()`.
     public init(settings: BridgeSettings = BridgeSettings()) {
         self.settings = settings
+        roto = RotoSession(id: rotoID, relays: settings.rotoEnabled && settings.rotoHostPortName != nil,
+                           hostHasMixMode: settings.rotoHostHasMixMode)
+        roto.logsRelay = settings.logsRotoRelay
         var rows: [LaunchControlModel: LaunchControlSendRows] = [:]
         for model in LaunchControlModel.allCases {
             rows[model] = LaunchControlSendRows(layout: model, choices: settings.launchControlSends[model] ?? [])
@@ -373,7 +422,7 @@ public final class BridgeEngine: @unchecked Sendable {
         lock.lock()
         guard !running else { lock.unlock(); return }
         running = true
-        if settings.rotoEnabled { dispatch(hub.addSurface(driver.id, capabilities: RotoDriver.capabilities, now: now)) }
+        if settings.rotoEnabled { dispatch(hub.addSurface(rotoID, capabilities: RotoDriver.capabilities, now: now)) }
         if let home = settings.homeSubmix { dispatch(hub.setHomeSubmix(home, now: now)) }
         var layout = settings.layout
         if settings.playbacksOnNewPage { layout.playbacksOnNewPage = true }
@@ -381,6 +430,7 @@ public final class BridgeEngine: @unchecked Sendable {
         lock.unlock()
         log("Started: TotalMix FX at \(settings.endpoint.host), sending to port \(settings.endpoint.incomingPort), listening on \(settings.endpoint.outgoingPort)")
         openSocketIfDue(force: true)
+        openHostPortIfDue(force: true)
         openMIDIIfDue(force: true)
         openLaunchControlIfDue(force: true)
         openE16IfDue(force: true)
@@ -408,7 +458,9 @@ public final class BridgeEngine: @unchecked Sendable {
         socket = nil
         let closing = midi
         midi = nil
-        driver = RotoDriver(id: driver.id)
+        roto.disconnect()
+        let closingHostPort = hostPort
+        hostPort = nil
         let closingLC = lcMIDI
         if var lc = lcDriver {
             try? lcMIDI?.send(lc.stop(hub: &hub))
@@ -426,6 +478,7 @@ public final class BridgeEngine: @unchecked Sendable {
         lock.unlock()
         closingSocket?.stop()
         closing?.close()
+        closingHostPort?.close()
         closingLC?.close()
         if let closingE16 {
             Thread.sleep(forTimeInterval: 0.05)  // let EXIT leave before the port closes
@@ -481,8 +534,7 @@ public final class BridgeEngine: @unchecked Sendable {
         switch result {
         case .success(let connection) where running:
             midi = connection
-            driver = RotoDriver(id: driver.id)
-            sendToRoto(driver.start(now: now))
+            sendToRoto(roto.start(now: now))
             pendingLogs.append("Found the Roto-Control (\(connection.source.name)); starting the handshake")
             midiError = nil
         case .success(let connection):
@@ -508,12 +560,51 @@ public final class BridgeEngine: @unchecked Sendable {
         lock.lock()
         guard midi === connection else { lock.unlock(); return }
         midi = nil
-        driver = RotoDriver(id: driver.id)
+        roto.disconnect()
         lastMIDITry = now
         midiError = "Roto-Control unplugged"
         pendingLogs.append("The Roto-Control's ports are gone (unplugged?); trying again every \(Self.seconds(settings.retryInterval))")
         lock.unlock()
         connection.close()
+    }
+
+    /// Publishes the virtual port for Bitwig Studio, if one is set and isn't open and a try is due.
+    private func openHostPortIfDue(force: Bool = false) {
+        lock.lock()
+        guard running, settings.rotoEnabled, let name = settings.rotoHostPortName, hostPort == nil, !openingHostPort
+        else { lock.unlock(); return }
+        if !force, let last = lastHostPortTry, now - last < settings.retryInterval { lock.unlock(); return }
+        lastHostPortTry = now
+        openingHostPort = true
+        lock.unlock()
+
+        let result = Result { () throws -> VirtualMIDIPort in
+            // A port the engine could take for the Roto-Control would hide the device.
+            guard name.range(of: settings.rotoPortName, options: .caseInsensitive) == nil else {
+                throw RotoHostPortNameError()
+            }
+            return try VirtualMIDIPort(clientName: "Performance Bridge", name: name) { [weak self] bytes in
+                self?.fromRotoHost(bytes)
+            }
+        }
+
+        lock.lock()
+        openingHostPort = false
+        var unused: VirtualMIDIPort?
+        switch result {
+        case .success(let port) where running:
+            hostPort = port
+            hostPortError = nil
+            pendingLogs.append("Published the MIDI port \"\(name)\" for Bitwig Studio's Roto-Control controller")
+        case .success(let port):
+            unused = port
+        case .failure(let error):
+            let message = "Can't publish the MIDI port \"\(name)\" (\(error))"
+            if message != hostPortError { pendingLogs.append(message + "; trying again every \(Self.seconds(settings.retryInterval))") }
+            hostPortError = message
+        }
+        lock.unlock()
+        unused?.close()
     }
 
     /// Opens the Launch Control's DAW ports, if one is set and they aren't open and a try is due,
@@ -901,6 +992,15 @@ public final class BridgeEngine: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Gives the Roto-Control's MIX mode to the program on the virtual port, or takes it back for
+    /// TotalMix FX, at once. Does nothing without the port (`BridgeSettings.rotoHostPortName`).
+    public func setRotoHostHasMixMode(_ on: Bool) {
+        lock.lock()
+        carryOut(roto.setHostHasMixMode(on, hub: &hub, now: now))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
     // MARK: Input
 
     private func fromTotalMix(_ bytes: [UInt8]) {
@@ -919,9 +1019,14 @@ public final class BridgeEngine: @unchecked Sendable {
     private func fromRoto(_ bytes: [UInt8]) {
         lock.lock()
         if bytes.contains(where: { (0x80...0xEF).contains($0) }) { lastSurfaceInput = now }
-        let step = driver.receive(bytes, hub: &hub, now: now)
-        sendToRoto(step.midi)
-        dispatch(step.core)
+        carryOut(roto.fromDevice(bytes, hub: &hub, now: now))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    private func fromRotoHost(_ bytes: [UInt8]) {
+        lock.lock()
+        carryOut(roto.fromHost(bytes, hub: &hub, now: now))
         lock.unlock()
         publishStatusIfChanged()
     }
@@ -977,6 +1082,7 @@ public final class BridgeEngine: @unchecked Sendable {
     private func tick() {
         openSocketIfDue()
         checkMIDIIfDue()
+        openHostPortIfDue()
         openMIDIIfDue()
         checkLaunchControlIfDue()
         openLaunchControlIfDue()
@@ -997,7 +1103,7 @@ public final class BridgeEngine: @unchecked Sendable {
             dispatch(hub.refreshChannels(now: now))
         }
         dispatch(hub.tick(now: now))
-        sendToRoto(driver.tick(now: now, hub: hub))
+        carryOut(roto.tick(hub: &hub, now: now))
         if var lc = lcDriver {
             let step = lc.tick(hub: &hub, now: now)
             lcDriver = lc
@@ -1034,9 +1140,16 @@ public final class BridgeEngine: @unchecked Sendable {
         for message in output.messages {
             try? socket?.send(message.encoded(), to: settings.endpoint.host, port: settings.endpoint.incomingPort)
         }
-        for (id, updates) in output.updates where id == driver.id {
-            sendToRoto(driver.render(updates, hub: hub, now: now))
+        for (id, updates) in output.updates where id == rotoID {
+            sendToRoto(roto.render(updates, hub: hub, now: now))
         }
+    }
+
+    private func carryOut(_ step: RotoSessionStep) {
+        pendingLogs += step.log
+        if !step.toHost.isEmpty { try? hostPort?.send(step.toHost) }
+        sendToRoto(step.toDevice)
+        dispatch(step.core)
     }
 
     private func sendToRoto(_ bytes: [UInt8]) {
@@ -1061,7 +1174,11 @@ public final class BridgeEngine: @unchecked Sendable {
         status.running = running
         status.totalMixAnswering = lastFromTotalMix.map { now - $0 < Self.totalMixTimeout } ?? false
         status.rotoEnabled = settings.rotoEnabled
-        status.rotoConnected = driver.isConnected
+        status.rotoConnected = roto.driver.isConnected
+        status.rotoHostPortOpen = hostPort != nil
+        status.rotoHostAnswering = roto.hostAnswers
+        status.rotoHostHasMixMode = roto.hostHasMixMode
+        status.rotoInPluginMode = roto.isInPluginMode
         status.listening = socket != nil
         status.rotoFound = midi != nil
         status.launchControlName = settings.launchControl?.name
@@ -1094,7 +1211,7 @@ public final class BridgeEngine: @unchecked Sendable {
         status.playbacksOnNewPage = hub.layout.playbacksOnNewPage
         status.monitoringOutputs = Self.monitoringChoices(hub.mirror)
         status.otherOutputs = Self.otherChoices(hub.mirror, layout: hub.layout)
-        let errors = [socketError, midiError, lcError, e16Error].compactMap { $0 }
+        let errors = [socketError, midiError, hostPortError, lcError, e16Error].compactMap { $0 }
         status.error = errors.isEmpty ? nil : errors.joined(separator: "\n")
         return status
     }
