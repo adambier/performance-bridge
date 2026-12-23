@@ -371,8 +371,15 @@ private struct OwnHostMacros: @unchecked Sendable {
         }
     }
 
-    /// The plugin's own text for each value.
-    var texts: [String] { parameters.map { $0.string(fromValue: nil) } }
+    /// The plugin's own text for each value. The value is read here and passed in, since
+    /// `AUParameter` has been observed to keep an old one after a preset change.
+    var texts: [String] {
+        parameters.map { parameter in
+            var value: AudioUnitParameterValue = 0
+            AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value)
+            return parameter.string(fromValue: &value)
+        }
+    }
 
     func set(_ macro: Int, to fraction: Double) {
         guard parameters.indices.contains(macro) else { return }
@@ -602,10 +609,11 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     private func run(_ name: String) {
         let unit = instrument.auAudioUnit
         startAudio()
-        if let path = options.load { restore(path) }
         let all = unit.parameterTree?.allParameters ?? []
         var macros = (1...8).compactMap { number in all.first { $0.displayName == "Macro \(number)" } }
         if macros.count < 8 { macros = Array(macros.prefix(4)) }
+        // After the macros are found: a restored preset has been observed to give them names of its own.
+        if let path = options.load { restore(path) }
         ownHostLog("\(all.count) parameters; macros found: \(macros.count)")
         guard macros.count >= 4 else { fail("This instrument has no parameters named \"Macro 1\" to \"Macro 4\".") }
         // Pigments 7.0.1 has been observed to send this notice at each preset change made in its window,
