@@ -34,6 +34,7 @@ let ownHostUsage = """
 let ownHostCommandHelp = """
       status        prints the audio counts, the MIDI counts by channel, and the macros
       read          reads the preset's name and macro labels now
+      find A, B     says whether each text is readable in the instrument's state
       mark <text>   prints a line with the time and the text
       help          this list
       quit          saves (with --save) and exits
@@ -330,6 +331,19 @@ private struct OwnHostMacros: @unchecked Sendable {
         }
     }
 
+    /// The names the plugin gives a host now, asked for each time: `AUParameter` keeps the first.
+    var names: [String] {
+        parameters.map { parameter in
+            var info = AudioUnitParameterInfo(), size = UInt32(MemoryLayout<AudioUnitParameterInfo>.size)
+            guard AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global,
+                                       AudioUnitParameterID(parameter.address), &info, &size) == noErr else { return parameter.displayName }
+            guard info.flags.contains(.flag_HasCFNameString), let name = info.cfNameString else { return parameter.displayName }
+            let text = name.takeUnretainedValue() as String
+            if info.flags.contains(.flag_CFNameRelease) { name.release() }
+            return text
+        }
+    }
+
     /// The plugin's own text for each value.
     var texts: [String] { parameters.map { $0.string(fromValue: nil) } }
 
@@ -412,10 +426,10 @@ private final class OwnHostRoto: @unchecked Sendable {
         }
     }
 
-    /// Shows a preset's name and labels, then calls `done` on this queue once they are sent.
-    func show(preset: ArturiaPresetFile, done: @escaping @Sendable (_ names: [String], _ sent: Int) -> Void) {
+    /// Shows a preset's name, if known, and labels, then calls `done` on this queue once they are sent.
+    func show(name: String?, labels: [String?], done: @escaping @Sendable (_ names: [String], _ sent: Int) -> Void) {
         queue.async { [self] in
-            let messages = driver.setPreset(name: preset.name, labels: preset.macroLabels).toDevice
+            let messages = driver.setPreset(name: name, labels: labels).toDevice
             send(messages)
             done(driver.names, messages.count)
         }
@@ -463,6 +477,10 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
     var firstNotice: TimeInterval?
     var notices = 0
     var shownPreset: ArturiaPresetFile?
+    /// For an instrument whose state holds no Arturia preset.
+    var usesPluginNames = false
+    var pluginNames: [String]?
+    var lastValues: [AudioUnitParameterValue] = []
     var signalSource: DispatchSourceSignal?
     var activity: NSObjectProtocol?
     var reads: [Double] = []
@@ -539,6 +557,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         // Common modes, so that it runs while a control in the window is held too.
         RunLoop.main.add(timer, forMode: .common)
         readPreset(after: nil)
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in self.watchPlugin() }
         signal(SIGINT, SIG_IGN)
         // Control-C also ends a `tee` the log goes through; the state must still be saved.
         signal(SIGPIPE, SIG_IGN)
@@ -665,10 +684,14 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         let cause = notice == nil ? "asked" : "new preset"
         guard let state else { return ownHostLog("State: none given (\(cause))") }
         guard let preset = ownHostPreset(inState: state) else {
-            return ownHostLog("State: read in \(String(format: "%.1f", milliseconds)) ms, but no preset found in its keys: " + state.keys.sorted().joined(separator: ", "))
+            // Only the keys and their sizes: what another maker's state holds is not looked into.
+            let keys = state.keys.sorted().map { key in "\(key) \((state[key] as? Data).map { "\($0.count) bytes" } ?? "(\(type(of: state[key]!)))")" }
+            ownHostLog("State: read in \(String(format: "%.1f", milliseconds)) ms (\(cause)), no Arturia preset; its keys: " + keys.joined(separator: ", "))
+            usesPluginNames = true
+            return showPluginNames()
         }
         shownPreset = preset
-        roto.show(preset: preset) { names, sent in
+        roto.show(name: preset.name, labels: preset.macroLabels) { names, sent in
             let now = ownHostNow()
             var text = "State: \"\(preset.name)\", knobs \(names.joined(separator: " | ")) (\(cause)); read in \(String(format: "%.1f", milliseconds)) ms, \(sent) messages sent"
             if let notice { text += String(format: "; shown %.3f s after the notice", now - notice) }
@@ -679,6 +702,55 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
             if self.overloads > overloadsBefore || after.late > before.late || after.gaps > before.gaps {
                 ownHostLog("State: within 0.5 s of that read, \(self.overloads - overloadsBefore) overloads, \(after.late - before.late) late cycles, \(after.gaps - before.gaps) gaps")
             }
+        }
+    }
+
+    /// For an instrument whose state holds no Arturia preset: the names it gives a host, shown when
+    /// they change.
+    private func showPluginNames() {
+        let names = macros.names
+        guard names != pluginNames else { return }
+        ownHostLog("Names from the plugin: \(names.joined(separator: " | "))" + (pluginNames == nil ? "" : " (changed)"))
+        pluginNames = names
+        roto.show(name: nil, labels: names) { _, _ in }
+    }
+
+    /// Twice a second for such an instrument: its names, and whether many parameters moved at
+    /// once, which marks a preset change even if the instrument gives no notice of one.
+    private func watchPlugin() {
+        guard usesPluginNames else { return }
+        showPluginNames()
+        let values = (instrument.auAudioUnit.parameterTree?.allParameters ?? []).map { parameter in
+            var value: AudioUnitParameterValue = 0
+            AudioUnitGetParameter(instrument.audioUnit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value)
+            return value
+        }
+        let moved = zip(values, lastValues).filter { $0 != $1 }.count
+        lastValues = values
+        if moved >= 10 {
+            ownHostLog("\(moved) parameters changed within 0.5 s; preset notices so far: \(notices)")
+            readPreset(after: nil)
+        }
+    }
+
+    /// Whether each text appears, readable, anywhere in the state; only yes or no is logged.
+    private func find(_ texts: [String]) {
+        guard let state = instrument.auAudioUnit.fullState else { return ownHostLog("find: no state given") }
+        var parts: [Data] = []
+        func collect(_ value: Any) {
+            switch value {
+            case let data as Data: parts.append(data)
+            case let text as String: parts.append(Data(text.utf8))
+            case let inner as [String: Any]: inner.values.forEach(collect)
+            default: break
+            }
+        }
+        collect(state)
+        let encodings: [String.Encoding] = [.utf8, .utf16LittleEndian]
+        for text in texts where !text.isEmpty {
+            let forms = [text, text.uppercased(), text.lowercased(), text.capitalized].flatMap { form in encodings.compactMap { form.data(using: $0) } }
+            let found = parts.contains { part in forms.contains { part.range(of: $0) != nil } }
+            ownHostLog("find: \"\(text)\" readable in the state: \(found ? "yes" : "no")")
         }
     }
 
@@ -723,6 +795,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         case "help", "?": print(ownHostCommandHelp); flushOutput()
         case "status": report()
         case "read": readPreset(after: nil)
+        case "find": find(words.dropFirst().joined(separator: " ").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         case "mark": ownHostLog("mark  " + words.dropFirst().joined(separator: " "))
         default: ownHostLog("Unknown command. Type `help`.")
         }
@@ -783,7 +856,7 @@ private final class OwnHost: NSObject, NSWindowDelegate, @unchecked Sendable {
         // The arrow for the next preset at the top of Pigments 7.0.1's window, in its default size.
         for time in [6.0, 7.5, 9.0] {
             after(time) {
-                guard let window = self.windows.first, let content = window.contentView else { return }
+                guard self.shownPreset != nil, let window = self.windows.first, let content = window.contentView else { return }
                 let point = NSPoint(x: 778, y: content.frame.height - 23)
                 func click(_ type: NSEvent.EventType) -> NSEvent? {
                     NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
