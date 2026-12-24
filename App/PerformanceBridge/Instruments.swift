@@ -239,9 +239,9 @@ struct InstrumentMenuItems: View {
             Button("Show \(instruments.name)") { instruments.showWindow() }
                 .disabled(instruments.status.phase != .loaded)
         }
-        Picker("PLUGIN Mode", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
-            Text("App’s Instrument").tag(RotoPluginModeOwner.instruments)
-            Text("Another Program").tag(RotoPluginModeOwner.program)
+        Picker("Plugin Connection", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
+            Text("Performance Bridge Host").tag(RotoPluginModeOwner.instruments)
+            Text("DAW").tag(RotoPluginModeOwner.program)
         }
         Divider()
     }
@@ -308,15 +308,15 @@ struct InstrumentsView: View {
         Text("Roto-Control")
             .font(.headline)
         grid {
-            row("PLUGIN mode") {
-                Picker("PLUGIN mode", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
-                    Text("App’s instrument").tag(RotoPluginModeOwner.instruments)
-                    Text("Another program").tag(RotoPluginModeOwner.program)
+            row("Plugin connection") {
+                Picker("Plugin connection", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
+                    Text("Performance Bridge Host").tag(RotoPluginModeOwner.instruments)
+                    Text("DAW").tag(RotoPluginModeOwner.program)
                 }
             }
         }
         if instruments.owner == .program {
-            note("In the other program, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output. The app’s instrument is not loaded.")
+            note("In the DAW, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output. No instrument is loaded in Performance Bridge.")
         }
     }
 
@@ -351,15 +351,15 @@ struct InstrumentsView: View {
             }
             row("Output device") {
                 Picker("Output device", selection: device) {
-                    Text("Mac’s sound output" + (systemDefault.map { " (\($0.name))" } ?? "")).tag(String?.none)
+                    Text("System output" + (systemDefault.map { " (\($0.name))" } ?? "")).tag(String?.none)
                     if let uid = instruments.setup.outputUID, !devices.contains(where: { $0.uid == uid }) {
                         Text("\(instruments.setup.outputName ?? "Device") (not connected)").tag(String?.some(uid))
                     }
                     ForEach(devices, id: \.uid) { Text($0.name).tag(String?.some($0.uid)) }
                 }
             }
-            row("Outputs") {
-                Picker("Outputs", selection: Binding(get: { instruments.setup.firstOutput }, set: { pair in instruments.change { $0.firstOutput = pair } })) {
+            row("Output channels") {
+                Picker("Output channels", selection: Binding(get: { instruments.setup.firstOutput }, set: { pair in instruments.change { $0.firstOutput = pair } })) {
                     ForEach(pairs, id: \.self) { Text("\($0)–\($0 + 1)").tag($0) }
                 }
                 .fixedSize()
@@ -428,10 +428,10 @@ struct InstrumentsView: View {
 
     @ViewBuilder
     private var keyboardList: some View {
-        Text("Keyboards")
+        Text("MIDI Inputs")
             .font(.headline)
         if shownKeyboards.isEmpty {
-            note("No MIDI keyboard is connected.")
+            note("No MIDI input is connected.")
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(shownKeyboards, id: \.uniqueID) { keyboard in
@@ -452,7 +452,7 @@ struct InstrumentsView: View {
     private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         GridRow {
             Text(title)
-                .frame(width: 110, alignment: .trailing)
+                .frame(width: 120, alignment: .trailing)
             content()
                 .labelsHidden()
         }

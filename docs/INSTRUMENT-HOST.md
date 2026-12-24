@@ -27,12 +27,12 @@ tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instru
 
 With it on, Settings has an Instruments tab, and every setting in it takes effect at once:
 
-- **PLUGIN mode:** "App's instrument" (the default) or "Another program". It is in the menu too.
-  The instrument is loaded and the audio device opened only with the first. With the second, a
-  program on the virtual port "Performance Bridge" has PLUGIN mode, as with `--daw`.
+- **Plugin connection** (who has PLUGIN mode): "Performance Bridge Host" (the default) or "DAW". It is
+  in the menu too. The instrument is loaded and the audio device opened only with the first. With the
+  second, a program on the virtual port "Performance Bridge" has PLUGIN mode, as with `--daw`.
 - **Instrument,** with a button that shows its window, or loads it when it isn't loaded.
-- **Output device, outputs, and buffer size.** A device that goes away is looked for every 2 s.
-- **Keyboards.** Every MIDI source plays, also one connected later, except those turned off here. The
+- **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
+- **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. The
   Roto-Control's ports, the app's own port, and the port of the hardware controller in use are never
   offered.
 
