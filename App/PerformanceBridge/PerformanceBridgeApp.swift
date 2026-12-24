@@ -680,7 +680,7 @@ struct MenuContent: View {
         }
         Divider()
         if let instruments = model.instruments {
-            InstrumentMenuItems(instruments: instruments, showAll: { model.showSettings(.instruments) })
+            InstrumentMenuItems(instruments: instruments)
         }
         // Order (Apple's HIG, Menus): what is used most first, related items grouped and separated;
         // then the rarely used items in the order of a Mac app menu: the Setup Guide (mostly at

@@ -38,6 +38,8 @@ final class InstrumentController: ObservableObject {
     @Published private(set) var controllerSourceIDs: Set<Int32> = []
     /// The instruments chosen last, newest first.
     @Published private(set) var recents: [InstrumentID] = []
+    /// The instruments installed, or `nil` until they have been looked for.
+    @Published private(set) var installed: [InstrumentID]?
 
     private let player = InstrumentPlayer()
     private let store: InstrumentSetupStore
@@ -81,6 +83,14 @@ final class InstrumentController: ObservableObject {
         recents = UserDefaults.standard.data(forKey: Self.recentsKey)
             .flatMap { try? PropertyListDecoder().decode([InstrumentID].self, from: $0) } ?? []
         remember(setup.instrument)
+        Task { await findInstalled() }
+    }
+
+    /// Looks for the instruments installed: when the app opens, and when the Instruments tab does. Slow
+    /// the first time, so not on the main thread.
+    func findInstalled() async {
+        let found = await Task.detached { InstrumentPlayer.installed() }.value
+        if found != installed { installed = found }
     }
 
     private func remember(_ instrument: InstrumentID?) {
@@ -249,8 +259,6 @@ struct InstrumentStatusLine: View {
 /// The menu's items for the instrument, after the status lines.
 struct InstrumentMenuItems: View {
     @ObservedObject var instruments: InstrumentController
-    /// Opens the Instruments tab, which lists every instrument.
-    let showAll: () -> Void
 
     var body: some View {
         if instruments.canLoad {
@@ -259,34 +267,48 @@ struct InstrumentMenuItems: View {
             Button("Show \(instruments.name)") { instruments.showWindow() }
                 .disabled(instruments.status.phase != .loaded)
         }
-        // The recent ones only: a submenu for each maker would be a second level of submenus, which
-        // Apple's HIG (Menus) advises against.
-        Menu("Instrument") {
-            InstrumentChoice(instruments: instruments, title: "None", instrument: nil)
-            if !instruments.recents.isEmpty {
-                Section("Recent") {
-                    ForEach(instruments.recents, id: \.self) {
-                        InstrumentChoice(instruments: instruments, title: $0.name, instrument: $0)
-                    }
-                }
-            }
-            Divider()
-            Button("All Instruments…", action: showAll)
-        }
+        // The makers are a second level of submenus, which Apple's HIG (Menus) advises against. Adam
+        // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
+        Menu("Instrument") { InstrumentChoices(instruments: instruments) }
         .disabled(instruments.owner == .program)
         Toggle("Host Plugins", isOn: instruments.hostsPlugins)
         Divider()
     }
 }
 
-/// One instrument in a menu, or "None", with a check mark while it is the chosen one.
-private struct InstrumentChoice: View {
+/// What a menu of instruments holds: "None", the ones chosen last, then all of them in a submenu for
+/// each maker, with a check mark at the chosen one.
+private struct InstrumentChoices: View {
     @ObservedObject var instruments: InstrumentController
-    let title: String
-    let instrument: InstrumentID?
 
     var body: some View {
+        choice("None", nil)
+        if !recents.isEmpty {
+            Section("Recent") {
+                ForEach(recents, id: \.self) { choice($0.name, $0) }
+            }
+        }
+        Section("All Instruments") {
+            ForEach(makers, id: \.self) { maker in
+                Menu(maker) {
+                    ForEach((instruments.installed ?? []).filter { $0.maker == maker }, id: \.self) { choice($0.name, $0) }
+                }
+            }
+        }
+    }
+
+    private func choice(_ title: String, _ instrument: InstrumentID?) -> some View {
         Toggle(title, isOn: Binding(get: { instruments.setup.instrument == instrument }, set: { _ in instruments.choose(instrument) }))
+    }
+
+    /// The recent ones that are still installed, and the chosen one in any case.
+    private var recents: [InstrumentID] {
+        instruments.recents.filter { $0 == instruments.setup.instrument || instruments.installed?.contains($0) != false }
+    }
+
+    private var makers: [String] {
+        var seen = Set<String>()
+        return (instruments.installed ?? []).map(\.maker).filter { seen.insert($0).inserted }
     }
 }
 
@@ -296,7 +318,6 @@ private struct InstrumentChoice: View {
 /// effect at once.
 struct InstrumentsView: View {
     @ObservedObject var instruments: InstrumentController
-    @State private var installed: [InstrumentID]?
     @State private var devices: [AudioOutputDevice] = []
     @State private var systemDefault: AudioOutputDevice?
     @State private var keyboards: [KeyboardID] = []
@@ -317,10 +338,7 @@ struct InstrumentsView: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear(perform: look)
         .onReceive(refresh) { _ in look() }
-        .task {
-            // Slow the first time, so not on the main thread.
-            installed = await Task.detached { InstrumentPlayer.installed() }.value
-        }
+        .task { await instruments.findInstalled() }
         // What shows depends on all of these; the window follows its height.
         .onChange(of: instruments.status) { _ in fit() }
         .onChange(of: instruments.owner) { _ in fit() }
@@ -401,40 +419,10 @@ struct InstrumentsView: View {
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
     }
 
-    /// The instruments chosen last, then all of them in a submenu for each maker, with a check mark at
-    /// the chosen one.
     private var instrumentMenu: some View {
-        Menu(instruments.setup.instrument?.name ?? "None") {
-            choice("None", nil)
-            if !recents.isEmpty {
-                Section("Recent") {
-                    ForEach(recents, id: \.self) { choice($0.name, $0) }
-                }
-            }
-            Section("All Instruments") {
-                ForEach(makers, id: \.self) { maker in
-                    Menu(maker) {
-                        ForEach((installed ?? []).filter { $0.maker == maker }, id: \.self) { choice($0.name, $0) }
-                    }
-                }
-            }
-        }
-        .accessibilityLabel("Instrument")
-        .accessibilityValue(instruments.setup.instrument?.name ?? "None")
-    }
-
-    private func choice(_ title: String, _ instrument: InstrumentID?) -> some View {
-        InstrumentChoice(instruments: instruments, title: title, instrument: instrument)
-    }
-
-    /// The recent ones that are still installed, and the chosen one in any case.
-    private var recents: [InstrumentID] {
-        instruments.recents.filter { $0 == instruments.setup.instrument || installed?.contains($0) != false }
-    }
-
-    private var makers: [String] {
-        var seen = Set<String>()
-        return (installed ?? []).map(\.maker).filter { seen.insert($0).inserted }
+        Menu(instruments.setup.instrument?.name ?? "None") { InstrumentChoices(instruments: instruments) }
+            .accessibilityLabel("Instrument")
+            .accessibilityValue(instruments.setup.instrument?.name ?? "None")
     }
 
     private var chosenDevice: AudioOutputDevice? {
