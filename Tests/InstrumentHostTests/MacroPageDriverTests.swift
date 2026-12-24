@@ -114,11 +114,36 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.fromDevice(mapped(1), now: 2).messages, [.message(.learnParameter(.macro(1, name: "Macro 1", position: 8192)))])
     }
 
-    func testAtMostEightMacros() {
+    func testAtMostSixteenMacros() {
         var driver = ready(8)
         XCTAssertEqual(driver.names.last, "Macro 8")
         XCTAssertEqual(driver.fromDevice(.control(.knob(7, position: 0)), now: 1).turn, MacroTurn(macro: 7, value: 0))
-        _ = driver.setInstrument(name: "Synth", macroCount: 12)
-        XCTAssertEqual(driver.macroCount, 8)
+        _ = driver.setInstrument(name: "Synth", macroCount: 20)
+        XCTAssertEqual(driver.macroCount, 16)
+    }
+
+    func testTheSecondPageHasMacrosNineAndUp() {
+        var driver = MacroPageDriver()
+        XCTAssertEqual(driver.setInstrument(name: "Synth", macroCount: 10), [])
+        XCTAssertTrue(driver.enterPluginMode().contains(.message(.pluginDetails(.macro(index: 0, name: "Synth", pages: 2)))))
+        let texts = [String](repeating: "", count: 10)
+        var values = [Double](repeating: 0, count: 10)
+        values[8] = 1
+        _ = driver.setValues(values, texts: texts, now: 0)
+        for number in 1...8 { _ = driver.fromDevice(mapped(number), now: 0) }
+        XCTAssertEqual(driver.fromDevice(.message(.macroPage(1)), now: 1).messages, [])
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 0)), now: 1).turn, "a late turn on the first page")
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [.message(.learnParameter(.macro(1, name: "Macro 9", position: 16383)))])
+        XCTAssertEqual(driver.fromDevice(mapped(3), now: 1).messages, [.message(.learnParameter(.macro(3, name: "", position: 0)))])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 0)), now: 2).turn, MacroTurn(macro: 8, value: 0))
+        XCTAssertNil(driver.fromDevice(.control(.knob(2, position: 5)), now: 2).turn)
+        values = [Double](repeating: 0.5, count: 10)
+        XCTAssertEqual(driver.setValues(values, texts: texts, now: 3), [.knob(0, position: 8192)], "only this page's, once asked for")
+        XCTAssertEqual(driver.setPreset(name: nil, labels: ["Grit"] + [String?](repeating: nil, count: 7) + ["Air"]),
+                       [.message(.mappedControlName(parameterIndex: 1, hash: .macroParameter(1), name: "Air"))])
+        driver.leavePluginMode()
+        XCTAssertTrue(driver.enterPluginMode().contains(.message(.dawSelectPlugin(index: 0, macroPage: 1, force: false))), "back on its page")
+        _ = driver.setInstrument(name: "Other", macroCount: 4)
+        XCTAssertEqual(driver.pageIndex, 0)
     }
 }

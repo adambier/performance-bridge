@@ -34,6 +34,8 @@ an Instruments tab. Every setting there takes effect at once:
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or loads it when it isn't loaded.
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
+- **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
+  still counts as running. The instrument stays loaded as it is.
 - **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. The
   Roto-Control's ports, the app's own port, and the port of the hardware controller in use are never
   offered.
@@ -66,12 +68,15 @@ new one is told of the mode the device is in, as if the device had said it again
   process ends, the host goes on running and the instrument gives no state. macOS's own notice has been
   observed to come about 10 s late, so the app watches the process itself.[^prototype]
 - **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
-  them, "M1: …", and so on, up to eight.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
-  "16 empty" as it opens; the app takes the first eight.[^numbers] Where there is no
+  them, "M1: …", and so on, up to sixteen.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
+  "16 empty" as it opens.[^numbers] Where there is no
   "Macro 1", four parameters in a row with the names an Arturia instrument gives its macros: Brightness,
   Timbre, Time, and Movement, or one of three sets like it.[^named] They are looked for before a saved
   state is restored, because a restored preset has been observed to give Serum 2's macros names of their
   own.[^prototype]
+- **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
+  pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second. A knob with no macro there is
+  given a blank name, on the guess that it would otherwise keep the first page's.
 - **Setting a macro.** Through `scheduleParameterBlock`. Pigments has been observed to keep its old value
   when `AUParameter.value` alone is set.[^prototype]
 - **Reading a macro.** With `AudioUnitGetParameter`, which follows a preset change where
@@ -164,6 +169,7 @@ samples.[^session]
   connection;
 - MPE;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
+- the second page of macros on the device;
 - whether Ctrl-E's macros give a host their names when a preset is loaded;
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);

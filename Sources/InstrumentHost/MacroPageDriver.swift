@@ -3,8 +3,8 @@ import Foundation
 import RotoControl
 #endif
 
-// The Roto-Control's PLUGIN mode for an instrument the app hosts itself: its macros on the knobs of
-// one macro page (docs/INSTRUMENT-HOST.md). The messages and their order are those that worked on
+// The Roto-Control's PLUGIN mode for an instrument the app hosts itself: its macros on the knobs, a
+// page of eight at a time (docs/INSTRUMENT-HOST.md). The messages and their order are those that worked on
 // the device in docs/ROTO-CONTROL.md, test 15, and docs/ARTURIA.md, test 2. No Apple code.
 
 /// One message from `MacroPageDriver` to the Roto-Control.
@@ -37,14 +37,16 @@ public struct MacroTurn: Equatable, Sendable {
     }
 }
 
-/// A hosted instrument's macros, up to eight, on one macro page of the Roto-Control: knob 1 is macro
-/// 1, and so on. With no instrument it lists no plugin, which blanks the page.
+/// A hosted instrument's macros, up to sixteen, on macro pages of the Roto-Control: knob 1 is macro 1
+/// on the first page and macro 9 on the second. The device's arrow buttons change the page. With no instrument it lists no plugin, which blanks the page.
 ///
 /// Its owner tells it when the device enters and leaves PLUGIN mode; outside that mode it returns
 /// no messages and only remembers. Pure: no I/O, and the time is passed in, in seconds.
 public struct MacroPageDriver: Sendable {
-    /// The most macros a page holds: one for each knob.
-    public static let maximumMacros = RotoCC.controlCount
+    /// The macros on a page: one for each knob.
+    static let pageSize = RotoCC.controlCount
+    /// The most macros: two pages, which holds all of Ctrl-E's.
+    public static let maximumMacros = 2 * pageSize
     /// How long after a knob's last report the instrument's value is kept from moving it, in seconds.
     public static let holdSeconds: TimeInterval = 0.25
     /// The shortest time between two value texts for one knob: 12 a second.
@@ -52,8 +54,10 @@ public struct MacroPageDriver: Sendable {
 
     /// The instrument's name, as the MENU window's top line shows it, or `nil` with none loaded.
     public private(set) var instrumentName: String?
-    /// The number of macros, 0–8.
+    /// The number of macros, 0–16.
     public private(set) var macroCount = 0
+    /// The page the knobs show, from 0.
+    public private(set) var pageIndex = 0
     /// Whether the Roto-Control is in PLUGIN mode, as the owner last said.
     public private(set) var isInPluginMode = false
     /// The loaded preset's name, or `nil` while it is unknown.
@@ -69,6 +73,9 @@ public struct MacroPageDriver: Sendable {
     private var lastTurn: [TimeInterval?] = []
     private var lastText: [TimeInterval?] = []
     private var shownText: [String?] = []
+    /// The macros whose knobs the device hasn't asked for since the user changed the page: such a knob
+    /// may still stand where the page before had it.
+    private var awaited: Set<Int> = []
 
     /// Makes a driver with no instrument.
     public init() {}
@@ -78,16 +85,21 @@ public struct MacroPageDriver: Sendable {
             let label = index < labels.count ? labels[index] ?? "" : ""
             return label.isEmpty ? "Macro \(index + 1)" : label
         }
-        return RotoNameFit.fit(full, to: [Int](repeating: RotoSysEx.nameFieldLength - 1, count: count))
+        // A page at a time, since those are the names seen together.
+        return stride(from: 0, to: count, by: pageSize).flatMap { first -> [String] in
+            let page = Array(full[first..<min(first + pageSize, count)])
+            return RotoNameFit.fit(page, to: [Int](repeating: RotoSysEx.nameFieldLength - 1, count: page.count))
+        }
     }
 
     // MARK: From the instrument
 
-    /// Takes a newly loaded instrument: its name and how many macros it has (more than eight are
-    /// left out). Until `setPreset`, the knobs are named "Macro 1" and so on.
+    /// Takes a newly loaded instrument: its name and how many macros it has (more than
+    /// `maximumMacros` are left out). Until `setPreset`, the knobs are named "Macro 1" and so on.
     public mutating func setInstrument(name: String, macroCount: Int) -> [MacroPageMessage] {
         instrumentName = String(name.prefix(RotoSysEx.nameFieldLength - 1))
         self.macroCount = min(max(macroCount, 0), Self.maximumMacros)
+        pageIndex = 0
         presetName = nil
         names = Self.fitted([], count: self.macroCount)
         values = [Double](repeating: 0, count: self.macroCount)
@@ -101,6 +113,7 @@ public struct MacroPageDriver: Sendable {
         guard instrumentName != nil else { return [] }
         instrumentName = nil
         macroCount = 0
+        pageIndex = 0
         presetName = nil
         (names, values, texts) = ([], [], [])
         forgetKnobs()
@@ -116,8 +129,9 @@ public struct MacroPageDriver: Sendable {
         presetName = name
         guard isInPluginMode else { return [] }
         var messages: [MacroPageMessage] = []
-        for macro in 0..<macroCount where names[macro] != before[macro] {
-            messages.append(.message(.mappedControlName(parameterIndex: macro + 1, hash: .macroParameter(macro + 1), name: names[macro])))
+        for macro in shown where names[macro] != before[macro] {
+            let number = macro - shown.lowerBound + 1
+            messages.append(.message(.mappedControlName(parameterIndex: number, hash: .macroParameter(number), name: names[macro])))
         }
         if presetName != presetBefore { messages.append(trackName) }
         return messages
@@ -131,18 +145,19 @@ public struct MacroPageDriver: Sendable {
         self.texts = texts
         guard isInPluginMode else { return [] }
         var messages: [MacroPageMessage] = []
-        for macro in 0..<macroCount {
+        for macro in shown {
+            let knob = macro - shown.lowerBound
             let isHeld = lastTurn[macro].map { now - $0 < Self.holdSeconds } ?? false
             let position = RotoFeedback.position(values[macro])
             if !isHeld, let stands = knobPosition[macro], abs(stands - position) > 1 {
-                messages.append(.knob(macro, position: position))
+                messages.append(.knob(knob, position: position))
                 knobPosition[macro] = position
             }
             if let shown = shownText[macro], shown != texts[macro],
                lastText[macro].map({ now - $0 >= Self.valueTextInterval }) ?? true {
                 shownText[macro] = texts[macro]
                 lastText[macro] = now
-                messages.append(.message(.showValue(.knob, control: macro, text: texts[macro])))
+                messages.append(.message(.showValue(.knob, control: knob, text: texts[macro])))
             }
         }
         return messages
@@ -170,25 +185,48 @@ public struct MacroPageDriver: Sendable {
         switch input {
         case .message(.setFirstPlugin(0)):
             return (pluginList, nil)
+        case .message(.macroPage(let index)):
+            // The device then asks for its eight knobs again, with the same numbers on every page.
+            pageIndex = min(max(index, 0), pageCount - 1)
+            forgetKnobs()
+            awaited = Set(shown)
+            return ([], nil)
         case .message(.controlMapped(let mapping)):
-            let macro = mapping.parameterIndex - 1
-            guard (0..<macroCount).contains(macro) else { return ([], nil) }
+            let number = mapping.parameterIndex
+            guard (1...Self.pageSize).contains(number) else { return ([], nil) }
+            let macro = shown.lowerBound + number - 1
+            guard shown.contains(macro) else {
+                // Named blank, in case the knob would keep its name from the page before (a guess).
+                return (pageIndex > 0 ? [.message(.learnParameter(.macro(number, name: "", position: 0)))] : [], nil)
+            }
             let position = RotoFeedback.position(values[macro])
+            awaited.remove(macro)
             knobPosition[macro] = position
             shownText[macro] = texts[macro]
-            return ([.message(.learnParameter(.macro(macro + 1, name: names[macro], position: position)))], nil)
-        case .control(.knob(let knob, let position)) where (0..<macroCount).contains(knob):
-            lastTurn[knob] = now
-            knobPosition[knob] = position
+            return ([.message(.learnParameter(.macro(number, name: names[macro], position: position)))], nil)
+        case .control(.knob(let knob, let position)):
+            let macro = shown.lowerBound + knob
+            guard shown.contains(macro), !awaited.contains(macro) else { return ([], nil) }
+            lastTurn[macro] = now
+            knobPosition[macro] = position
             let value = RotoFeedback.fraction(position)
-            values[knob] = value
-            return ([], MacroTurn(macro: knob, value: value))
+            values[macro] = value
+            return ([], MacroTurn(macro: macro, value: value))
         default:
             return ([], nil)
         }
     }
 
+    private var pageCount: Int { max(1, (macroCount + Self.pageSize - 1) / Self.pageSize) }
+
+    /// The macros on the page shown.
+    private var shown: Range<Int> {
+        let first = pageIndex * Self.pageSize
+        return first..<max(first, min(first + Self.pageSize, macroCount))
+    }
+
     private mutating func forgetKnobs() {
+        awaited = []
         knobPosition = [Int?](repeating: nil, count: macroCount)
         lastTurn = [TimeInterval?](repeating: nil, count: macroCount)
         lastText = [TimeInterval?](repeating: nil, count: macroCount)
@@ -203,9 +241,9 @@ public struct MacroPageDriver: Sendable {
             return [.message(.pluginCount(0)), .message(.firstPlugin(0)), .message(.pluginDetailsEnd)]
         }
         return [.message(.pluginCount(1)), .message(.firstPlugin(0)),
-                .message(.pluginDetails(.macro(index: 0, name: instrumentName, pages: 1))),
+                .message(.pluginDetails(.macro(index: 0, name: instrumentName, pages: pageCount))),
                 .message(.pluginDetailsEnd),
-                .message(.dawSelectPlugin(index: 0, macroPage: 0, force: false))]
+                .message(.dawSelectPlugin(index: 0, macroPage: pageIndex, force: false))]
     }
 
     /// SET CURRENT TRACK NAME with the preset's name, for the MENU window's bottom line; empty while

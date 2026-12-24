@@ -82,6 +82,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
             if player.status.macroCount > 0 {
                 expect(abs((lastValues.first ?? -1) - 0.625) < 0.01, "macro 1 set to 0.625 reads \(lastValues.first ?? -1), \"\(lastTexts.first ?? "")\"")
             }
+            player.restartAudio()
+            expect(player.status.audioProblem == nil, "the audio restarts")
             setup.bufferSize = 128
             player.update(setup)
         }

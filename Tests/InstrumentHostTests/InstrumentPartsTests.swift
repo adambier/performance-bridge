@@ -27,7 +27,7 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Macro 1", "Macro 2", "Macro 3", "Macro 4"]), [1, 2, 3, 4])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Macro4", "Macro3", "Macro2", "Macro1"]), [3, 2, 1, 0])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 1", "Macro 1", "Macro 2", "Macro 2"]), [0, 2], "each once")
-        XCTAssertEqual(InstrumentMacros.indices(in: (1...12).map { "Macro \($0)" }).count, 8)
+        XCTAssertEqual(InstrumentMacros.indices(in: (1...20).map { "Macro \($0)" }).count, 16)
         XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 10", "Macro 1 Amount", "Macros"]), [])
         XCTAssertEqual(InstrumentMacros.indices(in: []), [])
     }

@@ -223,6 +223,8 @@ final class InstrumentController: ObservableObject {
 
     func showWindow() { player.showWindow() }
 
+    func restartAudio() { player.restartAudio() }
+
     private func save() {
         do {
             try store.save(setup)
@@ -414,6 +416,10 @@ struct InstrumentsView: View {
                     ForEach(bufferSizes, id: \.self) { Text("\($0) samples").tag($0) }
                 }
                 .fixedSize()
+            }
+            row("Audio") {
+                Button("Restart Audio") { instruments.restartAudio() }
+                    .disabled(instruments.status.phase != .loaded)
             }
         }
         if let state { note(state.text, isProblem: state.isProblem) }

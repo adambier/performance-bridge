@@ -26,7 +26,7 @@ public struct InstrumentStatus: Equatable, Sendable {
     public var audioProblem: String?
     /// The loaded preset's name, if known.
     public var presetName: String?
-    /// How many macros it has, up to eight.
+    /// How many macros it has, up to `MacroPageDriver.maximumMacros`.
     public var macroCount = 0
     /// Whether macOS runs it in a process of its own.
     public var isSeparate = false

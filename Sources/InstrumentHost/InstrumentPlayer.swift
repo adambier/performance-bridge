@@ -379,6 +379,13 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                                   log: { [weak self] line in MainActor.assumeIsolated { self?.log(line) } })
     }
 
+    /// Stops the audio and starts it again on the same output. The instrument stays as it is.
+    public func restartAudio() {
+        guard status.phase == .loaded else { return }
+        log("restarting the audio")
+        startAudio()
+    }
+
     private func startAudio() {
         guard let unit else { return }
         lastAudioTry = Self.now()
