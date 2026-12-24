@@ -25,10 +25,10 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
 tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instrument.
 
-With it on, the menu has an Instrument submenu and Host Plugins, and Settings has
+With it on, the menu has an Instrument submenu and Host Instruments, and Settings has
 an Instruments tab. Every setting there takes effect at once:
 
-- **Host plugins** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
+- **Host instruments** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
   is loaded and the audio device opened only while it is on. While it is off, a program on the virtual
   port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that

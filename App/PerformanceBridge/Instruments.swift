@@ -191,8 +191,8 @@ final class InstrumentController: ObservableObject {
 
     // MARK: Settings, each taking effect at once
 
-    /// Whether the app hosts plugins, for a checkbox. While it doesn't, a DAW can have PLUGIN mode.
-    var hostsPlugins: Binding<Bool> {
+    /// Whether the app hosts instruments, for a checkbox. While it doesn't, a DAW can have PLUGIN mode.
+    var hostsInstruments: Binding<Bool> {
         Binding(get: { self.owner == .instruments }, set: { self.setOwner($0 ? .instruments : .program) })
     }
 
@@ -271,7 +271,7 @@ struct InstrumentMenuItems: View {
         // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
         Menu("Instrument") { InstrumentChoices(instruments: instruments) }
         .disabled(instruments.owner == .program)
-        Toggle("Host Plugins", isOn: instruments.hostsPlugins)
+        Toggle("Host Instruments", isOn: instruments.hostsInstruments)
         Divider()
     }
 }
@@ -369,7 +369,7 @@ struct InstrumentsView: View {
 
     @ViewBuilder
     private var pluginMode: some View {
-        Toggle("Host plugins", isOn: instruments.hostsPlugins)
+        Toggle("Host instruments", isOn: instruments.hostsInstruments)
         if instruments.owner == .program {
             note("While this is off, a DAW can use the Roto-Control’s PLUGIN mode. In the DAW, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output.")
         }
