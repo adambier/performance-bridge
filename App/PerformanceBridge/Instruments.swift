@@ -21,6 +21,7 @@ final class InstrumentController: ObservableObject {
 
     nonisolated private static let ownerKey = "pluginModeOwner"
     nonisolated private static let recentsKey = "recentInstruments"
+    nonisolated private static let opensWindowKey = "opensInstrumentWindow"
 
     /// Who has PLUGIN mode, as saved: the app's instrument unless the user has chosen another program.
     nonisolated static var savedOwner: RotoPluginModeOwner {
@@ -38,6 +39,8 @@ final class InstrumentController: ObservableObject {
     @Published private(set) var controllerSourceIDs: Set<Int32> = []
     /// The instruments chosen last, newest first.
     @Published private(set) var recents: [InstrumentID] = []
+    /// Whether choosing an instrument opens its window once it has loaded: on unless turned off.
+    @Published private(set) var opensWindow = UserDefaults.standard.object(forKey: InstrumentController.opensWindowKey) as? Bool ?? true
     /// The instruments installed, or `nil` until they have been looked for.
     @Published private(set) var installed: [InstrumentID]?
 
@@ -212,6 +215,16 @@ final class InstrumentController: ObservableObject {
         remember(instrument)
         save()
         load()
+        // Only here, so that no window opens by itself when the app opens or hosting is turned on.
+        if opensWindow { player.showWindow() }
+    }
+
+    /// Whether choosing an instrument opens its window, for a checkbox.
+    var opensWindowOnChoice: Binding<Bool> {
+        Binding(get: { self.opensWindow }, set: {
+            self.opensWindow = $0
+            UserDefaults.standard.set($0, forKey: Self.opensWindowKey)
+        })
     }
 
     /// Changes the output, the buffer, or the keyboards.
@@ -395,6 +408,10 @@ struct InstrumentsView: View {
                             .disabled(instruments.status.phase != .loaded)
                     }
                 }
+            }
+            GridRow {
+                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                Toggle("Open the instrument’s window when you choose it", isOn: instruments.opensWindowOnChoice)
             }
             row("Output device") {
                 Picker("Output device", selection: device) {

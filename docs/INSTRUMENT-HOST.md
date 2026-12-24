@@ -34,6 +34,9 @@ an Instruments tab. Every setting there takes effect at once:
   port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or loads it when it isn't loaded.
+- **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
+  opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
+  turned on.
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
 - **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
   still counts as running. The instrument stays loaded as it is.
@@ -210,11 +213,16 @@ while the app listened to neither and then to both.[^keylab]
 - The KeyLab sent one thing twice: a press of the main encoder, as control change 115 on both ports. The app plays
   from both by default and passes on both. The one press made with both turned on loaded one preset.
   Nothing else came from the "KeyLab 61 mk3 DAW" port.
+- In the KeyLab's DAW program, transport buttons, a fader, and a knob sent only control changes (20, 21, 22, 91, 105,
+  and 106), and only on the DAW port. The keys still used the MIDI port. No button made a sound in Pigments, and moving a fader while
+  a key was held did not change the pitch (Adam's report).
+
+So no port is left out by default. Without the DAW port, the DAW program's knobs and faders wouldn't reach
+the instrument. A keyboard whose DAW port sends notes or pitch bend for its buttons and faders would play the
+instrument with them, and that port can be turned off under MIDI Inputs. None has been tried.
 
 ## 7. Open questions
 
-- whether to leave a KeyLab's DAW port out by default, since all it sent in section 6 was a second copy of the
-  main encoder's press. Its other programs and its transport buttons were not tried;
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
 - MPE;
@@ -244,7 +252,8 @@ The app gives the instrument no tempo yet.
     a script over its log: 720,995 cycles at 64 samples, and at 128 samples no overload reported in the 5 minutes
     of playing, or in the 3 minutes after.
 [^keylab]: The same run. `sbdev midi` recorded each of the KeyLab 61 mk3's ports, and a script counted the
-    messages. The KeyLab's program was not noted.
+    messages. The DAW program was recorded separately, later in the same run. The program used before it
+    was not noted.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
