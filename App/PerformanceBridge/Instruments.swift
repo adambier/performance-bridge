@@ -103,7 +103,7 @@ final class InstrumentController: ObservableObject {
     var needsAttention: Bool {
         guard owner == .instruments else { return false }
         switch status.phase {
-        case .ended, .failed: return true
+        case .ended, .failed, .notResponding: return true
         default: return isHeld
         }
     }
@@ -171,7 +171,7 @@ final class InstrumentController: ObservableObject {
         default: break
         }
         if new.phase != old.phase || new.macroCount != old.macroCount {
-            if new.phase != .loaded { preset = (nil, []) }
+            if new.phase != .loaded, new.phase != .notResponding { preset = (nil, []) }
             showOnRotoControl()
         }
     }
@@ -250,6 +250,7 @@ struct InstrumentStatusLine: View {
         case .none: return "Not Loaded"
         case .loading: return "Loading"
         case .loaded: return instruments.status.audioProblem == nil ? "Loaded" : "No Sound"
+        case .notResponding: return "Not Responding"
         case .ended: return "Stopped"
         case .failed: return "Not Loaded"
         }
@@ -461,6 +462,7 @@ struct InstrumentsView: View {
         case .none: return nil
         case .loading: return ("Loading \(name)…", false)
         case .loaded: return instruments.status.audioProblem.map { ($0, true) }
+        case .notResponding: return ("\(name) isn’t responding. Wait, or click Load to load it again as it was last saved.", true)
         case .ended: return ("\(name) stopped. To load it again as it was last saved, click Load.", true)
         case .failed(let reason): return (reason, true)
         }

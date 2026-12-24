@@ -73,12 +73,17 @@ final class HostedMacros: @unchecked Sendable {
 
     /// Stops reading and setting. Neither touches the instrument once this has returned.
     func close() {
+        abandon()
+        queue.sync {}
+    }
+
+    /// Stops without waiting, for an instrument that doesn't answer.
+    func abandon() {
         lock.lock()
         isClosed = true
         lock.unlock()
         timer?.cancel()
         timer = nil
-        queue.sync {}
     }
 
     /// The values and the plugin's own texts for them, or `nil` if the instrument doesn't answer.

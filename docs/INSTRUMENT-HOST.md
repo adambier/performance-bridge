@@ -65,7 +65,8 @@ new one is told of the mode the device is in, as if the device had said it again
   (`loadOutOfProcess`), and `AUAudioUnit.isLoadedInProcess` says whether it did.[^prototype] When that
   process ends, the host goes on running and the instrument gives no state. macOS's own notice has been
   observed to come about 10 s late, so the app watches the process itself.[^prototype]
-- **Finding the macros.** Parameters named "Macro 1" or "Macro1", and so on, up to eight. Where there is no
+- **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
+  them, "M1: …", and so on, up to eight.[^numbers] Where there is no
   "Macro 1", four parameters in a row with the names an Arturia instrument gives its macros: Brightness,
   Timbre, Time, and Movement, or one of three sets like it.[^named] They are looked for before a saved
   state is restored, because a restored preset has been observed to give Serum 2's macros names of their
@@ -76,9 +77,18 @@ new one is told of the mode the device is in, as if the device had said it again
   `AUParameter.value` has been observed not to.[^prototype]
 - **A preset change.** Pigments and Serum 2 have been observed to send
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
-  state once the notices have stopped for 0.1 s, and again after 1 s.
+  preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
+  early only where the state holds the preset's name and labels, and otherwise only for the name.
+- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has been observed never to answer when asked for its
+  state 0.1 s after a preset change, and the app, which waited for it, froze.[^hang] The app now asks away
+  from its main thread. After 10 s without an answer it says that the instrument isn't responding, and
+  Load loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
+  an instrument that doesn't answer before letting it go, if it knows which process that is.
 - **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
-  the plugin gives a host, read twice a second.
+  the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
+  macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
+  if every macro with a name of its own starts with its own number, so that a name such as "2-Step" stays
+  whole.
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
 - **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
@@ -107,7 +117,8 @@ another instrument drops the state of the one before.
 `sbdev instrument NAME --device "BlackHole 2ch"` loads an instrument through the same library with
 the volume at 0. It checks that a note sounds, that a macro set reads back, that the buffer can be
 changed, and that a saved state restores the macro. `--end-process` also ends the instrument's process
-and loads it again. All passed with these:[^check]
+and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung.
+All passed with these, `--stop-process` with Pigments alone:[^check]
 
 | Instrument | Macros | Process ended and loaded again |
 |---|---|---|
@@ -148,6 +159,9 @@ samples.[^session]
 - whether a KeyLab mk3's controls reach Pigments twice, through the app and through Pigments' own
   connection;
 - MPE;
+- a preset change in Ctrl-E with the app no longer waiting for it;
+- why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
+  set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
 
 The app gives the instrument no tempo yet.
@@ -165,6 +179,13 @@ The app gives the instrument no tempo yet.
     3.3.4 has Brightness, Timbre, Dynamics, and St. Width, Wurli V3 3.0.4 has Brightness, Slapback, Time, and
     Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
     Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference.
+[^numbers]: Read from the Audio Units on 2026-12-23: Phase Plant 2.4.6 with a preset loaded, and Surge XT
+    1.3.4 as it opens.
+[^hang]: Build 723 of the app, 2026-12-23, on macOS 27.2.1: seen once. Samples of both processes about 100 s
+    later showed the app waiting for the state and two of the plugin's threads waiting inside the plugin.
+    That it was still loading the preset is an inference. The new behavior was checked with
+    `sbdev instrument Pigments --stop-process`, which stops the plugin's process; it has not been tried
+    with a preset change in Ctrl-E.
 [^bare]: 2026-12-23, on macOS 27.2.1. As a bare executable with its window
     open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app
     bundle confirmed to be in front, one load worked with a bundle identifier and one without. With no

@@ -71,14 +71,37 @@ public enum InstrumentMacros {
 
     static func isMacro(_ name: String, number: Int) -> Bool {
         let name = name.lowercased()
-        return name == "macro \(number)" || name == "macro\(number)"
+        // "M1: Cutoff" is how Surge XT names its macros for a host.
+        return name == "macro \(number)" || name == "macro\(number)" || name.hasPrefix("m\(number): ")
+    }
+
+    /// The names without the macros' own numbers, where the plugin puts them in front (e.g., "1: Cutoff",
+    /// "2 - Drive", or "M3: Air"). Only a macro's own number is taken off, and only if every macro that
+    /// has a name has one: "2-Step" alone keeps its number. A name with nothing left is empty.
+    static func withoutNumbers(_ names: [String]) -> [String] {
+        func isDefault(_ index: Int) -> Bool {
+            let name = names[index].lowercased().trimmingCharacters(in: .whitespaces)
+            return name.isEmpty || name == "macro \(index + 1)" || name == "macro\(index + 1)"
+        }
+        let named = names.indices.filter { !isDefault($0) }
+        // Among several numbered names a bare dash is enough; for a single one it takes a clearer mark.
+        let mark = named.count > 1 ? #"(\s*[:)\]|]|\s*[-–—]|\s*\.(?!\d))\s*"# : #"(\s*[:)\]|]\s*|\.\s+|\s+[-–—]\s+)"#
+        var result = names
+        for index in named {
+            let pattern = #"(?i)^\s*[(\[#]?\s*(macro\s*|m)?0*\#(index + 1)"# + mark
+            guard let number = names[index].range(of: pattern, options: .regularExpression) else { return names }
+            let rest = names[index][number.upperBound...].trimmingCharacters(in: .whitespaces)
+            result[index] = rest == "-" ? "" : rest
+        }
+        return result
     }
 
     /// The macros' names for the knobs: the preset's own label where the instrument's state has one,
-    /// and otherwise the name the plugin gives a host.
+    /// and otherwise the name the plugin gives a host, both without the macros' numbers.
     public static func names(plugin: [String], labels: [String?]) -> [String?] {
-        plugin.indices.map { index in
-            if index < labels.count, let label = labels[index], !label.isEmpty { return label }
+        let plugin = withoutNumbers(plugin), labels = withoutNumbers(labels.map { $0 ?? "" })
+        return plugin.indices.map { index in
+            if index < labels.count, !labels[index].isEmpty { return labels[index] }
             // "Macro1" is no more than the default name, which the page driver writes "Macro 1".
             return isMacro(plugin[index], number: index + 1) || plugin[index].isEmpty ? nil : plugin[index]
         }

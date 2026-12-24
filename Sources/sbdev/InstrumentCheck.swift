@@ -15,6 +15,8 @@ let instrumentCheckUsage = """
       --buffer N      the buffer in samples (default 64)
       --in-process    load it in this program's own process, to compare
       --end-process   then end the instrument's process, and see that this program notices
+      --stop-process  then stop the instrument's process without ending it, as one that hangs, and see
+                      that this program goes on, says so, and can load it again
       --window        show the plugin's window while it runs
       --list          list the instruments installed, and quit
     """
@@ -26,7 +28,8 @@ import AppKit
 private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     let player = InstrumentPlayer()
     var setup = InstrumentSetup()
-    var endsProcess = false, showsWindow = false
+    var endsProcess = false, stopsProcess = false, showsWindow = false
+    private var beat: Timer?, lastBeat = 0.0, longestWait = 0.0
     private var peak: Float = 0
     private var lastValues: [Double] = []
     private var lastTexts: [String] = []
@@ -99,6 +102,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
             if player.status.macroCount > 0 {
                 expect(abs((lastValues.first ?? -1) - 0.625) < 0.01, "its macro 1 reads \(lastValues.first ?? -1)")
             }
+            if stopsProcess { return stopProcess() }
             guard endsProcess else { return finish() }
             let pids = player.processIDs
             expect(!pids.isEmpty, "its process was found")
@@ -111,6 +115,46 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
                     expect(player.status.phase == .loaded, "it loaded again")
                     finish()
                 }
+            }
+        }
+    }
+
+    private func uptime() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+    private func hang() {
+        let pids = player.processIDs
+        expect(pids.count == 1, "its process was found")
+        // Only the process this program's own instrument runs in. It is ended when it is let go.
+        guard pids.count == 1 else { return }
+        kill(pids[0], SIGSTOP)
+        player.setMacro(0, to: 0.25)
+    }
+
+    private func stopProcess() {
+        lastBeat = uptime()
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = self.uptime()
+                self.longestWait = max(self.longestWait, now - self.lastBeat)
+                self.lastBeat = now
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        beat = timer
+        hang()
+        after(16) { [self] in
+            expect(longestWait < 0.5, String(format: "this program went on (longest wait %.3f s)", longestWait))
+            expect(player.status.phase == .notResponding, "it is said not to respond")
+            player.load(setup)
+            after(6) { [self] in
+                expect(player.status.phase == .loaded, "it loaded again")
+                hang()
+                let began = uptime()
+                player.settle()
+                player.unload()
+                expect(uptime() - began < 5, String(format: "closing it while it hangs took %.1f s", uptime() - began))
+                finish()
             }
         }
     }
@@ -140,6 +184,7 @@ func instrumentCheck(_ arguments: ArraySlice<String>) -> Never {
             case "--buffer": check.setup.bufferSize = Int(value(argument)) ?? 64
             case "--in-process": check.player.asksForSeparateProcess = false
             case "--end-process": check.endsProcess = true
+            case "--stop-process": check.stopsProcess = true
             case "--window": check.showsWindow = true
             case "--list":
                 InstrumentPlayer.installed().forEach { print("\($0.maker): \($0.name)") }

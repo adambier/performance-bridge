@@ -48,6 +48,23 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "    ")])?.macroLabels.first, .some(nil))
     }
 
+    func testTheMacrosOwnNumbersAreTakenOffTheirNames() {
+        func names(_ plugin: String...) -> [String?] { InstrumentMacros.names(plugin: plugin, labels: []) }
+        XCTAssertEqual(names("1: Shine", "2: Grit", "3: Air"), ["Shine", "Grit", "Air"])
+        XCTAssertEqual(names("1 - Cutoff", "2-Drive", "3 – Air"), ["Cutoff", "Drive", "Air"])
+        XCTAssertEqual(names("01. Cutoff", "[2] Drive", "Macro 3: Air"), ["Cutoff", "Drive", "Air"])
+        XCTAssertEqual(names("1: Cutoff", "Macro 2", "", "4: Macro 4"), ["Cutoff", nil, nil, nil])
+        XCTAssertEqual(names("M1: -", "M2: Drive"), [nil, "Drive"])
+        XCTAssertEqual(names("1: Cutoff"), ["Cutoff"])
+        // Names that only begin with a number.
+        XCTAssertEqual(names("Rate", "2-Step", "3rd Osc"), ["Rate", "2-Step", "3rd Osc"])
+        XCTAssertEqual(names("Macro 1", "2-Step"), [nil, "2-Step"])
+        XCTAssertEqual(names("1.5 Detune", "2.5 Detune"), ["1.5 Detune", "2.5 Detune"])
+        XCTAssertEqual(names("2: Cutoff", "1: Drive"), ["2: Cutoff", "1: Drive"], "not their own numbers")
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro 1", "Macro 2"], labels: ["1: Shine", "2: Air"]), ["Shine", "Air"])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "M1: -", "M2: Drive"]), [1, 2])
+    }
+
     func testAPresetsLabelWinsOverThePluginsName() {
         XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro1", "GRIT", "", "Macro 4", "Macro 1"], labels: ["Shine", nil, "Air"]),
                        ["Shine", "GRIT", "Air", nil, "Macro 1"])

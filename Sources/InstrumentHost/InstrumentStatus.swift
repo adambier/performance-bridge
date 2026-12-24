@@ -10,6 +10,8 @@ public struct InstrumentStatus: Equatable, Sendable {
         case loading
         /// It is loaded.
         case loaded
+        /// It is loaded, but it hasn't answered for a while. It may again.
+        case notResponding
         /// Its process has ended by itself.
         case ended
         /// It could not be loaded, and why, as a sentence.

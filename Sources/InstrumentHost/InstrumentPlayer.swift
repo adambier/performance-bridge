@@ -61,12 +61,30 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var overloadsLogged: UInt64 = 0
     private var overloadsBefore: UInt64 = 0
     private var lastAudioTry = 0.0
+    /// Where this instrument is asked for its state: a new queue for each, since one may be stuck.
+    private var stateQueue = DispatchQueue(label: "Performance Bridge instrument state", qos: .userInitiated)
+    /// When the question it hasn't answered yet was asked.
+    private var askedAt: Double?
+    private var waiting: Reading?
+    /// Why the instrument may have ended, until its answer says.
+    private var endCause: String?
+    /// Whether its state holds a preset with a name and labels, as Arturia's instruments' does.
+    private var stateHasPreset = false
+    private var abandonsUnit = false
+    /// Instruments that don't answer and whose process isn't known: letting one go could make the app wait.
+    private static var abandoned: [AVAudioUnit] = []
+    /// How long an instrument may take to answer before the user is told.
+    private static let answerSeconds = 10.0
+    /// How long it may take while it is being closed.
+    private static let closingSeconds = 3.0
+
+    private var isLoaded: Bool { status.phase == .loaded || status.phase == .notResponding }
 
     /// Makes a player with nothing loaded.
     public override init() { super.init() }
 
     /// Seconds of the system's uptime.
-    static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+    nonisolated static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
     private static let clock: DateFormatter = {
         let formatter = DateFormatter()
@@ -187,7 +205,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                 }
             }
         })
-        readState(cause: "loaded")
+        read(Reading(cause: "loaded"))
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         // Common modes, so that it runs while a control in the window is held too.
         RunLoop.main.add(timer, forMode: .common)
@@ -197,6 +215,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
 
     /// Stops the sound and lets the instrument go. Unsaved changes are lost: call `settle()` first.
     public func unload() {
+        if status.phase == .notResponding { endStuckProcess() }
         generation += 1
         timer?.invalidate()
         timer = nil
@@ -205,11 +224,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             keyboards.close()
         }
         keyboards = nil
-        macros?.close()
+        if abandonsUnit { macros?.abandon() } else { macros?.close() }
         macros = nil
         stopAudio()
         (overloadsLogged, overloadsBefore) = (0, 0)
-        if let unit, let listener {
+        if let unit, let listener, !abandonsUnit {
             AudioUnitRemovePropertyListenerWithUserData(unit.audioUnit, kAudioUnitProperty_PresentPreset, presetChanged, listener.toOpaque())
         }
         if let listener {
@@ -217,7 +236,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { listener.release() }
         }
         listener = nil
-        if let parameterObserver { unit?.auAudioUnit.parameterTree?.removeParameterObserver(parameterObserver) }
+        if let parameterObserver, !abandonsUnit { unit?.auAudioUnit.parameterTree?.removeParameterObserver(parameterObserver) }
         parameterObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
@@ -236,6 +255,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         pluginNames = []
         statePreset = nil
         shownPreset = nil
+        stateQueue = DispatchQueue(label: "Performance Bridge instrument state", qos: .userInitiated)
+        (askedAt, waiting, endCause, stateHasPreset, abandonsUnit) = (nil, nil, nil, false, false)
         status = InstrumentStatus()
     }
 
@@ -244,7 +265,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private func watchProcess(_ before: Set<pid_t>) {
         let now = PluginProcess.running()
         let new = now.subtracting(before)
-        let ours = new.isEmpty ? Set(watched.keys).intersection(now) : new
+        // macOS has been observed to use the same process for the next instrument. With a new one as well,
+        // either may be the instrument's, and `endStuckProcess()` then ends neither.
+        let ours = new.union(Set(watched.keys).intersection(now))
         watched = [:]
         let load = generation
         for pid in ours {
@@ -272,8 +295,12 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// Another program's Audio Units run in processes of the same kind, so the instrument is asked: one
     /// whose process has ended has been observed to give no state.
     private func checkEnded(_ cause: String) {
-        guard status.phase == .loaded, let unit else { return }
-        guard unit.auAudioUnit.fullState == nil else { return log("\(cause); the instrument still answers") }
+        guard isLoaded else { return }
+        endCause = cause
+        read(Reading(cause: cause))
+    }
+
+    private func ended(_ cause: String) {
         let name = status.name
         log("STOPPED: \(cause)")
         unload()
@@ -281,6 +308,20 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         next.name = name
         next.phase = .ended
         status = next
+    }
+
+    /// Ends the process of an instrument that has stopped answering, so that letting it go can't make the
+    /// app wait for it too. If its process isn't known for certain, the instrument is only left alone.
+    private func endStuckProcess() {
+        let running = PluginProcess.running().intersection(watched.keys)
+        if running.count == 1, let pid = running.first {
+            log("ending its process, \(pid), which doesn’t answer")
+            kill(pid, SIGKILL)
+        } else if let unit {
+            log("its process isn’t known, so it is left as it is")
+            Self.abandoned.append(unit)
+            abandonsUnit = true
+        }
     }
 
     // MARK: Audio and keyboards
@@ -363,7 +404,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             lastAudioTry = now
             checkAudio()
         }
-        if schedule.isDue(now: now, lastPlayed: keyboards?.lastNote) { readState(cause: "settled", saves: true) }
+        if let askedAt, status.phase == .loaded, now - askedAt >= Self.answerSeconds {
+            log("NOT RESPONDING: no answer for \(Int(Self.answerSeconds)) s")
+            status.phase = .notResponding
+        }
+        if schedule.isDue(now: now, lastPlayed: keyboards?.lastNote) { read(Reading(cause: "settled", saves: true)) }
     }
 
     // MARK: Macros
@@ -403,7 +448,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     }
 
     /// The instrument says that its preset has changed: reads it once the notices stop, and again 1 s
-    /// later in case the state had not followed yet.
+    /// later in case the state had not followed yet. The state is asked for this early only where it
+    /// holds the preset's name and labels; the plugin may still be loading.
     private func presetNotice(at time: Double) {
         notices += 1
         let notice = notices, load = generation
@@ -417,51 +463,139 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                 guard load == self.generation, notice == self.notices else { return }
                 let first = self.firstNotice
                 self.firstNotice = nil
-                self.readState(cause: "preset change", notice: first)
+                self.read(Reading(cause: "preset change", notice: first, isNameOnly: !self.stateHasPreset))
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             MainActor.assumeIsolated {
                 guard load == self.generation, notice == self.notices else { return }
-                self.readState(cause: "1 s after a preset change")
+                self.read(Reading(cause: "1 s after a preset change", isNameOnly: !self.stateHasPreset))
             }
         }
     }
 
-    /// Reads the state: the preset's name and labels for the knobs and, if it `saves`, the state itself
-    /// to be saved. A preset change is saved once it has settled, not when it is first read.
-    private func readState(cause: String, saves: Bool = false, notice: Double? = nil) {
-        guard let unit, status.phase == .loaded else { return }
-        let began = Self.now()
-        let state = unit.auAudioUnit.fullState
-        let took = String(format: "%.1f ms", (Self.now() - began) * 1000)
-        guard let state else {
-            schedule.saved()
-            return log("state (\(cause)): none given")
+    /// One question to the instrument about its preset or state.
+    private struct Reading {
+        var cause: String
+        /// Whether the state is also to be saved. A preset change is saved once it has settled, not when
+        /// it is first read.
+        var saves = false
+        var notice: Double?
+        /// Whether the preset's name is enough, without the state.
+        var isNameOnly = false
+    }
+
+    private struct Answer: @unchecked Sendable {
+        var state: [String: Any]?
+        var presetName: String?
+        var seconds: Double
+    }
+
+    /// Asks the instrument, away from the main thread: a plugin that is busy or stuck may not answer, and
+    /// the app must go on. Ctrl-E 1.1.5 has been observed never to answer when asked for its state 0.1 s
+    /// after a preset change (docs/INSTRUMENT-HOST.md). A question that comes meanwhile waits.
+    private func read(_ reading: Reading) {
+        guard let unit, isLoaded else { return }
+        guard askedAt == nil else {
+            var next = reading
+            next.saves = reading.saves || waiting?.saves ?? false
+            next.isNameOnly = reading.isNameOnly && waiting?.isNameOnly ?? true
+            waiting = next
+            return
         }
-        statePreset = InstrumentStatePreset(state: state)
-            ?? InstrumentStatePreset(name: Self.presentPreset(unit.audioUnit), macroLabels: [])
-        showPreset(cause: cause, notice: notice)
-        guard saves else { return log("state read in \(took) (\(cause))") }
-        schedule.saved()
+        askedAt = Self.now()
+        if reading.saves { schedule.saved() }
+        let load = generation, source = StateSource(unit: unit)
+        // In the app's own process (only for comparing) it is asked where a host usually does.
+        (status.isSeparate ? stateQueue : .main).async { [weak self] in
+            let answer = source.answer(isNameOnly: reading.isNameOnly)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, load == self.generation else { return }
+                    self.answered(reading, answer)
+                }
+            }
+        }
+    }
+
+    private func answered(_ reading: Reading, _ answer: Answer) {
+        askedAt = nil
+        if status.phase == .notResponding {
+            log("it answers again")
+            status.phase = .loaded
+        }
+        if let endCause, !reading.isNameOnly {
+            guard answer.state != nil else { return ended(endCause) }
+            log("\(endCause); the instrument still answers")
+            self.endCause = nil
+        }
+        take(reading, answer)
+        if let next = waiting {
+            waiting = nil
+            read(next)
+        }
+    }
+
+    /// Takes the preset's name and labels for the knobs and, if the reading `saves`, the state itself.
+    private func take(_ reading: Reading, _ answer: Answer) {
+        let took = String(format: "%.1f ms", answer.seconds * 1000)
+        if reading.isNameOnly {
+            statePreset = InstrumentStatePreset(name: answer.presetName, macroLabels: [])
+            return showPreset(cause: reading.cause, notice: reading.notice)
+        }
+        guard let state = answer.state else { return log("state (\(reading.cause)): none given") }
+        let preset = InstrumentStatePreset(state: state)
+        stateHasPreset = preset != nil
+        statePreset = preset ?? InstrumentStatePreset(name: answer.presetName, macroLabels: [])
+        showPreset(cause: reading.cause, notice: reading.notice)
+        guard reading.saves else { return log("state read in \(took) (\(reading.cause))") }
         guard let data = try? PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0) else {
-            return log("state read in \(took) (\(cause)), but it can’t be saved")
+            return log("state read in \(took) (\(reading.cause)), but it can’t be saved")
         }
-        log("state read in \(took) (\(cause)), \(data.count) bytes" + (data == savedState ? ", unchanged" : ""))
+        log("state read in \(took) (\(reading.cause)), \(data.count) bytes" + (data == savedState ? ", unchanged" : ""))
         guard data != savedState else { return }
         savedState = data
         setup.state = data
         onState?(data)
     }
 
-    /// Hands over the state now if a change is waiting, e.g., before quitting.
+    /// Hands over the state now, e.g., before quitting. Waits for the instrument, but not for one that
+    /// doesn't answer: that one is ended, and what was last saved stays.
     public func settle() {
-        guard status.phase == .loaded else { return }
-        readState(cause: "closing", saves: true)
+        guard status.phase == .loaded, let unit else { return }
+        let source = StateSource(unit: unit)
+        guard status.isSeparate else { return take(Reading(cause: "closing", saves: true), source.answer(isNameOnly: false)) }
+        let box = AnswerBox(), done = DispatchSemaphore(value: 0)
+        stateQueue.async {
+            box.answer = source.answer(isNameOnly: false)
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + Self.closingSeconds) == .success, let answer = box.answer else {
+            log("NOT RESPONDING: no state within \(Int(Self.closingSeconds)) s while closing")
+            status.phase = .notResponding
+            return
+        }
+        take(Reading(cause: "closing", saves: true), answer)
     }
 
+    /// Reads an instrument's state and preset name, on the queue for that.
+    private struct StateSource: @unchecked Sendable {
+        let unit: AVAudioUnit
+
+        func answer(isNameOnly: Bool) -> Answer {
+            let began = InstrumentPlayer.now()
+            let state = isNameOnly ? nil : unit.auAudioUnit.fullState
+            // An instrument that gave no state may be gone: it isn't asked again.
+            let name = isNameOnly || state != nil ? InstrumentPlayer.presentPreset(unit.audioUnit) : nil
+            return Answer(state: state, presetName: name, seconds: InstrumentPlayer.now() - began)
+        }
+    }
+
+    /// Written on the state's queue before the semaphore is signaled, and read after.
+    private final class AnswerBox: @unchecked Sendable { var answer: Answer? }
+
     /// The name of the plugin's present preset, as it tells a host.
-    private static func presentPreset(_ unit: AudioUnit) -> String? {
+    private nonisolated static func presentPreset(_ unit: AudioUnit) -> String? {
         var preset = AUPreset(presetNumber: 0, presetName: nil), size = UInt32(MemoryLayout<AUPreset>.size)
         guard AudioUnitGetProperty(unit, kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0, &preset, &size) == noErr,
               let name = preset.presetName?.takeRetainedValue() as String?, !name.isEmpty else { return nil }
