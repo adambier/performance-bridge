@@ -76,7 +76,7 @@ new one is told of the mode the device is in, as if the device had said it again
   own.[^prototype]
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
   pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
-  other eight (build 730 of the app, 2026-12-23). A knob with no macro there is
+  other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
   given a blank name, on the guess that it would otherwise keep the first page's.
 - **Setting a macro.** Through `scheduleParameterBlock`. Pigments has been observed to keep its old value
   when `AUParameter.value` alone is set.[^prototype]
@@ -170,7 +170,7 @@ samples.[^session]
   connection;
 - MPE;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
-- turning a knob on the second page of macros, and the page of an instrument with 9 to 15;
+- the second page of an instrument with 9 to 15 macros;
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
