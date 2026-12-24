@@ -106,8 +106,8 @@ public struct BridgeSettings: Equatable, Sendable {
     /// Whether to connect the Roto-Control. The app uses one hardware controller at a time (Adam,
     /// 2026-11-01), so it turns this off when a Launch Control or the E16 is chosen.
     public var rotoEnabled = true
-    /// The name of the virtual MIDI port the app publishes for Bitwig Studio's Roto-Control
-    /// controller, or `nil` for none (the default for now: docs/PLUGIN-MODE-PLAN.md). With it,
+    /// The name of the virtual MIDI port the app publishes for a DAW's Roto-Control integration (run
+    /// with Bitwig Studio's), or `nil` for none (the default for now: docs/PLUGIN-MODE-PLAN.md). With it,
     /// PLUGIN mode and the transport switches go to whatever uses the port; MIX mode stays on
     /// TotalMix FX unless `rotoHostHasMixMode`.
     public var rotoHostPortName: String?
@@ -150,12 +150,12 @@ public struct BridgeSettings: Equatable, Sendable {
         self.retryInterval = retryInterval
     }
 
-    /// Takes up the options for trying the relay to Bitwig Studio before the app has settings for
-    /// it: `--bitwig` publishes the port, `--mix-to-bitwig` gives it MIX mode too, and
+    /// Takes up the options for trying the relay to a DAW before the app has settings for
+    /// it: `--daw` publishes the port, `--mix-to-daw` gives it MIX mode too, and
     /// `--log-relay` logs what passes.
     public mutating func takeRotoHostOptions(from arguments: [String]) {
-        if arguments.contains("--bitwig") || arguments.contains("--mix-to-bitwig") { rotoHostPortName = Self.defaultRotoHostPortName }
-        if arguments.contains("--mix-to-bitwig") { rotoHostHasMixMode = true }
+        if arguments.contains("--daw") || arguments.contains("--mix-to-daw") { rotoHostPortName = Self.defaultRotoHostPortName }
+        if arguments.contains("--mix-to-daw") { rotoHostHasMixMode = true }
         if arguments.contains("--log-relay") { logsRotoRelay = true }
     }
 }
@@ -210,7 +210,7 @@ public struct BridgeStatus: Equatable, Sendable {
     public var listening = false
     /// Whether the Roto-Control's MIDI ports are open (it is plugged in), handshake or not.
     public var rotoFound = false
-    /// Whether the virtual port for Bitwig Studio is published (`BridgeSettings.rotoHostPortName`).
+    /// Whether the virtual port for a DAW is published (`BridgeSettings.rotoHostPortName`).
     public var rotoHostPortOpen = false
     /// Whether something on that port has been heard and still answers.
     public var rotoHostAnswering = false
@@ -329,8 +329,8 @@ public final class BridgeEngine: @unchecked Sendable {
     private let rotoID = SurfaceID("roto")
     /// The Roto-Control's driver, and the relay to the virtual port if there is one.
     private var roto: RotoSession
-    /// The virtual port for Bitwig Studio; open whether or not the Roto-Control is plugged in, so
-    /// that Bitwig Studio's port choice stays put.
+    /// The virtual port for a DAW; open whether or not the Roto-Control is plugged in, so that the
+    /// DAW's port choice stays put.
     private var hostPort: VirtualMIDIPort?
     private var hostPortError: String?
     private var lastHostPortTry: Double?
@@ -570,7 +570,7 @@ public final class BridgeEngine: @unchecked Sendable {
         connection.close()
     }
 
-    /// Publishes the virtual port for Bitwig Studio, if one is set and isn't open and a try is due.
+    /// Publishes the virtual port for a DAW, if one is set and isn't open and a try is due.
     private func openHostPortIfDue(force: Bool = false) {
         lock.lock()
         guard running, settings.rotoEnabled, let name = settings.rotoHostPortName, hostPort == nil, !openingHostPort
@@ -598,7 +598,7 @@ public final class BridgeEngine: @unchecked Sendable {
             hostPort = port
             if !hostBacklog.isEmpty { try? port.send(hostBacklog) }
             hostPortError = nil
-            pendingLogs.append("Published the MIDI port \"\(name)\" for Bitwig Studio's Roto-Control controller")
+            pendingLogs.append("Published the MIDI port \"\(name)\" for a DAW's Roto-Control integration")
         case .success(let port):
             unused = port
         case .failure(let error):

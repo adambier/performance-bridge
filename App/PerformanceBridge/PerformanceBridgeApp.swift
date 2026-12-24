@@ -4,8 +4,8 @@
 // outgoing port and the Roto-Control's MIDI ports. make-app.sh builds the app bundle, with Sparkle.
 // The hardware controller is chosen in Settings → Connections. `--launch-control xl3`, `lc3`, or
 // `lc3-sim` (`LaunchControlSetting(arguments:)`) overrides it, e.g., for the Launch Control 3's
-// layout on an XL 3, which Settings doesn't offer. `--bitwig` publishes a MIDI port for Bitwig
-// Studio's Roto-Control controller, which then has PLUGIN mode; `--mix-to-bitwig` gives it MIX mode
+// layout on an XL 3, which Settings doesn't offer. `--daw` publishes a MIDI port for a
+// DAW's Roto-Control integration, which then has PLUGIN mode; `--mix-to-daw` gives it MIX mode
 // too; `--log-relay` prints what passes (docs/PLUGIN-MODE-PLAN.md, "In the app").
 
 import AppKit

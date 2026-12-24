@@ -1250,7 +1250,7 @@ Shortcuts). The tenth build is the one left in Adam's Extensions folder.
 ### Test 21 (2026-12-23): the app's own relay to Bitwig Studio
 
 **Setup.** Adam's Roto-Control, firmware 4.0.0 (as it reported), a test build of the app from branch
-`bitwig-relay` at `55dca45` with `--bitwig --log-relay`, TotalMix FX, and Bitwig Studio (version not
+`bitwig-relay` at `55dca45` with `--bitwig --log-relay` (`--bitwig` is now named `--daw`), TotalMix FX, and Bitwig Studio (version not
 recorded) with two tracks, Pigments and "Audio 2". The app's log prints SysEx, not control changes, so
 the knobs, buttons, and motors rest on what Adam saw. Three logs, kept outside this repository.
 

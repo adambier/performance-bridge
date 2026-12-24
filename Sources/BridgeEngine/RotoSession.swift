@@ -25,8 +25,8 @@ struct RotoSessionStep {
 }
 
 /// The Roto-Control's two owners behind its one port: `RotoDriver`, which has MIX mode on TotalMix
-/// FX and the handshake, and a host on the app's virtual port (Melbourne Instruments' Bitwig Studio
-/// extension), which has PLUGIN mode and the transport switches through `RotoRelay`. Without a
+/// FX and the handshake, and a host on the app's virtual port (a DAW's Roto-Control integration; run
+/// with Melbourne Instruments' Bitwig Studio extension), which has PLUGIN mode and the transport switches through `RotoRelay`. Without a
 /// relay everything goes to the driver, as before there was one.
 ///
 /// Only one owner writes to the device at a time: the relay drops what the host sends while the
@@ -108,7 +108,7 @@ struct RotoSession {
         guard !bytes.isEmpty, let output = relay?.fromHost(bytes) else { return step }
         // Only the Roto-Control's own messages count: other programs may send, e.g., a clock to every port.
         if output.decisions.contains(where: { $0.source == .host && RotoSysEx.unframe($0.bytes) != nil }) {
-            if !hostAnswers { step.log.append("A program is sending Roto-Control messages to the MIDI port for Bitwig Studio") }
+            if !hostAnswers { step.log.append("A program is sending Roto-Control messages to the app's MIDI port") }
             hostAnswers = true
             unanswered = []
         }
@@ -135,7 +135,7 @@ struct RotoSession {
             unanswered = []
             hostAnswers = false
             relay?.forgetHost()
-            step.log.append("No answer on the MIDI port for Bitwig Studio; the app answers the Roto-Control itself")
+            step.log.append("No answer on the app's MIDI port; the app answers the Roto-Control itself")
             for message in messages { toDriver(message, hub: &hub, now: now, into: &step) }
         }
         return step

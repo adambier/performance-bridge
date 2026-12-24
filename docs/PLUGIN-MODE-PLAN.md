@@ -54,12 +54,13 @@ parameters were read with a small host (`docs/ARTURIA.md`, test 11) and a fifth 
 shortened names, a page count that follows, and "P1" dropped for Analog Lab V's presets of one
 part (test 19).
 
-**In the app** (2026-12-23; run that day, `docs/ROTO-CONTROL.md`, test 21). `PerformanceBridge --bitwig`
-publishes a virtual MIDI port named "Performance Bridge", to be chosen in Bitwig Studio's settings as
-the input and output of its Roto-Control controller. The app's engine then routes by the device's mode (`RotoSession`, on
+**In the app** (2026-12-23; run that day, `docs/ROTO-CONTROL.md`, test 21). `PerformanceBridge --daw`
+(named `--bitwig` until later that day) publishes a virtual MIDI port named "Performance Bridge", to be
+chosen in the DAW's settings as the input and output of its Roto-Control controller. Bitwig Studio is
+the only DAW it has been run with. The app's engine then routes by the device's mode (`RotoSession`, on
 `RotoRelay`):
 
-- **MIX mode** is the app's own page, on TotalMix FX. With `--mix-to-bitwig` it goes to Bitwig Studio
+- **MIX mode** is the app's own page, on TotalMix FX. With `--mix-to-daw` it goes to the DAW
   instead (section 2's one owner, for use without TotalMix FX), and nothing changes that by itself.
 - **PLUGIN mode and the transport switches** go to the port. A virtual port can't tell whether
   anyone listens, so if nothing has been heard on it, the app also answers as it does without the
