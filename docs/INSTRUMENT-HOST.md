@@ -13,9 +13,8 @@ statement about what macOS or a plugin does carries one: a prototype's runs,[^pr
 library's checks.[^check] Each was seen with the versions named there and may differ in others.
 Inferences are called inferences.
 
-**Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 (section 6),
-and checked with 111 instruments without anyone at the controls (section 5). The longer runs in section 7
-have not been done. The macro names added on 2026-12-24 and the rule for a value that reads back late
+**Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
+(section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24 and the rule for a value that reads back late
 (section 3) have been checked with `sbdev instrument`, not on the devices.
 
 ## 1. Turning it on
@@ -189,11 +188,35 @@ samples.[^session]
   had 4 and Atoms 1, of which 3 came within 0.5 s of loading. The other instruments, Pigments and Serum 2
   among them, had none.
 
+**Longer playing.** 2026-12-24, Pigments played from the KeyLab on the same devices, with presets changed in
+Pigments' window.[^longer]
+
+| Buffer | Time | Preset changes | Overloads |
+|---|---|---|---|
+| 64 samples | 16 minutes | 36 | 1 |
+| 128 samples | 5 minutes | 10 | 0 |
+
+The one overload came at 15:08:48, 58.6 s after the audio started and 0.4 s after the last of 11 preset
+changes made within 1.5 s. The longest cycle took 3.7 ms of the 1.3 ms it had. The next 15 minutes at 64 samples had
+none.
+
+**The KeyLab's controls reach Pigments once.** What the KeyLab sent on its two ports was recorded
+while the app listened to neither and then to both.[^keylab]
+
+- With both turned off under MIDI Inputs, the KeyLab went on sending, and nothing it did reached
+  Pigments: keys, pitch bend, knobs, faders, and the main encoder (Adam's report, with the recording). So Pigments' own connection
+  delivered none of these. The mod wheel was not moved in this part.
+- With both turned on, a knob, a fader, the mod wheel, the main encoder, and its press each did what was expected.
+- The KeyLab sent one thing twice: a press of the main encoder, as control change 115 on both ports. The app plays
+  from both by default and passes on both. The one press made with both turned on loaded one preset.
+  Nothing else came from the "KeyLab 61 mk3 DAW" port.
+
 ## 7. Open questions
 
-- overloads over about 15 minutes of playing at 64 samples and 5 minutes at 128;
-- whether a KeyLab mk3's controls reach Pigments twice, through the app and through Pigments' own
-  connection;
+- whether to leave a KeyLab's DAW port out by default, since all it sent in section 6 was a second copy of the
+  main encoder's press. Its other programs and its transport buttons were not tried;
+- why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
+  code that hides it. When it happens, and what brings it back, are not recorded;
 - MPE;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
 - the second page of an instrument with 9 to 15 macros;
@@ -217,6 +240,11 @@ The app gives the instrument no tempo yet.
     was seen on the devices is Adam's report.
 [^overloads]: Counted by a script over the ten logs of builds 715 to 730 of the app, 2026-12-23. The last
     log overlaps the start of the overnight check by a few minutes. It has no overloads.
+[^longer]: Build 734 of the app, on macOS 27.2.1, with Pigments 7.0.1 and a Digiface AES at 48,000 Hz. Counted by
+    a script over its log: 720,995 cycles at 64 samples, and at 128 samples no overload reported in the 5 minutes
+    of playing, or in the 3 minutes after.
+[^keylab]: The same run. `sbdev midi` recorded each of the KeyLab 61 mk3's ports, and a script counted the
+    messages. The KeyLab's program was not noted.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
