@@ -79,8 +79,8 @@ new one is told of the mode the device is in, as if the device had said it again
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
   early only where the state holds the preset's name and labels, and otherwise only for the name.
-- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has been observed never to answer when asked for its
-  state 0.1 s after a preset change, and the app, which waited for it, froze.[^hang] The app now asks away
+- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has twice been observed not to answer when asked for its
+  state after a preset change, 0.1 s and 20 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
   from its main thread. After 10 s without an answer it says that the instrument isn't responding, and
   Load loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
   an instrument that doesn't answer before letting it go, if it knows which process that is.
@@ -159,7 +159,7 @@ samples.[^session]
 - whether a KeyLab mk3's controls reach Pigments twice, through the app and through Pigments' own
   connection;
 - MPE;
-- a preset change in Ctrl-E with the app no longer waiting for it;
+- why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
@@ -181,11 +181,12 @@ The app gives the instrument no tempo yet.
     Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference.
 [^numbers]: Read from the Audio Units on 2026-12-23: Phase Plant 2.4.6 with a preset loaded, and Surge XT
     1.3.4 as it opens.
-[^hang]: Build 723 of the app, 2026-12-23, on macOS 27.2.1: seen once. Samples of both processes about 100 s
-    later showed the app waiting for the state and two of the plugin's threads waiting inside the plugin.
-    That it was still loading the preset is an inference. The new behavior was checked with
-    `sbdev instrument Pigments --stop-process`, which stops the plugin's process; it has not been tried
-    with a preset change in Ctrl-E.
+[^hang]: Builds 723 and 725 of the app, 2026-12-23, on macOS 27.2.1. With 723 the app froze. With 725, which
+    asks away from the main thread, it went on and said that Ctrl-E wasn't responding. Samples of the
+    plugin's process showed the same picture both times: its main thread waiting inside Ctrl-E, and the
+    request for the state waiting inside UVI Player, which Ctrl-E had loaded. That the two wait for each
+    other, and that the request sets it off, are inferences. Also checked with
+    `sbdev instrument Pigments --stop-process`, which stops the plugin's process.
 [^bare]: 2026-12-23, on macOS 27.2.1. As a bare executable with its window
     open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app
     bundle confirmed to be in front, one load worked with a bundle identifier and one without. With no
