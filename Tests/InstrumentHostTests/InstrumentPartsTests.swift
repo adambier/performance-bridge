@@ -63,6 +63,8 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(names("2: Cutoff", "1: Drive"), ["2: Cutoff", "1: Drive"], "not their own numbers")
         XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro 1", "Macro 2"], labels: ["1: Shine", "2: Air"]), ["Shine", "Air"])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "M1: -", "M2: Drive"]), [1, 2])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["01 empty", "02 empty", "03 empty", "Gain"]), [0, 1, 2])
+        XCTAssertEqual(names("Shine", "02 empty", "3: Air"), ["Shine", nil, "3: Air"])
     }
 
     func testAPresetsLabelWinsOverThePluginsName() {

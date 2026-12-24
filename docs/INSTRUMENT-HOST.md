@@ -66,7 +66,8 @@ new one is told of the mode the device is in, as if the device had said it again
   process ends, the host goes on running and the instrument gives no state. macOS's own notice has been
   observed to come about 10 s late, so the app watches the process itself.[^prototype]
 - **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
-  them, "M1: …", and so on, up to eight.[^numbers] Where there is no
+  them, "M1: …", and so on, up to eight.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
+  "16 empty" as it opens; the app takes the first eight.[^numbers] Where there is no
   "Macro 1", four parameters in a row with the names an Arturia instrument gives its macros: Brightness,
   Timbre, Time, and Movement, or one of three sets like it.[^named] They are looked for before a saved
   state is restored, because a restored preset has been observed to give Serum 2's macros names of their
@@ -83,7 +84,10 @@ new one is told of the mode the device is in, as if the device had said it again
   state after a preset change, 0.1 s and 20 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
   from its main thread. After 10 s without an answer it says that the instrument isn't responding, and
   Load loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
-  an instrument that doesn't answer before letting it go, if it knows which process that is.
+  an instrument that doesn't answer before letting it go, if it knows which process that is. The next
+  load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
+  that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 8 switches
+  without anyone at the controls, so the second try was checked with failures made on purpose.
 - **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
   the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
   macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
@@ -160,6 +164,7 @@ samples.[^session]
   connection;
 - MPE;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
+- whether Ctrl-E's macros give a host their names when a preset is loaded;
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
@@ -180,7 +185,7 @@ The app gives the instrument no tempo yet.
     Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
     Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference.
 [^numbers]: Read from the Audio Units on 2026-12-23: Phase Plant 2.4.6 with a preset loaded, and Surge XT
-    1.3.4 as it opens.
+    1.3.4 and Ctrl-E 1.1.5 as they open.
 [^hang]: Builds 723 and 725 of the app, 2026-12-23, on macOS 27.2.1. With 723 the app froze. With 725, which
     asks away from the main thread, it went on and said that Ctrl-E wasn't responding. Samples of the
     plugin's process showed the same picture both times: its main thread waiting inside Ctrl-E, and the

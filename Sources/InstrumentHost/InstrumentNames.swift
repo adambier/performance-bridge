@@ -72,7 +72,13 @@ public enum InstrumentMacros {
     static func isMacro(_ name: String, number: Int) -> Bool {
         let name = name.lowercased()
         // "M1: Cutoff" is how Surge XT names its macros for a host.
-        return name == "macro \(number)" || name == "macro\(number)" || name.hasPrefix("m\(number): ")
+        return name == "macro \(number)" || name == "macro\(number)" || name.hasPrefix("m\(number): ") || isEmptySlot(name, number: number)
+    }
+
+    /// Whether this is the name of a macro with nothing on it: "01 empty", as Ctrl-E gives a host.
+    private static func isEmptySlot(_ name: String, number: Int) -> Bool {
+        let name = name.lowercased().trimmingCharacters(in: .whitespaces)
+        return name == "\(number) empty" || name == "0\(number) empty"
     }
 
     /// The names without the macros' own numbers, where the plugin puts them in front (e.g., "1: Cutoff",
@@ -81,7 +87,7 @@ public enum InstrumentMacros {
     static func withoutNumbers(_ names: [String]) -> [String] {
         func isDefault(_ index: Int) -> Bool {
             let name = names[index].lowercased().trimmingCharacters(in: .whitespaces)
-            return name.isEmpty || name == "macro \(index + 1)" || name == "macro\(index + 1)"
+            return name.isEmpty || name == "macro \(index + 1)" || name == "macro\(index + 1)" || isEmptySlot(name, number: index + 1)
         }
         let named = names.indices.filter { !isDefault($0) }
         // Among several numbered names a bare dash is enough; for a single one it takes a clearer mark.

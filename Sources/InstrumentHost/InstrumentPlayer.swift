@@ -71,10 +71,14 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// Whether its state holds a preset with a name and labels, as Arturia's instruments' does.
     private var stateHasPreset = false
     private var abandonsUnit = false
+    /// When a stuck instrument's process was last ended.
+    private var stuckEnded: Double?
     /// Instruments that don't answer and whose process isn't known: letting one go could make the app wait.
     private static var abandoned: [AVAudioUnit] = []
     /// How long an instrument may take to answer before the user is told.
     private static let answerSeconds = 10.0
+    /// How long after ending a stuck process a load that fails is tried again.
+    private static let retrySeconds = 5.0
     /// How long it may take while it is being closed.
     private static let closingSeconds = 3.0
 
@@ -128,6 +132,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         log("loading \(component.manufacturerName) \(component.name) \(component.versionString)")
         // A menu-bar app is otherwise slowed down by macOS while it is in the background.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Playing an instrument")
+        instantiate(instrument, code)
+    }
+
+    private func instantiate(_ instrument: InstrumentID, _ code: AudioComponentDescription) {
         let load = generation, before = PluginProcess.running()
         AVAudioUnit.instantiate(with: code, options: asksForSeparateProcess ? .loadOutOfProcess : []) { [weak self] unit, error in
             // Kept alive until the main thread has it.
@@ -136,6 +144,18 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                 MainActor.assumeIsolated {
                     guard let self, load == self.generation else { return }
                     guard let unit = result.unit else {
+                        // Right after a stuck process was ended, macOS has been observed to refuse the next
+                        // load (error -10875) and to accept one a few seconds later.
+                        if let stuckEnded = self.stuckEnded, Self.now() - stuckEnded < Self.retrySeconds {
+                            self.log("not loaded yet" + (result.problem.map { ": \($0)" } ?? "") + "; trying again")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                MainActor.assumeIsolated {
+                                    guard load == self.generation else { return }
+                                    self.instantiate(instrument, code)
+                                }
+                            }
+                            return
+                        }
                         return self.fail("\(instrument.name) couldn’t be loaded" + (result.problem.map { ": \($0)" } ?? "."))
                     }
                     self.loaded(unit, processesBefore: before)
@@ -317,6 +337,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         if running.count == 1, let pid = running.first {
             log("ending its process, \(pid), which doesn’t answer")
             kill(pid, SIGKILL)
+            stuckEnded = Self.now()
         } else if let unit {
             log("its process isn’t known, so it is left as it is")
             Self.abandoned.append(unit)
