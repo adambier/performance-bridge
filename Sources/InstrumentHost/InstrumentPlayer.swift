@@ -35,6 +35,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     public var volume: Float = 1
 
     private var setup = InstrumentSetup()
+    private var controllerSources: Set<Int32> = []
     private var unit: AVAudioUnit?
     private var audio: InstrumentAudio?
     private var keyboards: KeyboardInput?
@@ -104,7 +105,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         let code = AudioComponentDescription(componentType: instrument.type, componentSubType: instrument.subtype,
                                              componentManufacturer: instrument.manufacturer, componentFlags: 0, componentFlagsMask: 0)
         guard let component = AVAudioUnitComponentManager.shared().components(matching: code).first else {
-            return fail("“\(instrument.name)” isn’t installed on this Mac.")
+            return fail("\(instrument.name) isn’t installed on this Mac.")
         }
         log("loading \(component.manufacturerName) \(component.name) \(component.versionString)")
         // A menu-bar app is otherwise slowed down by macOS while it is in the background.
@@ -112,17 +113,24 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         let load = generation, before = PluginProcess.running()
         AVAudioUnit.instantiate(with: code, options: asksForSeparateProcess ? .loadOutOfProcess : []) { [weak self] unit, error in
             // Kept alive until the main thread has it.
-            let result = LoadResult(unit: unit, problem: error?.localizedDescription)
+            let result = LoadResult(unit: unit, problem: error.map(Self.reason))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, load == self.generation else { return }
                     guard let unit = result.unit else {
-                        return self.fail("“\(instrument.name)” couldn’t be loaded" + (result.problem.map { ": \($0)" } ?? "."))
+                        return self.fail("\(instrument.name) couldn’t be loaded" + (result.problem.map { ": \($0)" } ?? "."))
                     }
                     self.loaded(unit, processesBefore: before)
                 }
             }
         }
+    }
+
+    /// Why macOS could not load an instrument. A plugin that crashed while starting gives only an error
+    /// of the connection to its process (4097 has been observed), whose own text says nothing useful.
+    private nonisolated static func reason(_ error: Error) -> String {
+        let code = (error as NSError).code
+        return [NSXPCConnectionInterrupted, NSXPCConnectionInvalid].contains(code) ? "it quit unexpectedly while starting." : error.localizedDescription
     }
 
     private struct LoadResult: @unchecked Sendable {
@@ -290,9 +298,17 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         if old.excludedKeyboards != setup.excludedKeyboards { keyboards?.setPlays(plays) }
     }
 
+    /// Takes the unique IDs of the MIDI sources in use for the app's hardware controller, which don't
+    /// play the instrument.
+    public func setControllerSources(_ ids: Set<Int32>) {
+        guard ids != controllerSources else { return }
+        controllerSources = ids
+        keyboards?.setPlays(plays)
+    }
+
     private var plays: (KeyboardID) -> Bool {
-        let setup = setup, own = ownPortName
-        return { KeyboardMessages.isOffered($0.name, ownPortName: own) && !setup.excludes($0) }
+        let setup = setup, own = ownPortName, taken = controllerSources
+        return { KeyboardMessages.isOffered($0.name, ownPortName: own) && !taken.contains($0.uniqueID) && !setup.excludes($0) }
     }
 
     private func startKeyboards(_ plugin: AUAudioUnit) {

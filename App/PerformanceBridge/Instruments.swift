@@ -1,0 +1,467 @@
+// The instrument the app hosts itself: the link between InstrumentHost's player, its saved setup, and
+// the engine, and its tab in Settings and items in the menu. Hidden unless turned on with
+// `defaults write org.biers.performancebridge showsInstruments -bool true` (docs/INSTRUMENT-HOST.md).
+
+import AppKit
+import Combine
+import SwiftUI
+#if canImport(BridgeEngine)
+import BridgeEngine
+#endif
+#if canImport(InstrumentHost)
+import InstrumentHost
+#endif
+
+/// The one hosted instrument and its setup. It outlives the engine, which `BridgeModel` replaces when
+/// connection settings are applied.
+@MainActor
+final class InstrumentController: ObservableObject {
+    /// Whether the user has turned the feature on.
+    nonisolated static var isOn: Bool { UserDefaults.standard.bool(forKey: "showsInstruments") }
+
+    nonisolated private static let ownerKey = "pluginModeOwner"
+
+    /// Who has PLUGIN mode, as saved: the app's instrument unless the user has chosen another program.
+    nonisolated static var savedOwner: RotoPluginModeOwner {
+        UserDefaults.standard.string(forKey: ownerKey).flatMap(RotoPluginModeOwner.init(rawValue:)) ?? .instruments
+    }
+
+    @Published private(set) var status = InstrumentStatus()
+    @Published private(set) var setup = InstrumentSetup()
+    @Published private(set) var owner = InstrumentController.savedOwner
+    /// Whether the app last ended while the setup was loading, so that it waits for the user.
+    @Published private(set) var isHeld = false
+    /// What went wrong with the setup's file, if anything did.
+    @Published private(set) var fileProblem: String?
+    /// The MIDI sources the engine uses for its hardware controller, which play nothing.
+    @Published private(set) var controllerSourceIDs: Set<Int32> = []
+
+    private let player = InstrumentPlayer()
+    private let store: InstrumentSetupStore
+    private let link = EngineLink()
+    private var preset: (name: String?, labels: [String?]) = (nil, [])
+
+    /// The engine now in use, for the macros' queue as well as the main thread.
+    private final class EngineLink: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: BridgeEngine?
+        var engine: BridgeEngine? {
+            get { lock.lock(); defer { lock.unlock() }; return held }
+            set { lock.lock(); held = newValue; lock.unlock() }
+        }
+    }
+
+    init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        store = InstrumentSetupStore(folder: support.appendingPathComponent("Performance Bridge", isDirectory: true))
+        do {
+            setup = try store.load() ?? InstrumentSetup()
+        } catch {
+            fileProblem = "The saved instrument setup couldn’t be read. It was kept as “\(store.unreadableFile.lastPathComponent)” in the app’s Application Support folder."
+        }
+        player.ownPortName = BridgeSettings.defaultRotoHostPortName
+        player.onLog = { line in
+            print(line)
+            fflush(stdout)
+        }
+        player.onStatus = { [weak self] in self?.statusChanged($0) }
+        player.onPreset = { [weak self] name, labels in
+            self?.preset = (name, labels)
+            self?.link.engine?.setInstrumentPreset(name: name, labels: labels)
+        }
+        player.onState = { [weak self] state in
+            self?.setup.state = state
+            self?.save()
+        }
+        player.onValues = { [link] values, texts in link.engine?.setInstrumentValues(values, texts: texts) }
+        isHeld = store.endedWhileLoading && setup.instrument != nil
+    }
+
+    /// Whether something here needs the user: the instrument stopped or didn't load, or waits for them.
+    var needsAttention: Bool {
+        guard owner == .instruments else { return false }
+        switch status.phase {
+        case .ended, .failed: return true
+        default: return isHeld
+        }
+    }
+
+    /// The instrument's name, for text.
+    var name: String { status.name ?? setup.instrument?.name ?? "Instrument" }
+
+    /// Whether there is an instrument to load that isn't loaded or loading.
+    var canLoad: Bool {
+        guard owner == .instruments, setup.instrument != nil else { return false }
+        return status.phase != .loading && status.phase != .loaded
+    }
+
+    // MARK: The engine
+
+    /// Links a new engine, before it starts, in place of the one before.
+    func attach(_ engine: BridgeEngine) {
+        engine.onInstrumentTurn = { [weak self] macro, value in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.player.setMacro(macro, to: value) } }
+        }
+        link.engine = engine
+        showOnRotoControl()
+    }
+
+    /// Takes the engine's latest status.
+    func engineChanged(_ status: BridgeStatus) {
+        player.setMacrosShown(owner == .instruments && status.rotoInPluginMode)
+        guard status.controllerSourceIDs != controllerSourceIDs else { return }
+        controllerSourceIDs = status.controllerSourceIDs
+        player.setControllerSources(controllerSourceIDs)
+    }
+
+    private func showOnRotoControl() {
+        guard status.phase == .loaded else { link.engine?.setInstrument(name: nil, macroCount: 0); return }
+        link.engine?.setInstrument(name: name, macroCount: status.macroCount)
+        link.engine?.setInstrumentPreset(name: preset.name, labels: preset.labels)
+    }
+
+    // MARK: Loading
+
+    /// Loads the saved setup when the app opens, unless it ended while loading it last time.
+    func openSaved() {
+        if isHeld {
+            print("Not loading \(name): the app last ended while it was loading")
+            fflush(stdout)
+        } else {
+            load()
+        }
+    }
+
+    /// Loads the setup's instrument, if PLUGIN mode is on the app's instruments.
+    func load() {
+        isHeld = false
+        guard owner == .instruments, setup.instrument != nil else { return }
+        // Without the mark there is only no protection the next time.
+        try? store.beginLoading()
+        player.load(setup)
+    }
+
+    private func statusChanged(_ new: InstrumentStatus) {
+        let old = status
+        status = new
+        switch new.phase {
+        case .loaded, .failed: store.endLoading()
+        default: break
+        }
+        if new.phase != old.phase || new.macroCount != old.macroCount {
+            if new.phase != .loaded { preset = (nil, []) }
+            showOnRotoControl()
+        }
+    }
+
+    /// Lets the instrument go, keeping its state.
+    private func close() {
+        player.settle()
+        if status.phase == .loading { store.endLoading() }
+        player.unload()
+    }
+
+    /// Saves and lets the instrument go, for quitting. A setup still loading keeps its mark.
+    func quit() {
+        player.settle()
+        player.unload()
+    }
+
+    // MARK: Settings, each taking effect at once
+
+    func setOwner(_ new: RotoPluginModeOwner) {
+        guard new != owner else { return }
+        owner = new
+        UserDefaults.standard.set(new.rawValue, forKey: Self.ownerKey)
+        link.engine?.setPluginModeOwner(new)
+        if new == .instruments { load() } else { close() }
+    }
+
+    func choose(_ instrument: InstrumentID?) {
+        guard instrument != setup.instrument else { return }
+        close()
+        isHeld = false
+        setup.choose(instrument)
+        save()
+        load()
+    }
+
+    /// Changes the output, the buffer, or the keyboards.
+    func change(_ edit: (inout InstrumentSetup) -> Void) {
+        edit(&setup)
+        save()
+        player.update(setup)
+    }
+
+    func showWindow() { player.showWindow() }
+
+    private func save() {
+        do {
+            try store.save(setup)
+            fileProblem = nil
+        } catch {
+            fileProblem = "The instrument setup couldn’t be saved: \(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Menu
+
+/// The menu's status line for the instrument.
+struct InstrumentStatusLine: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View {
+        if instruments.owner == .instruments, instruments.setup.instrument != nil {
+            Text("\(instruments.name): \(state)")
+        }
+    }
+
+    private var state: String {
+        switch instruments.status.phase {
+        case .none: return "Not Loaded"
+        case .loading: return "Loading"
+        case .loaded: return instruments.status.audioProblem == nil ? "Loaded" : "No Sound"
+        case .ended: return "Stopped"
+        case .failed: return "Not Loaded"
+        }
+    }
+}
+
+/// The menu's items for the instrument, after the status lines.
+struct InstrumentMenuItems: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View {
+        if instruments.canLoad {
+            Button("Load \(instruments.name)") { instruments.load() }
+        } else if instruments.owner == .instruments, instruments.setup.instrument != nil {
+            Button("Show \(instruments.name)") { instruments.showWindow() }
+                .disabled(instruments.status.phase != .loaded)
+        }
+        Picker("PLUGIN Mode", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
+            Text("App’s Instrument").tag(RotoPluginModeOwner.instruments)
+            Text("Another Program").tag(RotoPluginModeOwner.program)
+        }
+        Divider()
+    }
+}
+
+// MARK: - Settings
+
+/// The Instruments tab: PLUGIN mode, the instrument, its output, and its keyboards. Each setting takes
+/// effect at once.
+struct InstrumentsView: View {
+    @ObservedObject var instruments: InstrumentController
+    @State private var installed: [InstrumentID]?
+    @State private var devices: [AudioOutputDevice] = []
+    @State private var systemDefault: AudioOutputDevice?
+    @State private var keyboards: [KeyboardID] = []
+
+    /// Devices are looked for again while the tab shows.
+    private let refresh = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            box { pluginMode }
+            box { instrument }
+            box { keyboardList }
+        }
+        .padding(20)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear(perform: look)
+        .onReceive(refresh) { _ in look() }
+        .task {
+            // Slow the first time, so not on the main thread.
+            installed = await Task.detached { InstrumentPlayer.installed() }.value
+        }
+        // What shows depends on all of these; the window follows its height.
+        .onChange(of: instruments.status) { _ in fit() }
+        .onChange(of: instruments.owner) { _ in fit() }
+        .onChange(of: instruments.isHeld) { _ in fit() }
+        .onChange(of: instruments.fileProblem) { _ in fit() }
+        .onChange(of: shownKeyboards) { _ in fit() }
+    }
+
+    private func fit() { DispatchQueue.main.async { Windows.fitToContent("settings") } }
+
+    private func look() {
+        let found = AudioOutputDevice.all(), standard = AudioOutputDevice.systemDefault()
+        let sources = KeyboardID.offered(ownPortName: BridgeSettings.defaultRotoHostPortName)
+        if found != devices { devices = found }
+        if standard != systemDefault { systemDefault = standard }
+        if sources != keyboards { keyboards = sources }
+    }
+
+    private func box<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) { content() }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: PLUGIN mode
+
+    @ViewBuilder
+    private var pluginMode: some View {
+        Text("Roto-Control")
+            .font(.headline)
+        grid {
+            row("PLUGIN mode") {
+                Picker("PLUGIN mode", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
+                    Text("App’s instrument").tag(RotoPluginModeOwner.instruments)
+                    Text("Another program").tag(RotoPluginModeOwner.program)
+                }
+            }
+        }
+        if instruments.owner == .program {
+            note("In the other program, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output. The app’s instrument is not loaded.")
+        }
+    }
+
+    // MARK: The instrument and its output
+
+    @ViewBuilder
+    private var instrument: some View {
+        Text("Instrument")
+            .font(.headline)
+        grid {
+            row("Instrument") {
+                HStack {
+                    Picker("Instrument", selection: Binding(get: { instruments.setup.instrument }, set: { instruments.choose($0) })) {
+                        Text("None").tag(InstrumentID?.none)
+                        if let chosen = instruments.setup.instrument, installed?.contains(chosen) != true {
+                            Text(chosen.name).tag(InstrumentID?.some(chosen))
+                        }
+                        ForEach(makers, id: \.self) { maker in
+                            Section(maker) {
+                                ForEach((installed ?? []).filter { $0.maker == maker }, id: \.self) { Text($0.name).tag(InstrumentID?.some($0)) }
+                            }
+                        }
+                    }
+                    .labelsHidden()
+                    if instruments.canLoad {
+                        Button("Load") { instruments.load() }
+                    } else {
+                        Button("Show Window") { instruments.showWindow() }
+                            .disabled(instruments.status.phase != .loaded)
+                    }
+                }
+            }
+            row("Output device") {
+                Picker("Output device", selection: device) {
+                    Text("Mac’s sound output" + (systemDefault.map { " (\($0.name))" } ?? "")).tag(String?.none)
+                    if let uid = instruments.setup.outputUID, !devices.contains(where: { $0.uid == uid }) {
+                        Text("\(instruments.setup.outputName ?? "Device") (not connected)").tag(String?.some(uid))
+                    }
+                    ForEach(devices, id: \.uid) { Text($0.name).tag(String?.some($0.uid)) }
+                }
+            }
+            row("Outputs") {
+                Picker("Outputs", selection: Binding(get: { instruments.setup.firstOutput }, set: { pair in instruments.change { $0.firstOutput = pair } })) {
+                    ForEach(pairs, id: \.self) { Text("\($0)–\($0 + 1)").tag($0) }
+                }
+                .fixedSize()
+            }
+            row("Buffer size") {
+                Picker("Buffer size", selection: Binding(get: { instruments.setup.bufferSize }, set: { size in instruments.change { $0.bufferSize = size } })) {
+                    ForEach(bufferSizes, id: \.self) { Text("\($0) samples").tag($0) }
+                }
+                .fixedSize()
+            }
+        }
+        if let state { note(state.text, isProblem: state.isProblem) }
+        if let problem = instruments.fileProblem { note(problem, isProblem: true) }
+    }
+
+    private var makers: [String] {
+        var seen = Set<String>()
+        return (installed ?? []).map(\.maker).filter { seen.insert($0).inserted }
+    }
+
+    private var chosenDevice: AudioOutputDevice? {
+        guard let uid = instruments.setup.outputUID else { return systemDefault }
+        return devices.first { $0.uid == uid }
+    }
+
+    private var device: Binding<String?> {
+        Binding(get: { instruments.setup.outputUID }, set: { uid in
+            let device = uid == nil ? systemDefault : devices.first { $0.uid == uid }
+            instruments.change {
+                $0.outputUID = uid
+                $0.outputName = uid == nil ? nil : device?.name
+                if let device, !device.pairs.contains($0.firstOutput) { $0.firstOutput = 1 }
+            }
+        })
+    }
+
+    /// The device's pairs of outputs, and the chosen one even while the device is away.
+    private var pairs: [Int] {
+        Set((chosenDevice?.pairs ?? []) + [instruments.setup.firstOutput]).sorted()
+    }
+
+    private var bufferSizes: [Int] {
+        let sizes = InstrumentSetup.bufferSizes.filter { chosenDevice?.bufferRange.contains($0) ?? true }
+        return Set(sizes + [instruments.setup.bufferSize]).sorted()
+    }
+
+    /// What the instrument is doing, where it isn't simply playing.
+    private var state: (text: String, isProblem: Bool)? {
+        let name = instruments.name
+        if instruments.isHeld, instruments.owner == .instruments {
+            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t loaded this time. To try again, click Load.", true)
+        }
+        switch instruments.status.phase {
+        case .none: return nil
+        case .loading: return ("Loading \(name)…", false)
+        case .loaded: return instruments.status.audioProblem.map { ($0, true) }
+        case .ended: return ("\(name) stopped. To load it again as it was last saved, click Load.", true)
+        case .failed(let reason): return (reason, true)
+        }
+    }
+
+    // MARK: Keyboards
+
+    /// The keyboards that can be chosen: not the hardware controller the app is using.
+    private var shownKeyboards: [KeyboardID] { keyboards.filter { !instruments.controllerSourceIDs.contains($0.uniqueID) } }
+
+    @ViewBuilder
+    private var keyboardList: some View {
+        Text("Keyboards")
+            .font(.headline)
+        if shownKeyboards.isEmpty {
+            note("No MIDI keyboard is connected.")
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(shownKeyboards, id: \.uniqueID) { keyboard in
+                    Toggle(keyboard.name, isOn: Binding(
+                        get: { !instruments.setup.excludes(keyboard) },
+                        set: { plays in instruments.change { $0.setPlays(plays, keyboard) } }))
+                }
+            }
+        }
+    }
+
+    // MARK: Pieces
+
+    private func grid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) { content() }
+    }
+
+    private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        GridRow {
+            Text(title)
+                .frame(width: 110, alignment: .trailing)
+            content()
+                .labelsHidden()
+        }
+    }
+
+    private func note(_ text: String, isProblem: Bool = false) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(isProblem ? Color.red : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
