@@ -69,6 +69,9 @@ the only DAW it has been run with. The app's engine then routes by the device's 
 - **A new handshake** (PING DAW) keeps the port away from the device until the device says that it
   is in PLUGIN mode again, unless the port has MIX mode too.
 
+Later that day the app got a second owner for PLUGIN mode, an instrument it hosts itself, and a
+setting that chooses between the two (`docs/INSTRUMENT-HOST.md`).
+
 `--log-relay` prints the SysEx messages that pass. Settings, a setup page, and the names in
 section 10, item 10, are not in the app.
 
