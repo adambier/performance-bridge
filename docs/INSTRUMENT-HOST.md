@@ -69,7 +69,7 @@ new one is told of the mode the device is in, as if the device had said it again
   observed to come about 10 s late, so the app watches the process itself.[^prototype]
 - **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
   them, "M1: …", and so on, up to sixteen.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
-  "16 empty" as it opens.[^numbers] Where there is no
+  "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers] Where there is no
   "Macro 1", four parameters in a row with the names an Arturia instrument gives its macros: Brightness,
   Timbre, Time, and Movement, or one of three sets like it.[^named] They are looked for before a saved
   state is restored, because a restored preset has been observed to give Serum 2's macros names of their
@@ -170,7 +170,6 @@ samples.[^session]
 - MPE;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
 - the second page of macros on the device;
-- whether Ctrl-E's macros give a host their names when a preset is loaded;
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
@@ -191,7 +190,8 @@ The app gives the instrument no tempo yet.
     Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
     Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference.
 [^numbers]: Read from the Audio Units on 2026-12-23: Phase Plant 2.4.6 with a preset loaded, and Surge XT
-    1.3.4 and Ctrl-E 1.1.5 as they open.
+    1.3.4 and Ctrl-E 1.1.5 as they open. Ctrl-E's names after a preset change are from the log of build 728 of
+    the app, the same day, in which it also answered for its state after each of three notices.
 [^hang]: Builds 723 and 725 of the app, 2026-12-23, on macOS 27.2.1. With 723 the app froze. With 725, which
     asks away from the main thread, it went on and said that Ctrl-E wasn't responding. Samples of the
     plugin's process showed the same picture both times: its main thread waiting inside Ctrl-E, and the
