@@ -20,6 +20,7 @@ final class InstrumentController: ObservableObject {
     nonisolated static var isOn: Bool { UserDefaults.standard.bool(forKey: "showsInstruments") }
 
     nonisolated private static let ownerKey = "pluginModeOwner"
+    nonisolated private static let recentsKey = "recentInstruments"
 
     /// Who has PLUGIN mode, as saved: the app's instrument unless the user has chosen another program.
     nonisolated static var savedOwner: RotoPluginModeOwner {
@@ -35,6 +36,8 @@ final class InstrumentController: ObservableObject {
     @Published private(set) var fileProblem: String?
     /// The MIDI sources the engine uses for its hardware controller, which play nothing.
     @Published private(set) var controllerSourceIDs: Set<Int32> = []
+    /// The instruments chosen last, newest first.
+    @Published private(set) var recents: [InstrumentID] = []
 
     private let player = InstrumentPlayer()
     private let store: InstrumentSetupStore
@@ -75,6 +78,15 @@ final class InstrumentController: ObservableObject {
         }
         player.onValues = { [link] values, texts in link.engine?.setInstrumentValues(values, texts: texts) }
         isHeld = store.endedWhileLoading && setup.instrument != nil
+        recents = UserDefaults.standard.data(forKey: Self.recentsKey)
+            .flatMap { try? PropertyListDecoder().decode([InstrumentID].self, from: $0) } ?? []
+        remember(setup.instrument)
+    }
+
+    private func remember(_ instrument: InstrumentID?) {
+        guard let instrument else { return }
+        recents = instrument.addedToRecents(recents)
+        UserDefaults.standard.set(try? PropertyListEncoder().encode(recents), forKey: Self.recentsKey)
     }
 
     /// Whether something here needs the user: the instrument stopped or didn't load, or waits for them.
@@ -182,6 +194,7 @@ final class InstrumentController: ObservableObject {
         close()
         isHeld = false
         setup.choose(instrument)
+        remember(instrument)
         save()
         load()
     }
@@ -364,17 +377,21 @@ struct InstrumentsView: View {
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
     }
 
-    /// The instruments, in a submenu for each maker, with a check mark at the chosen one.
+    /// The instruments chosen last, then all of them in a submenu for each maker, with a check mark at
+    /// the chosen one.
     private var instrumentMenu: some View {
         Menu(instruments.setup.instrument?.name ?? "None") {
             choice("None", nil)
-            Divider()
-            if let chosen = instruments.setup.instrument, installed?.contains(chosen) == false {
-                choice(chosen.name, chosen)
+            if !recents.isEmpty {
+                Section("Recent") {
+                    ForEach(recents, id: \.self) { choice($0.name, $0) }
+                }
             }
-            ForEach(makers, id: \.self) { maker in
-                Menu(maker) {
-                    ForEach((installed ?? []).filter { $0.maker == maker }, id: \.self) { choice($0.name, $0) }
+            Section("All Instruments") {
+                ForEach(makers, id: \.self) { maker in
+                    Menu(maker) {
+                        ForEach((installed ?? []).filter { $0.maker == maker }, id: \.self) { choice($0.name, $0) }
+                    }
                 }
             }
         }
@@ -384,6 +401,11 @@ struct InstrumentsView: View {
 
     private func choice(_ title: String, _ instrument: InstrumentID?) -> some View {
         Toggle(title, isOn: Binding(get: { instruments.setup.instrument == instrument }, set: { _ in instruments.choose(instrument) }))
+    }
+
+    /// The recent ones that are still installed, and the chosen one in any case.
+    private var recents: [InstrumentID] {
+        instruments.recents.filter { $0 == instruments.setup.instrument || installed?.contains($0) != false }
     }
 
     private var makers: [String] {

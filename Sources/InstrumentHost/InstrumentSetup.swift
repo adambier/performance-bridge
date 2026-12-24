@@ -31,6 +31,14 @@ public struct InstrumentID: Codable, Hashable, Sendable {
         hasher.combine(subtype)
         hasher.combine(manufacturer)
     }
+
+    /// How many recently chosen instruments are kept.
+    public static let recentCount = 5
+
+    /// The recently chosen instruments once this one is chosen: the newest first, each once.
+    public func addedToRecents(_ recents: [InstrumentID]) -> [InstrumentID] {
+        Array(([self] + recents.filter { $0 != self }).prefix(Self.recentCount))
+    }
 }
 
 /// A MIDI source, as the setup remembers it.

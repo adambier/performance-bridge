@@ -98,6 +98,14 @@ final class InstrumentPartsTests: XCTestCase {
         }
     }
 
+    func testTheRecentInstrumentsAreTheNewestFirstEachOnce() {
+        func instrument(_ code: UInt32) -> InstrumentID { InstrumentID(type: 1, subtype: code, manufacturer: 3, name: "\(code)", maker: "Maker") }
+        var recents: [InstrumentID] = []
+        for code: UInt32 in [1, 2, 3, 1, 4, 5, 6] { recents = instrument(code).addedToRecents(recents) }
+        XCTAssertEqual(recents.map(\.subtype), [6, 5, 4, 1, 3])
+        XCTAssertEqual(instrument(6).addedToRecents(recents), recents)
+    }
+
     func testAnotherInstrumentStartsWithoutTheState() {
         var setup = InstrumentSetup()
         setup.choose(synth)
