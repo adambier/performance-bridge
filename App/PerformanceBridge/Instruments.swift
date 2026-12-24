@@ -329,18 +329,7 @@ struct InstrumentsView: View {
         grid {
             row("Instrument") {
                 HStack {
-                    Picker("Instrument", selection: Binding(get: { instruments.setup.instrument }, set: { instruments.choose($0) })) {
-                        Text("None").tag(InstrumentID?.none)
-                        if let chosen = instruments.setup.instrument, installed?.contains(chosen) != true {
-                            Text(chosen.name).tag(InstrumentID?.some(chosen))
-                        }
-                        ForEach(makers, id: \.self) { maker in
-                            Section(maker) {
-                                ForEach((installed ?? []).filter { $0.maker == maker }, id: \.self) { Text($0.name).tag(InstrumentID?.some($0)) }
-                            }
-                        }
-                    }
-                    .labelsHidden()
+                    instrumentMenu
                     if instruments.canLoad {
                         Button("Load") { instruments.load() }
                     } else {
@@ -373,6 +362,28 @@ struct InstrumentsView: View {
         }
         if let state { note(state.text, isProblem: state.isProblem) }
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
+    }
+
+    /// The instruments, in a submenu for each maker, with a check mark at the chosen one.
+    private var instrumentMenu: some View {
+        Menu(instruments.setup.instrument?.name ?? "None") {
+            choice("None", nil)
+            Divider()
+            if let chosen = instruments.setup.instrument, installed?.contains(chosen) == false {
+                choice(chosen.name, chosen)
+            }
+            ForEach(makers, id: \.self) { maker in
+                Menu(maker) {
+                    ForEach((installed ?? []).filter { $0.maker == maker }, id: \.self) { choice($0.name, $0) }
+                }
+            }
+        }
+        .accessibilityLabel("Instrument")
+        .accessibilityValue(instruments.setup.instrument?.name ?? "None")
+    }
+
+    private func choice(_ title: String, _ instrument: InstrumentID?) -> some View {
+        Toggle(title, isOn: Binding(get: { instruments.setup.instrument == instrument }, set: { _ in instruments.choose(instrument) }))
     }
 
     private var makers: [String] {

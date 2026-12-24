@@ -30,21 +30,43 @@ public struct InstrumentStatePreset: Equatable, Sendable {
         }
         guard let preset else { return nil }
         self.init(name: preset.name.isEmpty ? nil : preset.name,
-                  macroLabels: preset.macroLabels.map { $0?.isEmpty == false ? $0 : nil })
+                  // Some instruments have been observed to fill a label up with spaces.
+                  macroLabels: preset.macroLabels.map {
+                      let label = $0?.trimmingCharacters(in: .whitespaces) ?? ""
+                      return label.isEmpty ? nil : label
+                  })
     }
 }
 
 /// The macros among an instrument's parameters.
 public enum InstrumentMacros {
+    /// The names that Arturia's instruments without a "Macro 1" have been observed to give their four
+    /// macros, one after another (docs/INSTRUMENT-HOST.md).
+    static let namedSets = [
+        ["Brightness", "Timbre", "Time", "Movement"],
+        ["Brightness", "Timbre", "Dynamics", "St. Width"],
+        ["Brightness", "Slapback", "Time", "Movement"],
+        ["Brightness", "Drive", "Time", "Vibrato"],
+    ]
+
     /// Where the macros are in a list of parameter names: the first "Macro 1" or "Macro1", then the
     /// first "Macro 2" or "Macro2", and so on, up to `maximum`, ending at the first number missing.
+    /// Where there is no "Macro 1", the first four parameters in a row that have the names of one of
+    /// `namedSets`.
     public static func indices(in names: [String], maximum: Int = MacroPageDriver.maximumMacros) -> [Int] {
         var found: [Int] = []
         for number in 1...max(maximum, 1) {
             guard let index = names.firstIndex(where: { isMacro($0, number: number) }) else { break }
             found.append(index)
         }
-        return found
+        return found.isEmpty ? Array(namedSet(in: names).prefix(maximum)) : found
+    }
+
+    private static func namedSet(in names: [String]) -> [Int] {
+        for start in names.indices where names[start] == "Brightness" && start + 4 <= names.count {
+            if namedSets.contains(Array(names[start..<(start + 4)])) { return Array(start..<(start + 4)) }
+        }
+        return []
     }
 
     static func isMacro(_ name: String, number: Int) -> Bool {

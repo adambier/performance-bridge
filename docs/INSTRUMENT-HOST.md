@@ -30,7 +30,8 @@ With it on, Settings has an Instruments tab, and every setting in it takes effec
 - **Plugin connection** (who has PLUGIN mode): "Performance Bridge Host" (the default) or "DAW". It is
   in the menu too. The instrument is loaded and the audio device opened only with the first. With the
   second, a program on the virtual port "Performance Bridge" has PLUGIN mode, as with `--daw`.
-- **Instrument,** with a button that shows its window, or loads it when it isn't loaded.
+- **Instrument,** from a menu with a submenu for each maker, with a button that shows its window, or loads
+  it when it isn't loaded.
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
 - **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. The
   Roto-Control's ports, the app's own port, and the port of the hardware controller in use are never
@@ -63,9 +64,11 @@ new one is told of the mode the device is in, as if the device had said it again
   (`loadOutOfProcess`), and `AUAudioUnit.isLoadedInProcess` says whether it did.[^prototype] When that
   process ends, the host goes on running and the instrument gives no state. macOS's own notice has been
   observed to come about 10 s late, so the app watches the process itself.[^prototype]
-- **Finding the macros.** Parameters named "Macro 1" or "Macro1", and so on, up to eight. They are looked
-  for before a saved state is restored, because a restored preset has been observed to give Serum 2's
-  macros names of their own.[^prototype]
+- **Finding the macros.** Parameters named "Macro 1" or "Macro1", and so on, up to eight. Where there is no
+  "Macro 1", four parameters in a row with the names an Arturia instrument gives its macros: Brightness,
+  Timbre, Time, and Movement, or one of three sets like it.[^named] They are looked for before a saved
+  state is restored, because a restored preset has been observed to give Serum 2's macros names of their
+  own.[^prototype]
 - **Setting a macro.** Through `scheduleParameterBlock`. Pigments has been observed to keep its old value
   when `AUParameter.value` alone is set.[^prototype]
 - **Reading a macro.** With `AudioUnitGetParameter`, which follows a preset change where
@@ -132,6 +135,11 @@ These wait for a session with the hardware:
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
 [^check]: `sbdev instrument`, and a debug build of the app quit with Pigments loaded, 2026-12-23, on macOS
     27.2.1, playing to BlackHole 2ch at 48,000 Hz with buffers of 64 and 128 samples.
+[^named]: Of the 89 products listed in `docs/arturia-parameters/`, 25 have been observed to have those four
+    names in a row and no "Macro 1" (e.g., Acid V 1.1.5). Read from the Audio Units on 2026-12-23: Piano V3
+    3.3.4 has Brightness, Timbre, Dynamics, and St. Width, Wurli V3 3.0.4 has Brightness, Slapback, Time, and
+    Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
+    Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference.
 [^bare]: 2026-12-23, on macOS 27.2.1. As a bare executable with its window
     open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app
     bundle confirmed to be in front, one load worked with a bundle identifier and one without. With no

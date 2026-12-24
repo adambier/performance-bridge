@@ -32,6 +32,22 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.indices(in: []), [])
     }
 
+    func testMacrosAreFoundUnderNamesOfTheirOwn() {
+        let macros = ["Brightness", "Timbre", "Time", "Movement"]
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Time"] + macros + ["FX1 Dry/Wet"]), [2, 3, 4, 5])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Volume"] + macros), [2, 3, 4, 5], "all four, in a row")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Timbre", "Dynamics", "St. Width"]), [0, 1, 2, 3])
+        XCTAssertEqual(InstrumentMacros.indices(in: macros + ["Macro 1", "Macro 2"]), [4, 5], "\"Macro 1\" first")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Stereo Width", "Reverb Level", "Algorithm"]), [])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Brightness", "Timbre", "Time"]), [])
+        XCTAssertEqual(InstrumentMacros.names(plugin: macros, labels: [nil, "Grit", nil, nil]), ["Brightness", "Grit", "Time", "Movement"])
+    }
+
+    func testALabelFilledUpWithSpacesIsTrimmed() {
+        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "Shine     ")])?.macroLabels.first, "Shine")
+        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "    ")])?.macroLabels.first, .some(nil))
+    }
+
     func testAPresetsLabelWinsOverThePluginsName() {
         XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro1", "GRIT", "", "Macro 4", "Macro 1"], labels: ["Shine", nil, "Air"]),
                        ["Shine", "GRIT", "Air", nil, "Macro 1"])
