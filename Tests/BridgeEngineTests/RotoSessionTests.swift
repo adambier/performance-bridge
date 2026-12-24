@@ -424,6 +424,31 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertFalse(rig.deviceHas(Rig.noPlugins), "no late answer in the program's place")
     }
 
+    func testThePresetsNameIsBlankedForTheNextOwner() {
+        let blank = RotoOutgoing.currentTrackName("").bytes
+        // In PLUGIN mode: at once.
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: []))
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.setOwner(.program)
+        XCTAssertEqual(rig.device, blank + Rig.noPlugins)
+        rig.clear()
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertEqual(rig.device, Rig.noPlugins, "once")
+
+        // In MIX mode: when PLUGIN mode is next entered.
+        rig.setOwner(.instruments)
+        rig.fromDevice(Rig.mixMode)
+        rig.clear()
+        rig.setOwner(.program)
+        XCTAssertFalse(rig.deviceHas(blank))
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertTrue(rig.deviceHas(blank))
+        XCTAssertEqual(rig.host, Rig.pluginMode, "the program is sent nothing more")
+    }
+
     func testChangingTheOwnerInMixModeSendsNothing() {
         var rig = Rig()
         rig.loadInstrument()

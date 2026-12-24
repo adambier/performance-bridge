@@ -72,6 +72,9 @@ struct RotoSession {
     /// The relay between the device and `page`, used while it has PLUGIN mode.
     private var instrumentRelay = RotoRelay()
     private var instrumentInput = RotoInputDecoder()
+    /// Whether the device still has a preset's name from `page` for the MENU window's bottom line. It
+    /// keeps the last one it was sent, so another owner's PLUGIN mode would show it too.
+    private var presetNameIsOnDevice = false
     /// Whether the program is to have MIX mode too while it has PLUGIN mode.
     private var programHasMixMode: Bool
     /// Whether the host has been heard, and has not since failed to answer.
@@ -114,6 +117,7 @@ struct RotoSession {
         instrumentRelay.deviceRestarted()
         instrumentInput = RotoInputDecoder()
         page.leavePluginMode()
+        presetNameIsOnDevice = false
         unanswered = []
     }
 
@@ -171,6 +175,7 @@ struct RotoSession {
         guard owner != pluginModeOwner else { return step }
         let mode = activeRelay
         let hadMixMode = hostHasMixMode
+        if mode?.knobMode == .plugin { blankPresetName(into: &step) }
         // The one that loses the device goes on as if the device were in MIX mode, where a relay
         // drops what its host sends but still remembers a program's track page.
         page.leavePluginMode()
@@ -233,10 +238,19 @@ struct RotoSession {
         return step
     }
 
+    /// Blanks the instrument's preset name on the device, if it is still there.
+    private mutating func blankPresetName(into step: inout RotoSessionStep) {
+        guard presetNameIsOnDevice else { return }
+        presetNameIsOnDevice = false
+        step.toDevice += RotoOutgoing.currentTrackName("").bytes
+    }
+
     private mutating func sendFromInstrument(_ message: MacroPageMessage, into step: inout RotoSessionStep) {
         for decision in instrumentRelay.fromHost(message.bytes).decisions {
             if logsRelay, decision.bytes.first == 0xF0 { step.log.append(decision.description) }
-            if decision.route == .toDevice { step.toDevice += decision.bytes }
+            guard decision.route == .toDevice else { continue }
+            step.toDevice += decision.bytes
+            if case .message(.currentTrackName(let name)) = message { presetNameIsOnDevice = !name.isEmpty }
         }
     }
 
@@ -311,6 +325,7 @@ struct RotoSession {
         switch message {
         case .pluginMode:
             driver.handToHost()
+            blankPresetName(into: &step)
         case .requestTransportStatus:
             break
         case .allTracksMode, .singleTrackMode:
