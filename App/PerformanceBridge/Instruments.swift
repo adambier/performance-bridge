@@ -181,6 +181,11 @@ final class InstrumentController: ObservableObject {
 
     // MARK: Settings, each taking effect at once
 
+    /// Whether the app hosts plugins, for a checkbox. While it doesn't, a DAW can have PLUGIN mode.
+    var hostsPlugins: Binding<Bool> {
+        Binding(get: { self.owner == .instruments }, set: { self.setOwner($0 ? .instruments : .program) })
+    }
+
     func setOwner(_ new: RotoPluginModeOwner) {
         guard new != owner else { return }
         owner = new
@@ -252,10 +257,7 @@ struct InstrumentMenuItems: View {
             Button("Show \(instruments.name)") { instruments.showWindow() }
                 .disabled(instruments.status.phase != .loaded)
         }
-        Picker("Plugin Connection", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
-            Text("Performance Bridge Host").tag(RotoPluginModeOwner.instruments)
-            Text("DAW").tag(RotoPluginModeOwner.program)
-        }
+        Toggle("Host Plugins", isOn: instruments.hostsPlugins)
         Divider()
     }
 }
@@ -277,8 +279,11 @@ struct InstrumentsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             box { pluginMode }
-            box { instrument }
-            box { keyboardList }
+            Group {
+                box { instrument }
+                box { keyboardList }
+            }
+            .disabled(instruments.owner == .program)
         }
         .padding(20)
         .fixedSize(horizontal: false, vertical: true)
@@ -318,18 +323,9 @@ struct InstrumentsView: View {
 
     @ViewBuilder
     private var pluginMode: some View {
-        Text("Roto-Control")
-            .font(.headline)
-        grid {
-            row("Plugin connection") {
-                Picker("Plugin connection", selection: Binding(get: { instruments.owner }, set: { instruments.setOwner($0) })) {
-                    Text("Performance Bridge Host").tag(RotoPluginModeOwner.instruments)
-                    Text("DAW").tag(RotoPluginModeOwner.program)
-                }
-            }
-        }
+        Toggle("Host plugins", isOn: instruments.hostsPlugins)
         if instruments.owner == .program {
-            note("In the DAW, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output. No instrument is loaded in Performance Bridge.")
+            note("While this is off, a DAW can use the Roto-Control’s PLUGIN mode. In the DAW, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output.")
         }
     }
 

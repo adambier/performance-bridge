@@ -27,9 +27,9 @@ tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instru
 
 With it on, Settings has an Instruments tab, and every setting in it takes effect at once:
 
-- **Plugin connection** (who has PLUGIN mode): "Performance Bridge Host" (the default) or "DAW". It is
-  in the menu too. The instrument is loaded and the audio device opened only with the first. With the
-  second, a program on the virtual port "Performance Bridge" has PLUGIN mode, as with `--daw`.
+- **Host plugins** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
+  is loaded and the audio device opened only while it is on. While it is off, a program on the virtual
+  port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or loads it when it isn't loaded.
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
