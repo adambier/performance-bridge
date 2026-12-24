@@ -249,6 +249,8 @@ struct InstrumentStatusLine: View {
 /// The menu's items for the instrument, after the status lines.
 struct InstrumentMenuItems: View {
     @ObservedObject var instruments: InstrumentController
+    /// Opens the Instruments tab, which lists every instrument.
+    let showAll: () -> Void
 
     var body: some View {
         if instruments.canLoad {
@@ -257,8 +259,34 @@ struct InstrumentMenuItems: View {
             Button("Show \(instruments.name)") { instruments.showWindow() }
                 .disabled(instruments.status.phase != .loaded)
         }
+        // The recent ones only: a submenu for each maker would be a second level of submenus, which
+        // Apple's HIG (Menus) advises against.
+        Menu("Instrument") {
+            InstrumentChoice(instruments: instruments, title: "None", instrument: nil)
+            if !instruments.recents.isEmpty {
+                Section("Recent") {
+                    ForEach(instruments.recents, id: \.self) {
+                        InstrumentChoice(instruments: instruments, title: $0.name, instrument: $0)
+                    }
+                }
+            }
+            Divider()
+            Button("All Instruments…", action: showAll)
+        }
+        .disabled(instruments.owner == .program)
         Toggle("Host Plugins", isOn: instruments.hostsPlugins)
         Divider()
+    }
+}
+
+/// One instrument in a menu, or "None", with a check mark while it is the chosen one.
+private struct InstrumentChoice: View {
+    @ObservedObject var instruments: InstrumentController
+    let title: String
+    let instrument: InstrumentID?
+
+    var body: some View {
+        Toggle(title, isOn: Binding(get: { instruments.setup.instrument == instrument }, set: { _ in instruments.choose(instrument) }))
     }
 }
 
@@ -396,7 +424,7 @@ struct InstrumentsView: View {
     }
 
     private func choice(_ title: String, _ instrument: InstrumentID?) -> some View {
-        Toggle(title, isOn: Binding(get: { instruments.setup.instrument == instrument }, set: { _ in instruments.choose(instrument) }))
+        InstrumentChoice(instruments: instruments, title: title, instrument: instrument)
     }
 
     /// The recent ones that are still installed, and the chosen one in any case.
