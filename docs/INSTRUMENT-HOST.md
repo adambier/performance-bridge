@@ -86,7 +86,7 @@ new one is told of the mode the device is in, as if the device had said it again
   Load loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
   an instrument that doesn't answer before letting it go, if it knows which process that is. The next
   load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
-  that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 8 switches
+  that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
   without anyone at the controls, so the second try was checked with failures made on purpose.
 - **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
   the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
