@@ -13,8 +13,8 @@ statement about what macOS or a plugin does carries one: a prototype's runs,[^pr
 library's checks.[^check] Each was seen with the versions named there and may differ in others.
 Inferences are called inferences.
 
-**Status (2026-12-23).** Built, and checked without anyone at the controls. Nothing here has been
-run with a Roto-Control or a keyboard yet.
+**Status (2026-12-23).** Built, and run once with a Roto-Control and a KeyLab 61 mk3 (section 6). The
+longer runs in section 7 have not been done.
 
 ## 1. Turning it on
 
@@ -119,18 +119,42 @@ Pigments and MiniFreak V have been observed to give one overload in about the fi
 loading in some runs, and none later in these short runs, apart from the one at the moment the process
 was ended.
 
-## 6. Open questions
+## 6. First session with the hardware
 
-These wait for a session with the hardware:
+2026-12-23, with a Roto-Control, a KeyLab 61 mk3, and a Digiface AES at 48,000 Hz with a buffer of 64
+samples.[^session]
 
-- the knobs, the names, and a preset change on a Roto-Control;
-- whether a signed build with the hardened runtime loads the plugin in its separate process with no
-  entitlement added;
+- **Sound.** Pigments, Serum 2, and Acid V played from the KeyLab (seen and in the logs).
+- **Both modes.** MIX mode controlled TotalMix FX and PLUGIN mode the instrument, back and forth.
+- **Both ways.** Knob 1 moved Pigments' first macro, and moving the macro in Pigments' window turned
+  knob 1.
+- **A preset change.** The knobs' names, the knobs' positions, and the preset's name on the MENU window
+  followed. In the logs the names were sent 0.117 to 0.132 s after the plugin's notice (11 changes, Pigments
+  and Serum 2).
+- **Hosting turned off.** The preset's name first stayed on the MENU window, since the Roto-Control keeps the
+  last one it was sent. The app now blanks it. The window then showed "---" on blue over an empty red
+  line. That the red is the color of the track last selected in MIX mode is an inference.
+- **Reopening.** The app loaded the instrument and restored its saved state each time it was reopened (6
+  times, in the logs).
+- **A signed build.** Signed with a Developer ID and the hardened runtime, with no entitlements, the app
+  loaded Pigments in its separate process and restored its preset (in the log; not listened to). It was
+  not notarized.
+- **Overloads.** None, and no late cycle or gap, in the 16 loads that had ended: 1,285,622 cycles, about 29
+  minutes in all, much of it without playing. The longest cycle took 1.23 ms of 1.33 ms.
+
+## 7. Open questions
+
 - overloads over about 15 minutes of playing at 64 samples and 5 minutes at 128;
 - whether a KeyLab mk3's controls reach Pigments twice, through the app and through Pigments' own
   connection;
-- MPE.
+- MPE;
+- a notarized build, and one on another Mac.
 
+The app gives the instrument no tempo yet.
+
+[^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
+    2.1.5, Acid V 1.1.5, Kontrast 1.17.0, and Mariana 1.2.0. Counted by a script over the seven logs. What
+    was seen on the devices is Adam's report.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
