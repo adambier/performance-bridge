@@ -171,6 +171,8 @@ samples.[^session]
 - MPE;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
 - the second page of an instrument with 9 to 15 macros;
+- for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
+  the settings and should be apart from them (Adam, 2026-12-23);
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
