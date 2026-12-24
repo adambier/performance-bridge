@@ -19,6 +19,7 @@ final class HostedMacros: @unchecked Sendable {
     private var isFast = false
     private var ticks = 0
     private var lastNames: [String]?
+    private var readings: MacroReadings
 
     /// How many macros there are.
     var count: Int { parameters.count }
@@ -27,6 +28,7 @@ final class HostedMacros: @unchecked Sendable {
         self.unit = unit
         self.parameters = parameters
         self.schedule = schedule
+        readings = MacroReadings(count: parameters.count)
     }
 
     /// Starts reading: values and texts every 20 ms while `setFast(true)`, and otherwise four times a
@@ -67,6 +69,7 @@ final class HostedMacros: @unchecked Sendable {
         defer { lock.unlock() }
         guard !isClosed, parameters.indices.contains(macro) else { return }
         let parameter = parameters[macro]
+        readings.didSet(macro, to: fraction)
         schedule(AUEventSampleTimeImmediate, 0, parameter.address,
                  parameter.minValue + AUValue(fraction) * (parameter.maxValue - parameter.minValue))
     }
@@ -86,14 +89,19 @@ final class HostedMacros: @unchecked Sendable {
         timer = nil
     }
 
-    /// The values and the plugin's own texts for them, or `nil` if the instrument doesn't answer.
+    /// The values, as `MacroReadings` takes them, and the plugin's own texts for them, or `nil` if the instrument doesn't answer.
     private func read() -> (values: [Double], texts: [String])? {
         var values: [Double] = [], texts: [String] = []
-        for parameter in parameters {
+        for (macro, parameter) in parameters.enumerated() {
             var value: AudioUnitParameterValue = 0
             guard AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
             let span = parameter.maxValue - parameter.minValue
-            values.append(span > 0 ? Double((value - parameter.minValue) / span) : 0)
+            let reported = span > 0 ? Double((value - parameter.minValue) / span) : 0
+            lock.lock()
+            let fraction = readings.value(macro, reported: reported)
+            lock.unlock()
+            if fraction != reported { value = parameter.minValue + AUValue(fraction) * span }
+            values.append(fraction)
             texts.append(parameter.string(fromValue: &value))
         }
         return (values, texts)

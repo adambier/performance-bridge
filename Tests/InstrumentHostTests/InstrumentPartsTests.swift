@@ -37,10 +37,51 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Time"] + macros + ["FX1 Dry/Wet"]), [2, 3, 4, 5])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Volume"] + macros), [2, 3, 4, 5], "all four, in a row")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Timbre", "Dynamics", "St. Width"]), [0, 1, 2, 3])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Morph", "Color", "Time", "Motion", "FX A"]), [1, 2, 3, 4])
         XCTAssertEqual(InstrumentMacros.indices(in: macros + ["Macro 1", "Macro 2"]), [4, 5], "\"Macro 1\" first")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Stereo Width", "Reverb Level", "Algorithm"]), [])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Brightness", "Timbre", "Time"]), [])
         XCTAssertEqual(InstrumentMacros.names(plugin: macros, labels: [nil, "Grit", nil, nil]), ["Brightness", "Grit", "Time", "Movement"])
+    }
+
+    func testMacrosAreFoundInAGroup() {
+        let names = ["Volume", "Macros: Shine", "Macros: Grit", "Macros: Air", "A Macro Shine: Amount 1", "Macros: Later"]
+        XCTAssertEqual(InstrumentMacros.indices(in: names), [1, 2, 3], "the first ones in a row")
+        XCTAssertEqual(InstrumentMacros.indices(in: names, maximum: 2), [1, 2])
+        XCTAssertEqual(InstrumentMacros.indices(in: names + ["Macro 1"]), [6], "\"Macro 1\" first")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macros:", "Midi Split: Macro Shine A On"]), [])
+        XCTAssertEqual(InstrumentMacros.names(plugin: Array(names[1...3]), labels: []), ["Shine", "Grit", "Air"])
+        XCTAssertEqual(InstrumentMacros.names(plugin: Array(names[1...3]), labels: [nil, "Fuzz"]), ["Shine", "Fuzz", "Air"])
+    }
+
+    func testMacrosNamedMacroPluginAreFoundAndHaveNoNameOfTheirOwn() {
+        let names = (1...8).map { "MACRO PLUGIN \($0)" }
+        XCTAssertEqual(InstrumentMacros.indices(in: names + ["Disabled"]), Array(0..<8))
+        XCTAssertEqual(InstrumentMacros.names(plugin: Array(names.prefix(2)), labels: []), [nil, nil])
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["MACRO PLUGIN 1", "2: Grit"], labels: []), [nil, "Grit"])
+    }
+
+    func testAValueSetIsKeptUntilThePluginReportsAChange() {
+        var readings = MacroReadings(count: 2)
+        XCTAssertEqual(readings.value(0, reported: 0.2), 0.2)
+        readings.didSet(0, to: 0.6)
+        XCTAssertEqual(readings.value(0, reported: 0.2), 0.6, "the plugin still reports the old value")
+        XCTAssertEqual(readings.value(0, reported: 0.2), 0.6)
+        XCTAssertEqual(readings.value(1, reported: 0.4), 0.4, "the other macro is as reported")
+        XCTAssertEqual(readings.value(0, reported: 0.6), 0.6)
+        XCTAssertEqual(readings.value(0, reported: 0.2), 0.2, "moved in the plugin since")
+        readings.didSet(0, to: 0.9)
+        XCTAssertEqual(readings.value(0, reported: 0.5), 0.5, "a change to another value is the plugin's")
+        XCTAssertEqual(readings.value(0, reported: 0.5), 0.5)
+        readings.didSet(5, to: 1)
+        XCTAssertEqual(readings.value(5, reported: 0.1), 0.1, "no such macro")
+    }
+
+    func testAValueSetBeforeAnyReportIsKept() {
+        var readings = MacroReadings(count: 1)
+        readings.didSet(0, to: 0.6)
+        XCTAssertEqual(readings.value(0, reported: 0), 0.6)
+        XCTAssertEqual(readings.value(0, reported: 0.1), 0.1)
     }
 
     func testALabelFilledUpWithSpacesIsTrimmed() {

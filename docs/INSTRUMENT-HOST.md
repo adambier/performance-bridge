@@ -5,16 +5,18 @@ keyboards through an audio interface, and put its macros on the Roto-Control's P
 MIX mode stays on TotalMix FX. This is stage A of three. The feature is hidden unless it is turned on
 (section 1).
 
-Performance Bridge is not affiliated with or endorsed by the makers of the instruments named here
-(Arturia, Xfer Records), Melbourne Instruments, or RME.
+Performance Bridge is not affiliated with or endorsed by the makers of the instruments named here,
+Melbourne Instruments, or RME.
 
 **How sure each statement is.** A statement about this project's own code needs no footnote. A
 statement about what macOS or a plugin does carries one: a prototype's runs,[^prototype] or this
 library's checks.[^check] Each was seen with the versions named there and may differ in others.
 Inferences are called inferences.
 
-**Status (2026-12-23).** Built, and run once with a Roto-Control and a KeyLab 61 mk3 (section 6). The
-longer runs in section 7 have not been done.
+**Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 (section 6),
+and checked with 111 instruments without anyone at the controls (section 5). The longer runs in section 7
+have not been done. The macro names added on 2026-12-24 and the rule for a value that reads back late
+(section 3) have been checked with `sbdev instrument`, not on the devices.
 
 ## 1. Turning it on
 
@@ -49,6 +51,7 @@ an Instruments tab. Every setting there takes effect at once:
 | `KeyboardInput`, `KeyboardMessages` | MIDI from the keyboards; channel messages only, so no clock and no SysEx |
 | `HostedMacros` | The macros' values, texts, and names |
 | `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
+| `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
 | `InstrumentNames`, `InstrumentSetup` | Names from a state; the saved setup, its file, and when to save (pure) |
 | `RotoSession` (in `BridgeEngine`) | Which of the two owners has PLUGIN mode |
 | `InstrumentController` (in the app) | Connects the player, the file, and the engine |
@@ -69,11 +72,13 @@ new one is told of the mode the device is in, as if the device had said it again
   observed to come about 10 s late, so the app watches the process itself.[^prototype]
 - **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
   them, "M1: …", and so on, up to sixteen.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
-  "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers] Where there is no
-  "Macro 1", four parameters in a row with the names an Arturia instrument gives its macros: Brightness,
-  Timbre, Time, and Movement, or one of three sets like it.[^named] They are looked for before a saved
-  state is restored, because a restored preset has been observed to give Serum 2's macros names of their
-  own.[^prototype]
+  "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers]
+  Lie names its eight "MACRO PLUGIN 1" to "MACRO PLUGIN 8".[^survey] Where there is no "Macro 1", the
+  first parameters in a row whose names start with "Macros: ", as those of Chromaphone 3 and Ultra Analog
+  VA-3 do,[^survey] or else four in a row with the names an Arturia instrument gives its macros:
+  Brightness, Timbre, Time, and Movement, or one of four sets like it.[^named] They are
+  looked for before a saved state is restored, because a restored preset has been observed to give Serum
+  2's macros names of their own.[^prototype]
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
   pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
   other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
@@ -82,6 +87,11 @@ new one is told of the mode the device is in, as if the device had said it again
   when `AUParameter.value` alone is set.[^prototype]
 - **Reading a macro.** With `AudioUnitGetParameter`, which follows a preset change where
   `AUParameter.value` has been observed not to.[^prototype]
+- **A value that reads back late.** Lie, Chromaphone 3, and Ultra Analog VA-3 have been observed in some
+  runs to take a value, which was then in their saved state, and to go on reporting the one before for
+  as long as the run lasted (up to 1 s). The cause is not known.[^late] The app keeps the value it set until
+  the plugin reports something other than it did before (`MacroReadings`), so that the knob isn't turned
+  back. While a plugin's reports are stuck, a macro moved in its own window doesn't reach the knob.
 - **A preset change.** Pigments and Serum 2 have been observed to send
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
@@ -98,7 +108,7 @@ new one is told of the mode the device is in, as if the device had said it again
   the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
   macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
   if every macro with a name of its own starts with its own number, so that a name such as "2-Step" stays
-  whole.
+  whole. It also takes off "Macros: ".
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
 - **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
@@ -140,6 +150,16 @@ Pigments and MiniFreak V have been observed to give one overload in about the fi
 loading in some runs, and none later in these short runs, apart from the one at the moment the process
 was ended.
 
+**The overnight check.** On the night of 2026-12-23, 111 instruments (all those installed but Apple's
+and Elektron's) were loaded one after another, with no window and no sound output.[^survey] All 111 loaded,
+each in a separate process, and none hung or crashed.
+
+- The app found macros in 56. With the names added since, it finds them in 67.
+- Of the 56, 53 gave macro 1 back in a second copy given the first one's state. Phase Plant and Airteq did
+  not (section 7), and Massive X loaded a preset of its own over the value before the state was read.
+- In the other 44, no macros were recognized by name. Some may have controls that would serve.
+- Presets that only a plugin's own window can load were not covered.
+
 ## 6. First session with the hardware
 
 2026-12-23, with a Roto-Control, a KeyLab 61 mk3, and a Digiface AES at 48,000 Hz with a buffer of 64
@@ -160,8 +180,14 @@ samples.[^session]
 - **A signed build.** Signed with a Developer ID and the hardened runtime, with no entitlements, the app
   loaded Pigments in its separate process and restored its preset (in the log; not listened to). It was
   not notarized.
-- **Overloads.** None, and no late cycle or gap, in the 16 loads that had ended: 1,285,622 cycles, about 29
-  minutes in all, much of it without playing. The longest cycle took 1.23 ms of 1.33 ms.
+- **More instruments.** The session went on with Ctrl-E, Phase Plant, Atoms, Zebra3, Animoog Z, Lympha,
+  Elastic OSC, Surge XT, Reaktor 6, Prophet 5, and Airteq. The second page of macros, Restart Audio, and
+  Ctrl-E's names for its macros worked on the devices.
+- **Overloads.** 273 in 37 runs of the audio: 3,248,284 cycles of 64 samples, about 72 minutes in all, much of it
+  without playing.[^overloads] 268 were with Ctrl-E: 204 were counted across the 7 minutes for which the app was
+  frozen (section 3), 59 while a diagnostic tool sampled its process, which had stopped answering, and 5 at other times. Zebra3
+  had 4 and Atoms 1, of which 3 came within 0.5 s of loading. The other instruments, Pigments and Serum 2
+  among them, had none.
 
 ## 7. Open questions
 
@@ -173,6 +199,13 @@ samples.[^session]
 - the second page of an instrument with 9 to 15 macros;
 - for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
   the settings and should be apart from them (Adam, 2026-12-23);
+- AAS Player's macros: it gives a host separate macros for each of three engines ("Chromaphone 3: Timbre",
+  "Multiphonics CV-3: Macro 1", …), and neither those names nor its state as it opens say which engine the
+  loaded sound uses,[^survey] so the app shows none;
+- why GForce Prophet 5 1.1.1's process ended about 20 s after it was loaded (build 730, 2026-12-23). macOS
+  ended it while it was drawing. The app stayed open, and the instrument loaded again. The process had held
+  another instrument before; whether that matters is not known;
+- why Airteq 1.0.2 did not restore a macro in a second copy given the first one's state;[^survey]
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
@@ -182,6 +215,11 @@ The app gives the instrument no tempo yet.
 [^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
     2.1.5, Acid V 1.1.5, Kontrast 1.17.0, and Mariana 1.2.0. Counted by a script over the seven logs. What
     was seen on the devices is Adam's report.
+[^overloads]: Counted by a script over the ten logs of builds 715 to 730 of the app, 2026-12-23. The last
+    log overlaps the start of the overnight check by a few minutes. It has no overloads.
+[^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
+    the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
+    the names, or asking one question at a time, did not reliably prevent it.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
@@ -191,7 +229,12 @@ The app gives the instrument no tempo yet.
     names in a row and no "Macro 1" (e.g., Acid V 1.1.5). Read from the Audio Units on 2026-12-23: Piano V3
     3.3.4 has Brightness, Timbre, Dynamics, and St. Width, Wurli V3 3.0.4 has Brightness, Slapback, Time, and
     Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
-    Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference.
+    Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference. The
+    eight Augmented instruments have Morph, Color, Time, and Motion, which Arturia's own controller files
+    assign as macros 1 to 4 (`docs/ARTURIA.md`).
+[^survey]: 111 instruments loaded one after another, each in its separate process, with no window and no sound
+    output, on the night of 2026-12-23 on macOS 27.2.1. The names are as the Audio Units gave them as they
+    opened.
 [^numbers]: Read from the Audio Units on 2026-12-23: Phase Plant 2.4.6 with a preset loaded, and Surge XT
     1.3.4 and Ctrl-E 1.1.5 as they open. Ctrl-E's names after a preset change are from the log of build 728 of
     the app, the same day, in which it also answered for its state after each of three notices.

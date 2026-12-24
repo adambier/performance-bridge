@@ -47,24 +47,36 @@ public enum InstrumentMacros {
         ["Brightness", "Timbre", "Dynamics", "St. Width"],
         ["Brightness", "Slapback", "Time", "Movement"],
         ["Brightness", "Drive", "Time", "Vibrato"],
+        ["Morph", "Color", "Time", "Motion"],
     ]
+
+    /// What two of Applied Acoustics Systems' instruments have been observed to put in front of their
+    /// macros' names: "Macros: Timbre" (docs/INSTRUMENT-HOST.md).
+    private static let groupPrefix = "Macros: "
 
     /// Where the macros are in a list of parameter names: the first "Macro 1" or "Macro1", then the
     /// first "Macro 2" or "Macro2", and so on, up to `maximum`, ending at the first number missing.
-    /// Where there is no "Macro 1", the first four parameters in a row that have the names of one of
-    /// `namedSets`.
+    /// Where there is no "Macro 1", the first parameters in a row whose names start with "Macros: ", or
+    /// else the first four in a row that have the names of one of `namedSets`.
     public static func indices(in names: [String], maximum: Int = MacroPageDriver.maximumMacros) -> [Int] {
         var found: [Int] = []
         for number in 1...max(maximum, 1) {
             guard let index = names.firstIndex(where: { isMacro($0, number: number) }) else { break }
             found.append(index)
         }
-        return found.isEmpty ? Array(namedSet(in: names).prefix(maximum)) : found
+        if found.isEmpty { found = group(in: names) }
+        if found.isEmpty { found = namedSet(in: names) }
+        return Array(found.prefix(maximum))
+    }
+
+    private static func group(in names: [String]) -> [Int] {
+        guard let start = names.firstIndex(where: { $0.hasPrefix(groupPrefix) }) else { return [] }
+        return Array(names.indices[start...].prefix { names[$0].hasPrefix(groupPrefix) })
     }
 
     private static func namedSet(in names: [String]) -> [Int] {
-        for start in names.indices where names[start] == "Brightness" && start + 4 <= names.count {
-            if namedSets.contains(Array(names[start..<(start + 4)])) { return Array(start..<(start + 4)) }
+        for start in names.indices.dropLast(3) where namedSets.contains(Array(names[start..<(start + 4)])) {
+            return Array(start..<(start + 4))
         }
         return []
     }
@@ -72,7 +84,14 @@ public enum InstrumentMacros {
     static func isMacro(_ name: String, number: Int) -> Bool {
         let name = name.lowercased()
         // "M1: Cutoff" is how Surge XT names its macros for a host.
-        return name == "macro \(number)" || name == "macro\(number)" || name.hasPrefix("m\(number): ") || isEmptySlot(name, number: number)
+        return isDefaultName(name, number: number) || name.hasPrefix("m\(number): ")
+    }
+
+    /// Whether this is no more than a macro's number: "Macro 1", "Macro1", Lie's "MACRO PLUGIN 1", or
+    /// the name of a macro with nothing on it.
+    private static func isDefaultName(_ name: String, number: Int) -> Bool {
+        let name = name.lowercased().trimmingCharacters(in: .whitespaces)
+        return ["macro \(number)", "macro\(number)", "macro plugin \(number)"].contains(name) || isEmptySlot(name, number: number)
     }
 
     /// Whether this is the name of a macro with nothing on it: "01 empty", as Ctrl-E gives a host.
@@ -86,8 +105,7 @@ public enum InstrumentMacros {
     /// has a name has one: "2-Step" alone keeps its number. A name with nothing left is empty.
     static func withoutNumbers(_ names: [String]) -> [String] {
         func isDefault(_ index: Int) -> Bool {
-            let name = names[index].lowercased().trimmingCharacters(in: .whitespaces)
-            return name.isEmpty || name == "macro \(index + 1)" || name == "macro\(index + 1)" || isEmptySlot(name, number: index + 1)
+            names[index].allSatisfy(\.isWhitespace) || isDefaultName(names[index], number: index + 1)
         }
         let named = names.indices.filter { !isDefault($0) }
         // Among several numbered names a bare dash is enough; for a single one it takes a clearer mark.
@@ -103,9 +121,10 @@ public enum InstrumentMacros {
     }
 
     /// The macros' names for the knobs: the preset's own label where the instrument's state has one,
-    /// and otherwise the name the plugin gives a host, both without the macros' numbers.
+    /// and otherwise the name the plugin gives a host, both without the macros' numbers or "Macros: ".
     public static func names(plugin: [String], labels: [String?]) -> [String?] {
-        let plugin = withoutNumbers(plugin), labels = withoutNumbers(labels.map { $0 ?? "" })
+        let plugin = withoutNumbers(plugin.map { $0.hasPrefix(groupPrefix) ? String($0.dropFirst(groupPrefix.count)) : $0 })
+        let labels = withoutNumbers(labels.map { $0 ?? "" })
         return plugin.indices.map { index in
             if index < labels.count, !labels[index].isEmpty { return labels[index] }
             // "Macro1" is no more than the default name, which the page driver writes "Macro 1".
