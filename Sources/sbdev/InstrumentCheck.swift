@@ -1,0 +1,179 @@
+// sbdev instrument: loads an instrument through the InstrumentHost library, as the app does, and checks
+// it with nobody at the controls and no sound (docs/INSTRUMENT-HOST.md). It does not touch the
+// app's saved setup, the Roto-Control, or MIDI keyboards.
+
+import Foundation
+import InstrumentHost
+
+let instrumentCheckUsage = """
+    Usage: sbdev instrument NAME [options]
+
+      Loads the instrument Audio Unit called NAME (part of a name is enough) with the volume at 0,
+      plays a note, sets a macro, saves the state and restores it in a second copy, and quits.
+
+      --device NAME   the audio output device (default: the Mac's default output)
+      --buffer N      the buffer in samples (default 64)
+      --in-process    load it in this program's own process, to compare
+      --end-process   then end the instrument's process, and see that this program notices
+      --window        show the plugin's window while it runs
+      --list          list the instruments installed, and quit
+    """
+
+#if os(macOS)
+import AppKit
+
+@MainActor
+private final class InstrumentCheck: NSObject, NSApplicationDelegate {
+    let player = InstrumentPlayer()
+    var setup = InstrumentSetup()
+    var endsProcess = false, showsWindow = false
+    private var peak: Float = 0
+    private var lastValues: [Double] = []
+    private var lastTexts: [String] = []
+    private var problems: [String] = []
+
+    private func say(_ text: String) { print(text); flushOutput() }
+    private func after(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated(work) }
+    }
+    private func expect(_ condition: Bool, _ what: String) {
+        say("check: \(condition ? "yes" : "NO") – \(what)")
+        if !condition { problems.append(what) }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        player.volume = 0
+        player.onLog = { [unowned self] in say($0) }
+        player.onValues = { [weak self] values, texts in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.lastValues = values; self?.lastTexts = texts } }
+        }
+        player.onState = { [unowned self] in setup.state = $0 }
+        player.onStatus = { [unowned self] status in
+            switch status.phase {
+            case .failed(let reason): fail(reason)
+            case .loaded where !isRunning: isRunning = true; run()
+            default: break
+            }
+        }
+        // Every MIDI source is left out: only the check plays.
+        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
+        player.load(setup)
+    }
+    private var isRunning = false
+
+    private func run() {
+        after(1) { [self] in
+            expect(player.status.audioProblem == nil, "audio runs")
+            if showsWindow { player.showWindow() }
+            player.measurePeak { peak in DispatchQueue.main.async { MainActor.assumeIsolated { self.peak = max(self.peak, peak) } } }
+            player.play([0x90, 60, 100])
+        }
+        after(3) { [self] in
+            player.play([0x80, 60, 0])
+            expect(peak > 0.0001, "a note sounds (loudest sample \(peak))")
+            guard player.status.macroCount > 0 else { return }
+            player.setMacrosShown(true)
+            player.setMacro(0, to: 0.625)
+        }
+        after(4) { [self] in
+            if player.status.macroCount > 0 {
+                expect(abs((lastValues.first ?? -1) - 0.625) < 0.01, "macro 1 set to 0.625 reads \(lastValues.first ?? -1), \"\(lastTexts.first ?? "")\"")
+            }
+            setup.bufferSize = 128
+            player.update(setup)
+        }
+        after(5) { [self] in
+            expect(player.status.audioProblem == nil, "audio runs with another buffer: \(player.audioReport)")
+            player.settle()
+            expect(setup.state != nil, "a state to save (\(setup.state?.count ?? 0) bytes)")
+            let store = InstrumentSetupStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("sbdev-instrument-\(getpid())"))
+            defer { try? FileManager.default.removeItem(at: store.folder) }
+            try? store.save(setup)
+            guard let saved = try? store.load(), saved == setup else { return expect(false, "the setup's file reads back") }
+            expect(true, "the setup's file reads back")
+            lastValues = []
+            player.load(saved)
+        }
+        after(10) { [self] in
+            expect(player.status.phase == .loaded, "the second copy loaded")
+            if player.status.macroCount > 0 {
+                expect(abs((lastValues.first ?? -1) - 0.625) < 0.01, "its macro 1 reads \(lastValues.first ?? -1)")
+            }
+            guard endsProcess else { return finish() }
+            let pids = player.processIDs
+            expect(!pids.isEmpty, "its process was found")
+            // Only the processes this program's own instrument runs in.
+            pids.forEach { kill($0, SIGKILL) }
+            after(3) { [self] in
+                expect(player.status.phase == .ended, "its end was noticed")
+                player.load(setup)
+                after(5) { [self] in
+                    expect(player.status.phase == .loaded, "it loaded again")
+                    finish()
+                }
+            }
+        }
+    }
+
+    private func finish() {
+        say(problems.isEmpty ? "check: all passed" : "check: \(problems.count) FAILED")
+        NSApplication.shared.terminate(nil)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        player.unload()
+        say("quitting")
+    }
+}
+
+func instrumentCheck(_ arguments: ArraySlice<String>) -> Never {
+    var rest = arguments, words: [String] = [], deviceName: String?
+    let check = MainActor.assumeIsolated { InstrumentCheck() }
+    func value(_ option: String) -> String {
+        guard let text = rest.popFirst() else { fail("\(option) needs a value.\n\n\(instrumentCheckUsage)") }
+        return text
+    }
+    MainActor.assumeIsolated {
+        while let argument = rest.popFirst() {
+            switch argument {
+            case "--device": deviceName = value(argument)
+            case "--buffer": check.setup.bufferSize = Int(value(argument)) ?? 64
+            case "--in-process": check.player.asksForSeparateProcess = false
+            case "--end-process": check.endsProcess = true
+            case "--window": check.showsWindow = true
+            case "--list":
+                InstrumentPlayer.installed().forEach { print("\($0.maker): \($0.name)") }
+                exit(0)
+            case "-h", "--help": print(instrumentCheckUsage); exit(0)
+            default:
+                guard !argument.hasPrefix("-") else { fail("Unknown option \(argument).\n\n\(instrumentCheckUsage)") }
+                words.append(argument)
+            }
+        }
+        guard !words.isEmpty else { fail(instrumentCheckUsage) }
+        let name = words.joined(separator: " "), installed = InstrumentPlayer.installed()
+        let matches = installed.filter { $0.name.localizedCaseInsensitiveContains(name) }
+        guard let instrument = matches.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) ?? matches.first else {
+            fail("No instrument's name contains \"\(name)\".")
+        }
+        check.setup.choose(instrument)
+        if let deviceName {
+            guard let device = AudioOutputDevice.all().first(where: { $0.name.localizedCaseInsensitiveContains(deviceName) }) else {
+                fail("No output device's name contains \"\(deviceName)\".")
+            }
+            check.setup.outputUID = device.uid
+            check.setup.outputName = device.name
+        }
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        application.delegate = check
+        application.run()
+    }
+    exit(0)
+}
+#else
+func instrumentCheck(_ arguments: ArraySlice<String>) -> Never {
+    if arguments.contains("-h") || arguments.contains("--help") { print(instrumentCheckUsage); exit(0) }
+    fail("sbdev instrument needs macOS.")
+}
+#endif

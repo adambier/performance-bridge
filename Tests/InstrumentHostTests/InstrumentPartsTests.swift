@@ -1,0 +1,146 @@
+import XCTest
+@testable import InstrumentHost
+
+final class InstrumentPartsTests: XCTestCase {
+    // MARK: Names
+
+    /// A made-up preset in the text form, not one of a maker's.
+    private func archive(_ name: String, macro1: String?) -> String {
+        func text(_ value: String) -> String { "\(value.utf8.count) \(value)" }
+        var body = "22 serialization::archive 10 0 1 0 1 \(text(name)) "
+        if let macro1 { body += "\(text("Macro1_Name")) \(text(macro1)) " }
+        return body + "0"
+    }
+
+    func testAPresetIsReadFromAState() {
+        let expected = InstrumentStatePreset(name: "Test Tone", macroLabels: ["Shine", nil, nil, nil])
+        let text = archive("Test Tone", macro1: "Shine")
+        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": Data(text.utf8)]), expected)
+        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": text]), expected)
+        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "")])?.macroLabels, [nil, nil, nil, nil])
+        XCTAssertNil(InstrumentStatePreset(state: ["Controller State": Data([1, 2, 3])]))
+        XCTAssertNil(InstrumentStatePreset(state: ["data": Data(text.utf8)]))
+        XCTAssertNil(InstrumentStatePreset(state: [:]))
+    }
+
+    func testMacrosAreFoundUnderBothNames() {
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Macro 1", "Macro 2", "Macro 3", "Macro 4"]), [1, 2, 3, 4])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro4", "Macro3", "Macro2", "Macro1"]), [3, 2, 1, 0])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 1", "Macro 1", "Macro 2", "Macro 2"]), [0, 2], "each once")
+        XCTAssertEqual(InstrumentMacros.indices(in: (1...12).map { "Macro \($0)" }).count, 8)
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 10", "Macro 1 Amount", "Macros"]), [])
+        XCTAssertEqual(InstrumentMacros.indices(in: []), [])
+    }
+
+    func testAPresetsLabelWinsOverThePluginsName() {
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro1", "GRIT", "", "Macro 4", "Macro 1"], labels: ["Shine", nil, "Air"]),
+                       ["Shine", "GRIT", "Air", nil, "Macro 1"])
+    }
+
+    // MARK: The setup
+
+    private func inTemporaryFolder(_ body: (InstrumentSetupStore) throws -> Void) rethrows {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try body(InstrumentSetupStore(folder: folder.appendingPathComponent("App")))
+    }
+
+    private let synth = InstrumentID(type: 1, subtype: 2, manufacturer: 3, name: "Synth", maker: "Maker")
+
+    func testTheSetupIsSavedAndReadBack() throws {
+        try inTemporaryFolder { store in
+            XCTAssertNil(try store.load())
+            var setup = InstrumentSetup()
+            setup.choose(synth)
+            setup.state = Data([1, 2])
+            setup.outputUID = "uid"
+            setup.firstOutput = 3
+            setup.bufferSize = 128
+            setup.setPlays(false, KeyboardID(uniqueID: 5, name: "Keys DAW"))
+            try store.save(setup)
+            XCTAssertEqual(try store.load(), setup)
+        }
+    }
+
+    func testAnUnreadableFileIsKept() throws {
+        try inTemporaryFolder { store in
+            try store.save(InstrumentSetup())
+            try Data([9]).write(to: store.file)
+            XCTAssertThrowsError(try store.load())
+            XCTAssertEqual(try Data(contentsOf: store.unreadableFile), Data([9]))
+            XCTAssertNil(try store.load())
+        }
+    }
+
+    func testTheLoadingMark() throws {
+        try inTemporaryFolder { store in
+            XCTAssertFalse(store.endedWhileLoading)
+            try store.beginLoading()
+            XCTAssertTrue(store.endedWhileLoading)
+            store.endLoading()
+            XCTAssertFalse(store.endedWhileLoading)
+        }
+    }
+
+    func testAnotherInstrumentStartsWithoutTheState() {
+        var setup = InstrumentSetup()
+        setup.choose(synth)
+        setup.state = Data([1])
+        var renamed = synth
+        renamed.name = "Synth 2"
+        setup.choose(renamed)
+        XCTAssertNotNil(setup.state, "the same instrument under a new name")
+        setup.choose(InstrumentID(type: 1, subtype: 9, manufacturer: 3, name: "Other", maker: "Maker"))
+        XCTAssertNil(setup.state)
+    }
+
+    func testKeyboardsPlayUnlessTurnedOff() {
+        var setup = InstrumentSetup()
+        let keys = KeyboardID(uniqueID: 1, name: "Keys")
+        XCTAssertFalse(setup.excludes(keys))
+        setup.setPlays(false, keys)
+        setup.setPlays(false, keys)
+        XCTAssertEqual(setup.excludedKeyboards.count, 1)
+        XCTAssertTrue(setup.excludes(KeyboardID(uniqueID: 2, name: "Keys")), "the same keyboard on another port")
+        setup.setPlays(true, KeyboardID(uniqueID: 2, name: "Keys"))
+        XCTAssertFalse(setup.excludes(keys))
+    }
+
+    func testSavingWaitsUntilChangesAndPlayingSettle() {
+        var schedule = SaveSchedule()
+        XCTAssertFalse(schedule.isDue(now: 100, lastPlayed: nil))
+        schedule.changed(now: 100)
+        XCTAssertFalse(schedule.isDue(now: 101.9, lastPlayed: nil))
+        XCTAssertTrue(schedule.isDue(now: 102, lastPlayed: 50))
+        XCTAssertFalse(schedule.isDue(now: 102, lastPlayed: 101))
+        schedule.changed(now: 159)
+        XCTAssertTrue(schedule.isDue(now: 160, lastPlayed: 160), "the longest wait")
+        schedule.saved()
+        XCTAssertFalse(schedule.isDue(now: 300, lastPlayed: nil))
+    }
+
+    // MARK: Keyboards
+
+    func testTheRotoControlAndTheAppsOwnPortAreNotOffered() {
+        XCTAssertFalse(KeyboardMessages.isOffered("Roto-Control", ownPortName: nil))
+        XCTAssertFalse(KeyboardMessages.isOffered("Performance Bridge", ownPortName: "Performance Bridge"))
+        XCTAssertTrue(KeyboardMessages.isOffered("KeyLab 61 mk3 MIDI", ownPortName: "Performance Bridge"))
+    }
+
+    func testOnlyChannelMessagesPass() {
+        let words: [UInt32] = [
+            0x2090_3C64,                            // note on
+            0x10F8_0000,                            // clock
+            0x3016_0102, 0x0304_0506,               // SysEx, whose second word must not be read as a message
+            0x3016_0102, 0x2090_4040,
+            0x4090_3C00, 0x2090_0000,               // a MIDI 2.0 note
+            0x20C1_0500, 0x20E2_0040,               // program, bend
+            0x2090_3C00,
+        ]
+        var seen: [[UInt8]] = []
+        words.withUnsafeBufferPointer { buffer in
+            KeyboardMessages.forEach(in: buffer) { bytes, count in seen.append(Array([bytes.0, bytes.1, bytes.2].prefix(count))) }
+        }
+        XCTAssertEqual(seen, [[0x90, 0x3C, 0x64], [0xC1, 5], [0xE2, 0, 0x40], [0x90, 0x3C, 0]])
+    }
+}
