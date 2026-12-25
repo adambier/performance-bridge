@@ -14,8 +14,8 @@ library's checks.[^check] Each was seen with the versions named there and may di
 Inferences are called inferences.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
-(section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24 and the rule for a value that reads back late
-(section 3) have been checked with `sbdev instrument`, not on the devices.
+(section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
+back late (section 3) have been checked with `sbdev instrument`, not on the devices.
 
 ## 1. Turning it on
 
@@ -124,7 +124,8 @@ new one is told of the mode the device is in, as if the device had said it again
 - **A preset change without a notice.** In one run Airteq, loaded with a saved state, sent no notice for any of
   its preset changes. In two runs in which it was loaded without one, it did.[^airteq] Whether the saved state makes the
   difference is not known. So while Airteq's window is open, the app looks at its state once a second.
-  Each reading has been observed to take 2 to 10 ms.
+  Each reading has been observed to take 2 to 10 ms. The names on the Roto-Control then kept up with the presets,
+  also with a chord held (build 738, Adam's report).
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
 - **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
