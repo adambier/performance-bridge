@@ -200,6 +200,8 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(setup.bufferSize, InstrumentSetup().bufferSize)
         XCTAssertEqual(setup.excludedKeyboards, [])
         XCTAssertEqual(setup.firstOutput, 4096, "held to what a device could have")
+        let empty = try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .binary, options: 0)
+        XCTAssertThrowsError(try PropertyListDecoder().decode(InstrumentSetup.self, from: empty), "not a setup")
     }
 
     func testAnUnreadableFileIsKept() throws {
