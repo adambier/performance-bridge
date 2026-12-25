@@ -35,6 +35,9 @@ import OXIE16
 #if canImport(E16Driver)
 import E16Driver
 #endif
+#if canImport(InstrumentHost)
+import InstrumentHost
+#endif
 
 /// A Launch Control for the engine to use: which layout runs on which model, and its MIDI port.
 public struct LaunchControlSetting: Equatable, Sendable {
@@ -106,14 +109,17 @@ public struct BridgeSettings: Equatable, Sendable {
     /// Whether to connect the Roto-Control. The app uses one hardware controller at a time (Adam,
     /// 2026-11-01), so it turns this off when a Launch Control or the E16 is chosen.
     public var rotoEnabled = true
-    /// The name of the virtual MIDI port the app publishes for Bitwig Studio's Roto-Control
-    /// controller, or `nil` for none (the default for now: docs/PLUGIN-MODE-PLAN.md). With it,
+    /// The name of the virtual MIDI port the app publishes for a DAW's Roto-Control integration (run
+    /// with Bitwig Studio's), or `nil` for none (the default for now: docs/PLUGIN-MODE-PLAN.md). With it,
     /// PLUGIN mode and the transport switches go to whatever uses the port; MIX mode stays on
     /// TotalMix FX unless `rotoHostHasMixMode`.
     public var rotoHostPortName: String?
     /// Whether the program on `rotoHostPortName` has MIX mode too: for a user without TotalMix FX,
     /// or away from the interface (Adam, 2026-12-06). It changes only when set, never by itself.
     public var rotoHostHasMixMode = false
+    /// Whether PLUGIN mode and the transport switches start with that program or with the instrument
+    /// the app hosts itself (`setPluginModeOwner(_:)` changes it).
+    public var pluginModeOwner = RotoPluginModeOwner.program
     /// Whether the SysEx passed between the Roto-Control and that program is logged, for tests.
     public var logsRotoRelay = false
     /// The usual name for `rotoHostPortName`. It must not contain the Roto-Control's own port name
@@ -150,12 +156,12 @@ public struct BridgeSettings: Equatable, Sendable {
         self.retryInterval = retryInterval
     }
 
-    /// Takes up the options for trying the relay to Bitwig Studio before the app has settings for
-    /// it: `--bitwig` publishes the port, `--mix-to-bitwig` gives it MIX mode too, and
+    /// Takes up the options for trying the relay to a DAW before the app has settings for
+    /// it: `--daw` publishes the port, `--mix-to-daw` gives it MIX mode too, and
     /// `--log-relay` logs what passes.
     public mutating func takeRotoHostOptions(from arguments: [String]) {
-        if arguments.contains("--bitwig") || arguments.contains("--mix-to-bitwig") { rotoHostPortName = Self.defaultRotoHostPortName }
-        if arguments.contains("--mix-to-bitwig") { rotoHostHasMixMode = true }
+        if arguments.contains("--daw") || arguments.contains("--mix-to-daw") { rotoHostPortName = Self.defaultRotoHostPortName }
+        if arguments.contains("--mix-to-daw") { rotoHostHasMixMode = true }
         if arguments.contains("--log-relay") { logsRotoRelay = true }
     }
 }
@@ -210,14 +216,19 @@ public struct BridgeStatus: Equatable, Sendable {
     public var listening = false
     /// Whether the Roto-Control's MIDI ports are open (it is plugged in), handshake or not.
     public var rotoFound = false
-    /// Whether the virtual port for Bitwig Studio is published (`BridgeSettings.rotoHostPortName`).
+    /// Whether the virtual port for a DAW is published (`BridgeSettings.rotoHostPortName`).
     public var rotoHostPortOpen = false
     /// Whether something on that port has been heard and still answers.
     public var rotoHostAnswering = false
     /// Whether that port has MIX mode too.
     public var rotoHostHasMixMode = false
-    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on.
+    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on, or with the
+    /// app's own instrument as `pluginModeOwner`.
     public var rotoInPluginMode = false
+    /// Who has PLUGIN mode.
+    public var pluginModeOwner = RotoPluginModeOwner.program
+    /// The unique IDs of the MIDI sources the engine has open: its hardware controller's.
+    public var controllerSourceIDs: Set<Int32> = []
     /// The Launch Control the engine uses, by name (e.g., "Launch Control XL 3"), or `nil` for none.
     public var launchControlName: String?
     /// Whether the Launch Control's DAW ports are open (it is plugged in).
@@ -323,14 +334,18 @@ public final class BridgeEngine: @unchecked Sendable {
     /// with the lock released.
     public var onE16SendsChange: (@Sendable ([Int?]) -> Void)?
 
+    /// Called with each macro (from 0) of the app's own instrument that the user turns on the
+    /// Roto-Control, and its value from 0 to 1, with the lock released. Set it before `start()`.
+    public var onInstrumentTurn: (@Sendable (Int, Double) -> Void)?
+
     private let lock = NSLock()
     private let startDate = Date()
     private var hub = SurfaceHub()
     private let rotoID = SurfaceID("roto")
     /// The Roto-Control's driver, and the relay to the virtual port if there is one.
     private var roto: RotoSession
-    /// The virtual port for Bitwig Studio; open whether or not the Roto-Control is plugged in, so
-    /// that Bitwig Studio's port choice stays put.
+    /// The virtual port for a DAW; open whether or not the Roto-Control is plugged in, so that the
+    /// DAW's port choice stays put.
     private var hostPort: VirtualMIDIPort?
     private var hostPortError: String?
     private var lastHostPortTry: Double?
@@ -387,7 +402,7 @@ public final class BridgeEngine: @unchecked Sendable {
     public init(settings: BridgeSettings = BridgeSettings()) {
         self.settings = settings
         roto = RotoSession(id: rotoID, relays: settings.rotoEnabled && settings.rotoHostPortName != nil,
-                           hostHasMixMode: settings.rotoHostHasMixMode)
+                           hostHasMixMode: settings.rotoHostHasMixMode, pluginModeOwner: settings.pluginModeOwner)
         roto.logsRelay = settings.logsRotoRelay
         var rows: [LaunchControlModel: LaunchControlSendRows] = [:]
         for model in LaunchControlModel.allCases {
@@ -570,7 +585,7 @@ public final class BridgeEngine: @unchecked Sendable {
         connection.close()
     }
 
-    /// Publishes the virtual port for Bitwig Studio, if one is set and isn't open and a try is due.
+    /// Publishes the virtual port for a DAW, if one is set and isn't open and a try is due.
     private func openHostPortIfDue(force: Bool = false) {
         lock.lock()
         guard running, settings.rotoEnabled, let name = settings.rotoHostPortName, hostPort == nil, !openingHostPort
@@ -598,7 +613,7 @@ public final class BridgeEngine: @unchecked Sendable {
             hostPort = port
             if !hostBacklog.isEmpty { try? port.send(hostBacklog) }
             hostPortError = nil
-            pendingLogs.append("Published the MIDI port \"\(name)\" for Bitwig Studio's Roto-Control controller")
+            pendingLogs.append("Published the MIDI port \"\(name)\" for a DAW's Roto-Control integration")
         case .success(let port):
             unused = port
         case .failure(let error):
@@ -1005,6 +1020,40 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
+    /// Gives PLUGIN mode and the transport switches to the app's own instrument or to the program on the
+    /// virtual port, at once.
+    public func setPluginModeOwner(_ owner: RotoPluginModeOwner) {
+        lock.lock()
+        carryOut(roto.setPluginModeOwner(owner, hub: &hub, now: now))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    /// Takes the instrument the app has loaded and its number of macros, or `nil` when it was closed or
+    /// its process ended, which blanks its page on the Roto-Control.
+    public func setInstrument(name: String?, macroCount: Int) {
+        lock.lock()
+        carryOut(roto.setInstrument(name: name, macroCount: macroCount))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    /// Takes the name of the instrument's preset and its macros' names (`nil` for "Macro 1" and so on).
+    public func setInstrumentPreset(name: String?, labels: [String?]) {
+        lock.lock()
+        carryOut(roto.setInstrumentPreset(name: name, labels: labels))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    /// Takes the values (0–1) and value texts of the instrument's macros. Call it every 20 ms or so
+    /// while the Roto-Control is in PLUGIN mode.
+    public func setInstrumentValues(_ values: [Double], texts: [String]) {
+        lock.lock()
+        carryOut(roto.setInstrumentValues(values, texts: texts, now: now))
+        lock.unlock()
+    }
+
     // MARK: Input
 
     private func fromTotalMix(_ bytes: [UInt8]) {
@@ -1023,8 +1072,10 @@ public final class BridgeEngine: @unchecked Sendable {
     private func fromRoto(_ bytes: [UInt8]) {
         lock.lock()
         if bytes.contains(where: { (0x80...0xEF).contains($0) }) { lastSurfaceInput = now }
-        carryOut(roto.fromDevice(bytes, hub: &hub, now: now))
+        let step = roto.fromDevice(bytes, hub: &hub, now: now)
+        carryOut(step)
         lock.unlock()
+        for turn in step.turns { onInstrumentTurn?(turn.macro, turn.value) }
         publishStatusIfChanged()
     }
 
@@ -1185,6 +1236,8 @@ public final class BridgeEngine: @unchecked Sendable {
         status.rotoHostAnswering = roto.hostAnswers
         status.rotoHostHasMixMode = roto.hostHasMixMode
         status.rotoInPluginMode = roto.isInPluginMode
+        status.pluginModeOwner = roto.pluginModeOwner
+        status.controllerSourceIDs = Set([midi, lcMIDI, e16MIDI].compactMap { $0?.source.uniqueID })
         status.listening = socket != nil
         status.rotoFound = midi != nil
         status.launchControlName = settings.launchControl?.name

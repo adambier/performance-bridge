@@ -4,8 +4,8 @@
 // outgoing port and the Roto-Control's MIDI ports. make-app.sh builds the app bundle, with Sparkle.
 // The hardware controller is chosen in Settings → Connections. `--launch-control xl3`, `lc3`, or
 // `lc3-sim` (`LaunchControlSetting(arguments:)`) overrides it, e.g., for the Launch Control 3's
-// layout on an XL 3, which Settings doesn't offer. `--bitwig` publishes a MIDI port for Bitwig
-// Studio's Roto-Control controller, which then has PLUGIN mode; `--mix-to-bitwig` gives it MIX mode
+// layout on an XL 3, which Settings doesn't offer. `--daw` publishes a MIDI port for a
+// DAW's Roto-Control integration, which then has PLUGIN mode; `--mix-to-daw` gives it MIX mode
 // too; `--log-relay` prints what passes (docs/PLUGIN-MODE-PLAN.md, "In the app").
 
 import AppKit
@@ -282,6 +282,8 @@ final class BridgeModel: ObservableObject {
     /// When the setup window opens by itself (SetupWatch in BridgeEngine).
     private var watch = SetupWatch(totalMixWorked: false, rotoWorked: false)
     private var watchTimer: Timer?
+    /// The instrument the app hosts itself, or `nil` with that feature off.
+    let instruments: InstrumentController? = InstrumentController.isOn ? InstrumentController() : nil
     @Published private(set) var engine: BridgeEngine
     /// Ports given on the command line (`--in-port`, `--out-port`), which win over the saved ones.
     let portOverrides: (incoming: UInt16?, outgoing: UInt16?)
@@ -347,6 +349,17 @@ final class BridgeModel: ObservableObject {
         engine = BridgeEngine(settings: Self.settings(SavedSettings.load(), overrides: portOverrides))
         watch = makeWatch()
         start()
+        if let instruments {
+            // Every way of quitting comes through here (the menu, logging out, an update), and the
+            // instrument must be let go before the process ends.
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { instruments.quit() }
+            }
+            DispatchQueue.main.async { [weak self] in
+                instruments.openSaved()
+                if instruments.isHeld, instruments.owner == .instruments { self?.showSettings(.instruments) }
+            }
+        }
         watchTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkSetup() }
         }
@@ -454,7 +467,7 @@ final class BridgeModel: ObservableObject {
         }
         if watch.e16Worked, engine.settings.e16Enabled { UserDefaults.standard.set(true, forKey: e16WorkedKey) }
         chooseControllerIfNeeded()
-        let attention = watch.needsAttention(status: status, now: now)
+        let attention = watch.needsAttention(status: status, now: now) || instruments?.needsAttention == true
         if attention != needsAttention { needsAttention = attention }
         if let reason {
             switch reason {
@@ -516,6 +529,12 @@ final class BridgeModel: ObservableObject {
         settings.e16Enabled = settings.launchControl == nil && saved.controller == .e16
         settings.rotoEnabled = settings.launchControl == nil && !settings.e16Enabled
         settings.takeRotoHostOptions(from: CommandLine.arguments)
+        // With the app's own instrument, the port is there for the other choice too, so that a program
+        // can be set up for it once.
+        if InstrumentController.isOn {
+            settings.rotoHostPortName = BridgeSettings.defaultRotoHostPortName
+            settings.pluginModeOwner = InstrumentController.savedOwner
+        }
         if let brightness = UserDefaults.standard.object(forKey: e16BrightnessKey) as? Double {
             settings.e16Brightness = min(max(brightness, 0), 1)
         }
@@ -585,8 +604,10 @@ final class BridgeModel: ObservableObject {
                 // A stopped engine's last status is not wanted once a new engine has replaced it.
                 guard let self, let engine, self.engine === engine else { return }
                 self.status = status
+                self.instruments?.engineChanged(status)
             }
         }
+        instruments?.attach(engine)
         engine.start()
     }
 
@@ -654,7 +675,13 @@ struct MenuContent: View {
         if model.status.muteMasterOff {
             Text("Mute Master: Off")
         }
+        if let instruments = model.instruments {
+            InstrumentStatusLine(instruments: instruments)
+        }
         Divider()
+        if let instruments = model.instruments {
+            InstrumentMenuItems(instruments: instruments)
+        }
         // Order (Apple's HIG, Menus): what is used most first, related items grouped and separated;
         // then the rarely used items in the order of a Mac app menu: the Setup Guide (mostly at
         // first launch, Adam, 2026-10-31), About and Check for Updates, Settings, Quit. Labels in

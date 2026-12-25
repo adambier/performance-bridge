@@ -1,4 +1,5 @@
 import XCTest
+import InstrumentHost
 import OSCCodec
 import RotoControl
 import RotoDriver
@@ -15,6 +16,7 @@ private struct Rig {
     var device: [UInt8] = []
     var host: [UInt8] = []
     var core = CoreOutput()
+    var turns: [MacroTurn] = []
     let id = SurfaceID("roto")
 
     static let pluginMode = sx(0x0B, 0x01, 0x00), mixMode = sx(0x0C, 0x01, 0, 0, 0, 0)
@@ -23,8 +25,8 @@ private struct Rig {
 
     static func sx(_ body: UInt8...) -> [UInt8] { [0xF0, 0x00, 0x22, 0x03, 0x02] + body + [0xF7] }
 
-    init(relays: Bool = true, hostHasMixMode: Bool = false, connect: Bool = true) {
-        session = RotoSession(id: id, relays: relays, hostHasMixMode: hostHasMixMode)
+    init(relays: Bool = true, hostHasMixMode: Bool = false, connect: Bool = true, owner: RotoPluginModeOwner = .program) {
+        session = RotoSession(id: id, relays: relays, hostHasMixMode: hostHasMixMode, pluginModeOwner: owner)
         _ = hub.addSurface(id, capabilities: RotoDriver.capabilities, now: 0)
         for channel in 0..<4 {
             _ = hub.handle(.channel(bus: .input, channel: channel, parameter: "name", value: .text("In \(channel)")), now: 0)
@@ -41,12 +43,16 @@ private struct Rig {
         clear()
     }
 
-    mutating func clear() { device = []; host = []; core = CoreOutput() }
+    mutating func clear() { device = []; host = []; core = CoreOutput(); turns = [] }
     mutating func take(_ step: RotoSessionStep) {
         device += step.toDevice
         host += step.toHost
         core.append(step.core)
+        turns += step.turns
     }
+    /// Loads a stand-in instrument with two macros.
+    mutating func loadInstrument() { take(session.setInstrument(name: "Synth", macroCount: 2)) }
+    mutating func setOwner(_ owner: RotoPluginModeOwner) { take(session.setPluginModeOwner(owner, hub: &hub, now: now)) }
     mutating func fromDevice(_ bytes: [UInt8]) { take(session.fromDevice(bytes, hub: &hub, now: now)) }
     mutating func fromHost(_ bytes: [UInt8]) { take(session.fromHost(bytes, hub: &hub, now: now)) }
     mutating func wait(_ seconds: Double) {
@@ -318,15 +324,179 @@ final class RotoSessionTests: XCTestCase {
         }
     }
 
+    // MARK: The app's own instrument
+
+    private let onePlugin = RotoOutgoing.pluginCount(1).bytes
+
+    func testTheAppsInstrumentAnswersPluginModeAndIsToldWhenItEnds() {
+        for relays in [false, true] {
+            var rig = Rig(relays: relays, owner: .instruments)
+            rig.loadInstrument()
+            XCTAssertEqual(rig.device, [], "MIX mode is not touched")
+            rig.fromDevice(Rig.pluginMode)
+            XCTAssertTrue(rig.deviceHas(onePlugin))
+            XCTAssertTrue(rig.session.page.isInPluginMode)
+            XCTAssertTrue(rig.session.isInPluginMode)
+            rig.clear()
+            rig.totalMix(rename)
+            rig.wait(3)
+            XCTAssertEqual(rig.device, [], "the driver holds its output, and nothing is answered late")
+            // A knob counts only once the device has asked for it (CONTROL MAPPED).
+            rig.fromDevice([0xBF, 12, 0x20, 0xBF, 44, 0x00])
+            XCTAssertEqual(rig.turns.map(\.macro), [])
+            rig.fromDevice([0xF0, 0x00, 0x22, 0x03, 0x02, 0x0B, 0x0B, 0, 1, 1, 2, 3, 4, 5, 6, 0, 0, 1, 0xF7])
+            rig.fromDevice([0xBF, 12, 0x40, 0xBF, 44, 0x00])
+            XCTAssertEqual(rig.turns.map(\.macro), [0])
+            XCTAssertEqual(rig.core.messages, [], "TotalMix FX hears nothing of it")
+            rig.clear()
+            rig.fromDevice(Rig.mixMode)
+            rig.wait(0.2)
+            XCTAssertFalse(rig.session.page.isInPluginMode)
+            XCTAssertTrue(rig.pageDrawn || rig.deviceHas(Array("Renamed".utf8)))
+            rig.clear()
+            rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: ["Shine"]))
+            rig.take(rig.session.setInstrumentValues([1, 1], texts: ["", ""], now: rig.now))
+            XCTAssertEqual(rig.device, [], "nothing in MIX mode")
+            rig.fromDevice([0xBF, 20, 0x7F])
+            XCTAssertEqual(rig.core.messages.count, 1, "the mutes are TotalMix FX's")
+            XCTAssertEqual(rig.host, [], "the program is told nothing")
+        }
+    }
+
+    func testAnInstrumentThatEndsLeavesABlankPage() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.take(rig.session.setInstrument(name: nil, macroCount: 0))
+        XCTAssertTrue(rig.deviceHas(Rig.noPlugins))
+        rig.clear()
+        rig.loadInstrument()
+        XCTAssertTrue(rig.deviceHas(onePlugin), "loaded again")
+    }
+
+    func testTheTransportSwitchesAreAnsweredForTheAppsInstrument() {
+        var rig = Rig(owner: .instruments)
+        rig.fromHost(Rig.dawStarted)
+        rig.fromDevice(Rig.transport)
+        XCTAssertEqual(rig.device, RotoOutgoing.transportStatus(RotoTransportStatus()).bytes)
+        XCTAssertEqual(rig.host, [])
+    }
+
+    func testUnpluggingInPluginModeEndsThePage() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.fromDevice(Rig.pluginMode)
+        rig.session.disconnect()
+        XCTAssertFalse(rig.session.page.isInPluginMode)
+        _ = rig.session.start(now: rig.now)
+        rig.clear()
+        rig.fromDevice(Rig.sx(0x0A, 0x02) + Rig.sx(0x0A, 0x0C) + Rig.pluginMode)
+        XCTAssertTrue(rig.deviceHas(onePlugin))
+    }
+
+    func testPluginModeGoesFromTheInstrumentToAProgramAndBack() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        let tracks = Rig.sx(0x0A, 0x04, 0x00, 0x02)
+        rig.fromHost(Rig.dawStarted + tracks + Rig.sx(0x0B, 0x02, 0x03))
+        XCTAssertEqual(rig.host, [], "a program on the port isn't told that the device is there")
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.fromHost(Rig.sx(0x0B, 0x02, 0x03) + [0xBF, 12, 0x11])
+        XCTAssertEqual(rig.device, [], "nor does it reach the device")
+
+        rig.setOwner(.program)
+        XCTAssertEqual(rig.host, Rig.pluginMode, "what a program is sent when the device enters PLUGIN mode")
+        XCTAssertEqual(rig.device, tracks, "with its own track page")
+        rig.clear()
+        rig.fromHost(Rig.sx(0x0B, 0x02, 0x01))
+        rig.fromDevice([0xBF, 12, 0x22, 0xBF, 44, 0x01])
+        XCTAssertEqual(rig.device, Rig.sx(0x0B, 0x02, 0x01))
+        XCTAssertEqual(rig.host, [0xBF, 12, 0x22, 0xBF, 44, 0x01])
+        XCTAssertTrue(rig.turns.isEmpty)
+        rig.clear()
+        rig.take(rig.session.setInstrumentValues([1, 1], texts: ["", ""], now: rig.now))
+        rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: ["Shine"]))
+        XCTAssertEqual(rig.device, [], "the instrument is held back")
+
+        rig.setOwner(.instruments)
+        XCTAssertTrue(rig.deviceHas(onePlugin))
+        XCTAssertTrue(rig.deviceHas(Array("Glass".utf8)), "with what changed meanwhile")
+        XCTAssertEqual(rig.host, [])
+        rig.wait(3)
+        XCTAssertFalse(rig.deviceHas(Rig.noPlugins), "no late answer in the program's place")
+    }
+
+    func testThePresetsNameIsBlankedForTheNextOwner() {
+        let blank = RotoOutgoing.currentTrackName("").bytes
+        // In PLUGIN mode: at once.
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: []))
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.setOwner(.program)
+        XCTAssertEqual(rig.device, blank + Rig.noPlugins)
+        rig.clear()
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertEqual(rig.device, Rig.noPlugins, "once")
+
+        // In MIX mode: when PLUGIN mode is next entered.
+        rig.setOwner(.instruments)
+        rig.fromDevice(Rig.mixMode)
+        rig.clear()
+        rig.setOwner(.program)
+        XCTAssertFalse(rig.deviceHas(blank))
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertTrue(rig.deviceHas(blank))
+        XCTAssertEqual(rig.host, Rig.pluginMode, "the program is sent nothing more")
+    }
+
+    func testChangingTheOwnerInMixModeSendsNothing() {
+        var rig = Rig()
+        rig.loadInstrument()
+        rig.fromHost(Rig.dawStarted)
+        for owner in [RotoPluginModeOwner.instruments, .program, .instruments] { rig.setOwner(owner) }
+        XCTAssertEqual(rig.device, [])
+        XCTAssertEqual(rig.host, [])
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertTrue(rig.deviceHas(onePlugin))
+    }
+
+    func testWithNoProgramOnThePortTheDriverAnswersAfterAChangeOfOwner() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.setOwner(.program)
+        XCTAssertEqual(rig.device, Rig.noPlugins)
+    }
+
+    func testAProgramsMixModeWaitsWhileTheInstrumentHasPluginMode() {
+        var rig = Rig(hostHasMixMode: true, owner: .instruments)
+        XCTAssertFalse(rig.session.hostHasMixMode)
+        rig.fromDevice([0xBF, 20, 0x7F])
+        XCTAssertEqual(rig.core.messages.count, 1, "MIX mode is TotalMix FX's")
+        rig.clear()
+        rig.setOwner(.program)
+        XCTAssertEqual(rig.host, Rig.mixMode, "the program has MIX mode again, and is told")
+        rig.clear()
+        rig.setOwner(.instruments)
+        rig.wait(0.2)
+        XCTAssertTrue(rig.pageDrawn, "the driver draws its page")
+        XCTAssertEqual(rig.host, [])
+    }
+
     func testTheOptionsAndThePortsName() {
         var settings = BridgeSettings()
         settings.takeRotoHostOptions(from: ["app"])
         XCTAssertNil(settings.rotoHostPortName, "off unless asked for")
         var plain = BridgeSettings()
-        plain.takeRotoHostOptions(from: ["app", "--bitwig"])
+        plain.takeRotoHostOptions(from: ["app", "--daw"])
         XCTAssertEqual(plain.rotoHostPortName, "Performance Bridge")
         XCTAssertFalse(plain.rotoHostHasMixMode)
-        settings.takeRotoHostOptions(from: ["app", "--mix-to-bitwig", "--log-relay"])
+        settings.takeRotoHostOptions(from: ["app", "--mix-to-daw", "--log-relay"])
         XCTAssertEqual(settings.rotoHostPortName, "Performance Bridge")
         XCTAssertTrue(settings.rotoHostHasMixMode)
         XCTAssertTrue(settings.logsRotoRelay)
