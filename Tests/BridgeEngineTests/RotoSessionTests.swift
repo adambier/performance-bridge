@@ -375,7 +375,9 @@ final class RotoSessionTests: XCTestCase {
         let step = rig.session.fromDevice([0xBF, 17, 0x40, 0xBF, 49, 0x00], hub: &rig.hub, now: rig.now)
         XCTAssertEqual(step.chosenKnob, 5)
         XCTAssertEqual(step.turns, [])
-        XCTAssertEqual(step.toDevice, RotoOutgoing.currentTrackName("Knob 6: move").bytes)
+        XCTAssertEqual(step.toDevice, RotoOutgoing.learnParameter(.macro(6, name: "Learning...", position: 0x2000)).bytes
+            + RotoOutgoing.showValue(.knob, control: 5, text: "Learning...").bytes
+            + RotoOutgoing.currentTrackName("Knob 6: move").bytes)
     }
 
     func testAnInstrumentThatEndsLeavesABlankPage() {

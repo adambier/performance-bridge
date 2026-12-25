@@ -188,12 +188,30 @@ final class MacroPageDriverTests: XCTestCase {
         for number in 5...8 { _ = driver.fromDevice(mapped(number), now: 0) }
         XCTAssertEqual(driver.setAssigning(true), [.message(.currentTrackName("Assign Knobs"))])
         XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3000)), now: 9),
-                       .init(messages: [.message(.currentTrackName("Knob 6: move"))], chosen: 5))
+                       .init(messages: [.message(.learnParameter(.macro(6, name: "Learning...", position: 3000))), moveText(5),
+                                        .message(.currentTrackName("Knob 6: move"))], chosen: 5))
         return driver
+    }
+
+    private func moveText(_ knob: Int) -> MacroPageMessage { .message(.showValue(.knob, control: knob, text: "Learning...")) }
+    private func named(_ number: Int, _ name: String) -> MacroPageMessage {
+        .message(.mappedControlName(parameterIndex: number, hash: .macroParameter(number), name: name))
+    }
+
+    func testTheChosenKnobSaysWhatToDoAndGetsItsNameBack() {
+        var driver = choosing()
+        XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3200)), now: 9.05), .init(), "one text at most every 1/12 s")
+        XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3300)), now: 9.1), .init(messages: [moveText(5)]))
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 100)), now: 10).messages,
+                       [.message(.learnParameter(.macro(6, name: "", position: 3300))), named(1, "Learning..."), moveText(0),
+                        .message(.currentTrackName("Knob 1: move"))])
+        XCTAssertEqual(driver.setPreset(name: "Glass", labels: ["Timbre"]), [], "a new name waits")
+        XCTAssertEqual(driver.setAssigning(false), [named(1, "Timbre"), .message(.currentTrackName("Glass"))])
     }
 
     func testTheMenuTextsFitTheDevice() {
         XCTAssertLessThan(MacroPageDriver.assigningText.count, RotoSysEx.nameFieldLength)
+        XCTAssertLessThan(MacroPageDriver.chosenText.count, RotoSysEx.nameFieldLength)
         XCTAssertLessThan("Knob 8: move".count, RotoSysEx.nameFieldLength)
     }
 
@@ -202,7 +220,7 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3100)), now: 9), .init())
         XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 100)), now: 9).chosen, 0, "a macro's knob too")
         XCTAssertEqual(driver.setPreset(name: "Glass", labels: []), [], "the preset's name waits")
-        XCTAssertEqual(driver.setAssigning(false), [.message(.currentTrackName("Glass"))])
+        XCTAssertEqual(driver.setAssigning(false), [named(1, "Macro 1"), .message(.currentTrackName("Glass"))])
     }
 
     func testAnEmptyKnobIsChosenOnlyOnceTheDeviceHasAskedForIt() {

@@ -345,7 +345,8 @@ Any knob can be given a control of the loaded instrument, with a name of the use
 
 1. Choose Assign Knobs in the menu's Instrument submenu, or check it in Settings, Instruments, under Knobs. The bottom line of the Roto-Control's MENU window then
    says "Assign Knobs".
-2. Turn the knob to assign. The line says "Knob 6: move". The knob moves nothing meanwhile.
+2. Turn the knob to assign. Its own screen says "Learning...", and the MENU window's line "Knob 6: move". The knob moves
+   nothing meanwhile.
 3. Move the control in the instrument's window. The knob takes its name and goes to its position.
 4. Repeat for other knobs. Choose Assign Knobs again, or uncheck it, to finish.
 

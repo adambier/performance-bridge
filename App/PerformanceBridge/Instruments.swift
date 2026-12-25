@@ -59,7 +59,7 @@ final class InstrumentController: ObservableObject {
     /// Whether the file may be written: not over one that couldn't be read or moved aside.
     private var savesKnobs = true
     /// The knob turned last while assigning.
-    private var chosenKnob: Int?
+    @Published private(set) var chosenKnob: Int?
     private let store: InstrumentSetupStore
     private let link = EngineLink()
     private var presetName: String?
@@ -211,7 +211,8 @@ final class InstrumentController: ObservableObject {
     }
 
     private func forgetChosenKnob() {
-        chosenKnob = nil
+        // Only on a change, since each one redraws Settings.
+        if chosenKnob != nil { chosenKnob = nil }
         player.stopWaitingForMove()
     }
 

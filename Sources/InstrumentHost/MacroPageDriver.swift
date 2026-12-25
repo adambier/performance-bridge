@@ -44,8 +44,9 @@ public struct KnobTurn: Equatable, Sendable {
 /// pages of the Roto-Control: eight knobs a page, up to four pages. The device's arrow buttons change the
 /// page. With no instrument it lists no plugin, which blanks the page.
 ///
-/// While it assigns, a turned knob moves nothing: it is the one chosen for the next control. The
-/// MENU window's bottom line then says what to do instead of naming the preset.
+/// While it assigns, a turned knob moves nothing: it is the one chosen for the next control. Its own
+/// screen then says what to do, where the user is looking (Adam, 2026-12-25: with only the MENU window's
+/// bottom line, nothing seemed to happen), and so does that line, instead of naming the preset.
 ///
 /// Its owner tells it when the device enters and leaves PLUGIN mode; outside that mode it returns
 /// no messages and only remembers. Pure: no I/O, and the time is passed in, in seconds.
@@ -63,6 +64,8 @@ public struct MacroPageDriver: Sendable {
     static let settledDistance = 1024
     /// What the MENU window's bottom line says while no knob is chosen; it holds 12 characters.
     static let assigningText = "Assign Knobs"
+    /// What the chosen knob's own screen says, in place of its name.
+    static let chosenText = "Learning..."
 
     /// The instrument's name, as the MENU window's top line shows it, or `nil` with none loaded.
     public private(set) var instrumentName: String?
@@ -153,7 +156,7 @@ public struct MacroPageDriver: Sendable {
     /// the knob goes to the control's value, never the control to the knob's.
     public mutating func setLayout(_ new: KnobLayout, labels: [String?]) -> [MacroPageMessage] {
         guard instrumentName != nil else { return [] }
-        let old = layout, pages = pageCount, line = menuLine
+        let old = layout, pages = pageCount, line = menuLine, wasChosen = chosenKnob
         layout = new
         chosenKnob = nil
         resize()
@@ -163,13 +166,13 @@ public struct MacroPageDriver: Sendable {
         let renamed = rename(labels)
         if pageCount != pages { return pagesChanged() }
         guard isInPluginMode else { return [] }
-        return renamed + (menuLine != line ? [trackName] : [])
+        return renamed + nameAgain(wasChosen) + (menuLine != line ? [trackName] : [])
     }
 
     /// Starts assigning, or ends it. Either way no knob is chosen afterward.
     public mutating func setAssigning(_ on: Bool) -> [MacroPageMessage] {
         guard instrumentName != nil else { return [] }
-        let pages = pageCount, line = menuLine
+        let pages = pageCount, line = menuLine, wasChosen = chosenKnob
         if isAssigning, !on {
             // A knob turned only to choose it may stand away from its control's value.
             unsettled.formUnion(values.indices)
@@ -178,7 +181,7 @@ public struct MacroPageDriver: Sendable {
         chosenKnob = nil
         resize()
         if pageCount != pages { return pagesChanged() }
-        return isInPluginMode && menuLine != line ? [trackName] : []
+        return nameAgain(wasChosen) + (isInPluginMode && menuLine != line ? [trackName] : [])
     }
 
     /// Lists the plugin again with its new number of pages. The page is forced, as the one shown may be gone.
@@ -203,10 +206,27 @@ public struct MacroPageDriver: Sendable {
     private mutating func rename(_ labels: [String?]) -> [MacroPageMessage] {
         let before = names
         names = Self.fitted(labels, layout)
-        return shown.filter { layout[$0].isUsed && !untold.contains($0) && (!before.indices.contains($0) || names[$0] != before[$0]) }.map { knob in
+        return shown.filter { layout[$0].isUsed && !untold.contains($0) && chosenKnob != $0 && (!before.indices.contains($0) || names[$0] != before[$0]) }.map { knob in
             let number = knob - shown.lowerBound + 1
             return .message(.mappedControlName(parameterIndex: number, hash: .macroParameter(number), name: names[knob]))
         }
+    }
+
+    /// Gives a knob that is no longer chosen its name back, but for one that is still to be told of its new
+    /// control.
+    private func nameAgain(_ knob: Int?) -> [MacroPageMessage] {
+        guard let knob, isInPluginMode, shown.contains(knob), knobPosition[knob] != nil, !untold.contains(knob) else { return [] }
+        return [label(knob, names.indices.contains(knob) ? names[knob] : "")]
+    }
+
+    /// Puts a name on a knob's screen and leaves the knob where it is. A knob that controls nothing gets it
+    /// with LEARN PARAM, as it got its blank name.
+    private func label(_ knob: Int, _ name: String) -> MacroPageMessage {
+        let number = knob - shown.lowerBound + 1
+        guard !layout[knob].isUsed else {
+            return .message(.mappedControlName(parameterIndex: number, hash: .macroParameter(number), name: name))
+        }
+        return .message(.learnParameter(.macro(number, name: name, position: knobPosition[knob] ?? 0)))
     }
 
     /// Takes the knobs' values (0–1) and value texts as the instrument has them now, one for each of the
@@ -238,7 +258,7 @@ public struct MacroPageDriver: Sendable {
                 messages.append(.knob(knob - shown.lowerBound, position: position))
                 knobPosition[knob] = position
             }
-            if let shownNow = shownText[knob], shownNow != texts[knob],
+            if chosenKnob != knob, let shownNow = shownText[knob], shownNow != texts[knob],
                lastText[knob].map({ now - $0 >= Self.valueTextInterval }) ?? true {
                 shownText[knob] = texts[knob]
                 lastText[knob] = now
@@ -256,7 +276,8 @@ public struct MacroPageDriver: Sendable {
         if untold.remove(knob) != nil { unsettled.insert(knob) }
         knobPosition[knob] = position
         shownText[knob] = texts[knob]
-        return .message(.learnParameter(.macro(knob - shown.lowerBound + 1, name: names.indices.contains(knob) ? names[knob] : "", position: position)))
+        let name = chosenKnob == knob ? Self.chosenText : names.indices.contains(knob) ? names[knob] : ""
+        return .message(.learnParameter(.macro(knob - shown.lowerBound + 1, name: name, position: position)))
     }
 
     // MARK: From the Roto-Control
@@ -323,9 +344,16 @@ public struct MacroPageDriver: Sendable {
         lastTurn[knob] = now
         knobPosition[knob] = position
         if isAssigning {
-            guard chosenKnob != knob else { return Answer() }
+            // As value text too, which the screen shows while the knob is turned.
+            var messages: [MacroPageMessage] = []
+            if lastText[knob].map({ now - $0 >= Self.valueTextInterval }) ?? true || chosenKnob != knob {
+                lastText[knob] = now
+                messages = [.message(.showValue(.knob, control: knob - shown.lowerBound, text: Self.chosenText))]
+            }
+            guard chosenKnob != knob else { return Answer(messages: messages) }
+            let wasChosen = chosenKnob
             chosenKnob = knob
-            return Answer(messages: [trackName], chosen: knob)
+            return Answer(messages: nameAgain(wasChosen) + [label(knob, Self.chosenText)] + messages + [trackName], chosen: knob)
         }
         guard layout[knob].isUsed, !untold.contains(knob) else { return Answer() }
         if unsettled.contains(knob) {

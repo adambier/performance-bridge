@@ -118,6 +118,7 @@ private struct KnobRow: View {
     }
 
     private var control: String {
+        if instruments.chosenKnob == knob { return "Learning…" }
         switch instruments.layout[knob] {
         case .empty: return "None"
         case .macro(let macro): return "Macro \(macro + 1)"
