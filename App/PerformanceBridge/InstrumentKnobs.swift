@@ -27,7 +27,7 @@ struct InstrumentKnobsView: View {
             Button("Put Macros Back") { instruments.restoreMacros() }
                 .disabled(!instruments.canRestoreMacros)
         }
-        Text("In PLUGIN mode, press LEARN on the Roto-Control, turn a knob, and move the control for it in the instrument’s window. Repeat for other knobs, then press LEARN again. You can also choose controls here.")
+        Text("To assign knobs, put the Roto-Control in PLUGIN mode and press LEARN. Turn a knob, then move a control in the instrument’s window to assign that control to the knob. Repeat for other knobs, then press LEARN again. You can also choose controls here.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
