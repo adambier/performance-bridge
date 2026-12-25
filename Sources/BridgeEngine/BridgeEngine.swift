@@ -337,9 +337,6 @@ public final class BridgeEngine: @unchecked Sendable {
     /// Called with each knob of the app's own instrument that the user turns on the Roto-Control, and its
     /// value from 0 to 1, with the lock released. Set it before `start()`.
     public var onInstrumentTurn: (@Sendable (KnobTurn) -> Void)?
-    /// Called with the knob (from 0) that the user turns to choose it while controls are being assigned, with
-    /// the lock released. Set it before `start()`.
-    public var onInstrumentKnobChosen: (@Sendable (Int) -> Void)?
     /// Called when the user presses LEARN on the Roto-Control with the instrument's page on it: with true as
     /// the device enters its learn mode and false as it leaves it. While it is on, give it each control the
     /// user moves (`offerInstrumentControl`). With the lock released; set it before `start()`.
@@ -1043,7 +1040,7 @@ public final class BridgeEngine: @unchecked Sendable {
     }
 
     /// Takes the instrument the app has loaded and what its knobs control, or `nil` when it was closed
-    /// or its process ended, which blanks its page on the Roto-Control. Assigning is then off.
+    /// or its process ended, which blanks its page on the Roto-Control.
     public func setInstrument(name: String?, layout: KnobLayout) {
         lock.lock()
         carryOut(roto.setInstrument(name: name, layout: layout))
@@ -1055,15 +1052,6 @@ public final class BridgeEngine: @unchecked Sendable {
     public func setInstrumentLayout(_ layout: KnobLayout, labels: [String?]) {
         lock.lock()
         carryOut(roto.setInstrumentLayout(layout, labels: labels))
-        lock.unlock()
-        publishStatusIfChanged()
-    }
-
-    /// Starts or ends assigning controls to the instrument's knobs. Meanwhile a turned knob is only chosen
-    /// (`onInstrumentKnobChosen`).
-    public func setInstrumentAssigning(_ on: Bool) {
-        lock.lock()
-        carryOut(roto.setInstrumentAssigning(on))
         lock.unlock()
         publishStatusIfChanged()
     }
@@ -1122,7 +1110,6 @@ public final class BridgeEngine: @unchecked Sendable {
         lock.unlock()
         for turn in step.turns { onInstrumentTurn?(turn) }
         if let round = step.pageRound { onInstrumentPageRound?(round) }
-        if let knob = step.chosenKnob { onInstrumentKnobChosen?(knob) }
         if let learned = step.learnedKnob { onInstrumentKnobLearned?(learned) }
         if let learning = step.learning { onInstrumentLearning?(learning) }
         publishStatusIfChanged()

@@ -87,11 +87,12 @@ public struct KnobLayout: Equatable, Sendable {
     public subscript(knob: Int) -> KnobContent { contents.indices.contains(knob) ? contents[knob] : .empty }
 
     /// The number of pages: as many as hold every knob that isn't empty, at least one, and at most four.
-    /// With `isAssigning` there is an empty one after them once they are full.
-    public func pageCount(isAssigning: Bool) -> Int {
-        let pages = max(1, (contents.count + Self.pageSize - 1) / Self.pageSize)
-        let isFull = contents.count == pages * Self.pageSize && !contents.contains(.empty)
-        return isAssigning && isFull ? min(pages + 1, Self.maximumKnobs / Self.pageSize) : pages
+    public var pageCount: Int { max(1, (contents.count + Self.pageSize - 1) / Self.pageSize) }
+
+    /// The pages and, once they are full, an empty one to choose controls for.
+    public var pageCountWithRoom: Int {
+        let isFull = contents.count == pageCount * Self.pageSize && !contents.contains(.empty)
+        return isFull ? min(pageCount + 1, Self.maximumKnobs / Self.pageSize) : pageCount
     }
 }
 

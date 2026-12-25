@@ -44,8 +44,6 @@ final class InstrumentController: ObservableObject {
     /// The instruments installed, or `nil` until they have been looked for.
     @Published private(set) var installed: [InstrumentID]?
 
-    /// Whether controls are being assigned to the Roto-Control's knobs.
-    @Published private(set) var isAssigning = false
     /// What the loaded instrument's knobs control, and the names they have.
     @Published private(set) var layout = KnobLayout()
     @Published private var labels: [String?] = []
@@ -58,11 +56,9 @@ final class InstrumentController: ObservableObject {
     private let knobStore: KnobAssignmentStore
     /// Whether the file may be written: not over one that couldn't be read or moved aside.
     private var savesKnobs = true
-    /// Whether LEARN is on at the Roto-Control, which assigns in the device's own learn mode.
-    @Published private(set) var isLearning = false
+    /// Whether LEARN is on at the Roto-Control, which gives the controls the user moves to its knobs.
+    private var isLearning = false
     private static let pageRoundKey = "instrumentPageRound"
-    /// The knob turned last while assigning.
-    @Published private(set) var chosenKnob: Int?
     private let store: InstrumentSetupStore
     private let link = EngineLink()
     private var presetName: String?
@@ -112,14 +108,10 @@ final class InstrumentController: ObservableObject {
             self?.link.engine?.setInstrumentLayout(layout, labels: labels)
         }
         player.onMoved = { [weak self] control in
-            guard let self else { return }
-            if self.isLearning {
-                // The Roto-Control says which knob takes it, or nothing if none is being learned.
-                self.link.engine?.offerInstrumentControl(control, value: self.player.value(of: control))
-                self.player.waitForMove()
-            } else if let knob = self.chosenKnob {
-                self.assign(control, to: knob)
-            }
+            guard let self, self.isLearning else { return }
+            // The Roto-Control says which knob takes it, or nothing if none is being learned.
+            self.link.engine?.offerInstrumentControl(control, value: self.player.value(of: control))
+            self.player.waitForMove()
         }
         player.onState = { [weak self] state in
             self?.setup.state = state
@@ -175,15 +167,6 @@ final class InstrumentController: ObservableObject {
                 MainActor.assumeIsolated { self?.player.setKnob(turn.knob, to: turn.value, revision: turn.revision) }
             }
         }
-        engine.onInstrumentKnobChosen = { [weak self] knob in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.isAssigning, !self.isLearning else { return }
-                    self.chosenKnob = knob
-                    self.player.waitForMove()
-                }
-            }
-        }
         engine.onInstrumentLearning = { [weak self] on in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.setLearning(on) } }
         }
@@ -205,54 +188,27 @@ final class InstrumentController: ObservableObject {
     /// Takes the engine's latest status.
     func engineChanged(_ status: BridgeStatus) {
         player.setKnobsShown(owner == .instruments && status.rotoInPluginMode)
-        // The Roto-Control forgets the chosen knob too when it leaves PLUGIN mode.
-        if !status.rotoInPluginMode {
-            setLearning(false)
-            forgetChosenKnob()
-        }
+        if !status.rotoInPluginMode { setLearning(false) }
         guard status.controllerSourceIDs != controllerSourceIDs else { return }
         controllerSourceIDs = status.controllerSourceIDs
         player.setControllerSources(controllerSourceIDs)
     }
 
     private func showOnRotoControl() {
-        forgetChosenKnob()
         guard status.phase == .loaded else { link.engine?.setInstrument(name: nil, layout: KnobLayout()); return }
         link.engine?.setInstrument(name: name, layout: layout)
         link.engine?.setInstrumentPreset(name: presetName, labels: labels)
-        if isAssigning, !isLearning { link.engine?.setInstrumentAssigning(true) }
     }
 
     // MARK: Knobs
 
-    /// Whether controls are being assigned, for a menu item.
-    var assignsKnobs: Binding<Bool> { Binding(get: { self.isAssigning }, set: { self.setAssigning($0) }) }
-
-    private func setAssigning(_ on: Bool) {
-        guard on != isAssigning, !on || status.phase == .loaded else { return }
-        isAssigning = on
-        isLearning = false
-        forgetChosenKnob()
-        player.setWatchesMoves(on)
-        link.engine?.setInstrumentAssigning(on)
-    }
-
-    /// LEARN was turned on or off at the Roto-Control. Turning it off ends assigning, however that began.
+    /// LEARN was turned on or off at the Roto-Control, or can no longer be on.
     private func setLearning(_ on: Bool) {
         guard on != isLearning, !on || status.phase == .loaded else { return }
         isLearning = on
-        if on != isAssigning {
-            isAssigning = on
-            player.setWatchesMoves(on)
-        }
-        forgetChosenKnob()
-    }
-
-    private func forgetChosenKnob() {
-        // Only on a change, since each one redraws Settings.
-        if chosenKnob != nil { chosenKnob = nil }
-        // With LEARN on, the Roto-Control knows the knob, and any control moved may be for it.
-        if isLearning { player.waitForMove() } else { player.stopWaitingForMove() }
+        player.setWatchesMoves(on)
+        // The Roto-Control knows the knob, so any control moved may be for it.
+        if on { player.waitForMove() }
     }
 
     /// What the user has assigned for the chosen instrument.
@@ -279,8 +235,7 @@ final class InstrumentController: ObservableObject {
         guard let instrument = setup.instrument else { return }
         var changed = assignments
         change(&changed)
-        // The Roto-Control drops the chosen knob with every change.
-        forgetChosenKnob()
+        if isLearning { player.waitForMove() }
         if changed != assignments {
             savedAssignments[instrument] = changed
             saveKnobs()
@@ -330,7 +285,7 @@ final class InstrumentController: ObservableObject {
         if new.phase != old.phase || new.macroCount != old.macroCount {
             if new.phase != .loaded, new.phase != .notResponding {
                 (presetName, labels) = (nil, [])
-                setAssigning(false)
+                setLearning(false)
             }
             layout = player.layout
             showOnRotoControl()
@@ -444,9 +399,6 @@ struct InstrumentMenuItems: View {
         // The makers are a second level of submenus, which Apple's HIG (Menus) advises against. Adam
         // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
         Menu("Instrument") {
-            Toggle("Assign Knobs", isOn: instruments.assignsKnobs)
-                .disabled(instruments.status.phase != .loaded || instruments.isLearning)
-            Divider()
             InstrumentChoices(instruments: instruments)
         }
         .disabled(instruments.owner == .program)
@@ -526,7 +478,6 @@ struct InstrumentsView: View {
         .onChange(of: instruments.fileProblem) { _ in fit() }
         .onChange(of: instruments.knobFileProblem) { _ in fit() }
         .onChange(of: instruments.layout) { _ in fit() }
-        .onChange(of: instruments.isAssigning) { _ in fit() }
         .onChange(of: shownKeyboards) { _ in fit() }
     }
 

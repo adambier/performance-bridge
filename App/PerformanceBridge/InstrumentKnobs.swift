@@ -17,15 +17,6 @@ struct InstrumentKnobsView: View {
             Text("Knobs")
                 .font(.headline)
             Spacer()
-            Button("Put Macros Back") { instruments.restoreMacros() }
-                .disabled(!instruments.canRestoreMacros)
-        }
-        // The menu's Instrument submenu has it too.
-        HStack {
-            // LEARN can be turned off only on the Roto-Control.
-            Toggle("Assign Knobs", isOn: instruments.assignsKnobs)
-                .disabled(instruments.isLearning)
-            Spacer()
             if pageCount > 1 {
                 Picker("Page", selection: Binding(get: { page }, set: { chosenPage = $0 })) {
                     ForEach(0..<pageCount, id: \.self) { Text("\($0 + 1)").tag($0) }
@@ -33,15 +24,13 @@ struct InstrumentKnobsView: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
             }
+            Button("Put Macros Back") { instruments.restoreMacros() }
+                .disabled(!instruments.canRestoreMacros)
         }
-        if instruments.isAssigning {
-            Text(instruments.isLearning
-                ? "Turn a knob on the Roto-Control, then move the control for it in the instrument’s window. Repeat for other knobs. Press LEARN to finish."
-                : "With the Roto-Control in PLUGIN mode, turn a knob, then move the control for it in the instrument’s window. Repeat for other knobs.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        Text("In PLUGIN mode, press LEARN on the Roto-Control, turn a knob, and move the control for it in the instrument’s window. Repeat for other knobs, then press LEARN again. You can also choose controls here.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         rows
         if hasMissing {
             Text("\(instruments.name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them or clear them.")
@@ -52,7 +41,7 @@ struct InstrumentKnobsView: View {
     }
 
     /// The pages in use and, once those are full, an empty one to choose controls for.
-    private var pageCount: Int { instruments.layout.pageCount(isAssigning: true) }
+    private var pageCount: Int { instruments.layout.pageCountWithRoom }
 
     /// The page that shows: the last one if the chosen one has gone.
     private var page: Int { min(chosenPage, pageCount - 1) }
@@ -122,7 +111,6 @@ private struct KnobRow: View {
     }
 
     private var control: String {
-        if instruments.chosenKnob == knob { return "Learning…" }
         switch instruments.layout[knob] {
         case .empty: return "None"
         case .macro(let macro): return "Macro \(macro + 1)"

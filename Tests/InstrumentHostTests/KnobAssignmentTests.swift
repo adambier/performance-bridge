@@ -49,7 +49,7 @@ final class KnobAssignmentTests: XCTestCase {
 
     func testPagesAreAddedOnlyWhenFull() {
         func pages(_ contents: [KnobContent]) -> [Int] {
-            [false, true].map { KnobLayout(contents).pageCount(isAssigning: $0) }
+            [KnobLayout(contents).pageCount, KnobLayout(contents).pageCountWithRoom]
         }
         XCTAssertEqual(pages([]), [1, 1])
         XCTAssertEqual(pages(KnobLayout.macros(7).contents), [1, 1])

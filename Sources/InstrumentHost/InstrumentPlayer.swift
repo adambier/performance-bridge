@@ -616,7 +616,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                                   controls: pluginNames.controls)
     }
 
-    /// Watches which control the user takes hold of in the window, while knobs are being assigned.
+    /// Watches which control the user takes hold of in the window, while the Roto-Control is learning.
     public func setWatchesMoves(_ on: Bool) {
         stopWatchingMoves()
         guard on, let tree = unit?.auAudioUnit.parameterTree else { return }
@@ -650,9 +650,6 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         takeChanges()
         detector.start(now: Self.now())
     }
-
-    /// Waits no longer.
-    public func stopWaitingForMove() { detector.stop() }
 
     // MARK: The state and the preset
 

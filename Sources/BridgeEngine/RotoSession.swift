@@ -33,8 +33,6 @@ struct RotoSessionStep {
     var core = CoreOutput()
     /// Knobs of the app's own instrument that the user turned to move what they control, in order.
     var turns: [KnobTurn] = []
-    /// The knob the user chose last, while assigning, for the next control.
-    var chosenKnob: Int?
     /// Whether the device has entered its own learn mode on the instrument's page, or left it.
     var learning: Bool?
     /// The knob that took the control offered in learn mode.
@@ -235,9 +233,6 @@ struct RotoSession {
         fromInstrument(page.setLayout(layout, labels: labels))
     }
 
-    /// Starts or ends assigning controls to the knobs.
-    mutating func setInstrumentAssigning(_ on: Bool) -> RotoSessionStep { fromInstrument(page.setAssigning(on)) }
-
     /// Offers a control to the knob the device is learning (`MacroPageDriver.offer`).
     mutating func offerInstrumentControl(_ control: PluginControl, value: Double) -> RotoSessionStep {
         fromInstrument(page.offer(control, value: value))
@@ -294,7 +289,6 @@ struct RotoSession {
             let answer = page.fromDevice(input, now: now)
             for message in answer.messages { sendFromInstrument(message, into: &step) }
             if let turn = answer.turn { step.turns.append(turn) }
-            if let knob = answer.chosen { step.chosenKnob = knob }
             if let learning = answer.learning { step.learning = learning }
             if let learned = answer.learned { step.learnedKnob = learned }
             // The rest of PLUGIN mode's messages, and the transport switches, get the driver's own

@@ -363,23 +363,6 @@ final class RotoSessionTests: XCTestCase {
         }
     }
 
-    func testAKnobTurnedWhileAssigningIsChosenAndMovesNothing() {
-        var rig = Rig(owner: .instruments)
-        rig.loadInstrument()
-        rig.fromDevice(Rig.pluginMode)
-        rig.clear()
-        rig.take(rig.session.setInstrumentAssigning(true))
-        XCTAssertEqual(rig.device, RotoOutgoing.currentTrackName("Assign Knobs").bytes)
-        // The device asks for all eight knobs, the empty ones too (docs/ROTO-CONTROL.md, test 23).
-        rig.fromDevice([0xF0, 0x00, 0x22, 0x03, 0x02, 0x0B, 0x0B, 0, 6, 1, 2, 3, 4, 5, 6, 0, 5, 1, 0xF7])
-        let step = rig.session.fromDevice([0xBF, 17, 0x40, 0xBF, 49, 0x00], hub: &rig.hub, now: rig.now)
-        XCTAssertEqual(step.chosenKnob, 5)
-        XCTAssertEqual(step.turns, [])
-        XCTAssertEqual(step.toDevice, RotoOutgoing.learnParameter(.macro(6, name: "Learning...", position: 0x2000)).bytes
-            + RotoOutgoing.showValue(.knob, control: 5, text: "Learning...").bytes
-            + RotoOutgoing.currentTrackName("Knob 6: move").bytes)
-    }
-
     func testLearnOnTheDeviceAssignsAKnob() {
         var rig = Rig(owner: .instruments)
         rig.loadInstrument()

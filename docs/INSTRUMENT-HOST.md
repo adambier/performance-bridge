@@ -343,18 +343,17 @@ same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs 
 
 Any knob can be given a control of the loaded instrument, with a name of the user's choosing.
 
-1. Choose Assign Knobs in the menu's Instrument submenu, or check it in Settings, Instruments, under Knobs. The bottom line of the Roto-Control's MENU window then
-   says "Assign Knobs".
-2. Turn the knob to assign. Its own screen says "Learning...", and the MENU window's line "Knob 6: move". The knob moves
-   nothing meanwhile.
-3. Move the control in the instrument's window. The knob takes its name and goes to its position.
-4. Repeat for other knobs. Choose Assign Knobs again, or uncheck it, to finish.
+1. With the Roto-Control in PLUGIN mode, press LEARN. The device shows its own learn screens.
+2. Turn the knob to assign, and move the control in the instrument's window. The knob's screen takes the control's name.
+3. Repeat for other knobs.
+4. Press LEARN again to finish. The other names come back, and each new knob goes to its control's position.
 
-LEARN on the Roto-Control does the same in PLUGIN mode: press it, turn a knob, move a control, repeat, and press LEARN again to
-finish. The device then shows its own learn screens, and Assign Knobs is checked and dimmed until LEARN is off.
-
-In Settings, Instruments, the Knobs list shows a page of eight knobs at a time. There a control can be chosen from a searchable list, renamed, or
+In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on LEARN. There a control can be chosen from a searchable list, renamed, or
 cleared, and Put Macros Back clears what is assigned over a macro.
+
+The app had an assigning mode of its own as well, Assign Knobs, with "Learning..." on the knob's screen. It was removed on
+2026-12-25: two ways to do one thing, which looked different on the device, were confusing next to a list that can always be
+changed (Adam).
 
 **The rules.**
 
@@ -366,8 +365,8 @@ cleared, and Put Macros Back clears what is assigned over a macro.
   restored. Both must match. Where they don't, the knob is blank and the list says "not found", so that another
   control is never moved.
 - The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
-- There are up to four pages of eight. Another page comes only when the ones before are full, and an empty one shows only
-  while assigning.
+- There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
+  one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
 - A knob with a new control goes to the control's value. Its turns count only once it has been there, and a
   value or turn from before the change is dropped, so the control doesn't jump.
 
@@ -379,13 +378,14 @@ app lists its page under one of its own.
 - After a knob was learned, the device asked for that knob alone under that hash. So the app lists the page under a new hash once
   LEARN is off. The number in the hash is kept in the app's preferences (`instrumentPageRound`). If it is lost, the app
   recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
-- The assignment itself is the app's, as with Assign Knobs.
+- The assignment itself is the app's.
 - Not known: how many old hashes the device has room for. LEARN with an instrument of more than one page has not been
   tried. A stand-in with three pages had LEARN go off by itself (`docs/ROTO-CONTROL.md`, test 22).
 
 **First use on the devices (2026-12-25).** Knobs 6 and 5 took "Env Amp Sustain" and "Wavetable 1 PM Amount", moved by hand in
-Pigments' window, and knob 5's screen said "Learning..." before that (Adam's report and the log). Knob 6's assignment was there
-again after the app was quit and reopened.
+Pigments' window, with the mode since removed (Adam's report and the log). Knob 6's assignment was there
+again after the app was quit and reopened. With LEARN, knob 7 then took "Sample 1 Grain Size", and the names came back when LEARN was
+pressed again (Adam's report and the log of build 756).
 
 **How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
 observer (touch, value, and release), and Audio Unit events.[^assign]
