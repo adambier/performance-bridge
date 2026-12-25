@@ -6,9 +6,11 @@ import SwiftUI
 import InstrumentHost
 #endif
 
-/// One row for each knob, a page after another. Changes take effect at once.
+/// One row for each knob of a page, all of them in view, and a choice of page once there is more than one.
+/// Changes take effect at once.
 struct InstrumentKnobsView: View {
     @ObservedObject var instruments: InstrumentController
+    @State private var chosenPage = 0
 
     var body: some View {
         HStack {
@@ -18,9 +20,25 @@ struct InstrumentKnobsView: View {
             Button("Put Macros Back") { instruments.restoreMacros() }
                 .disabled(!instruments.canRestoreMacros)
         }
-        // Of one height, so that the window stays on a small screen.
-        ScrollView { rows.padding(.trailing, 14) }
-            .frame(height: 180)
+        // The menu's Instrument submenu has it too.
+        HStack {
+            Toggle("Assign Knobs", isOn: instruments.assignsKnobs)
+            Spacer()
+            if pageCount > 1 {
+                Picker("Page", selection: Binding(get: { page }, set: { chosenPage = $0 })) {
+                    ForEach(0..<pageCount, id: \.self) { Text("\($0 + 1)").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+        }
+        if instruments.isAssigning {
+            Text("With the Roto-Control in PLUGIN mode, turn a knob, then move the control for it in the instrument’s window. Repeat for other knobs.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        rows
         if hasMissing {
             Text("\(instruments.name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them or clear them.")
                 .font(.callout)
@@ -32,12 +50,15 @@ struct InstrumentKnobsView: View {
     /// The pages in use and, once those are full, an empty one to choose controls for.
     private var pageCount: Int { instruments.layout.pageCount(isAssigning: true) }
 
+    /// The page that shows: the last one if the chosen one has gone.
+    private var page: Int { min(chosenPage, pageCount - 1) }
+
     private var hasMissing: Bool {
         instruments.layout.contents.contains { if case .missing = $0 { return true } else { return false } }
     }
 
     private var rows: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
             GridRow {
                 Text("Knob")
                 Text("Control")
@@ -46,15 +67,9 @@ struct InstrumentKnobsView: View {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
-            ForEach(0..<pageCount, id: \.self) { page in
-                if pageCount > 1 {
-                    Text("Page \(page + 1)")
-                        .font(.callout.weight(.semibold))
-                        .gridCellColumns(4)
-                }
-                ForEach(0..<KnobLayout.pageSize, id: \.self) { knob in
-                    KnobRow(instruments: instruments, knob: page * KnobLayout.pageSize + knob)
-                }
+            // By the knob's own number, so that another page's rows start fresh.
+            ForEach(page * KnobLayout.pageSize..<(page + 1) * KnobLayout.pageSize, id: \.self) { knob in
+                KnobRow(instruments: instruments, knob: knob)
             }
         }
     }
@@ -77,7 +92,7 @@ private struct KnobRow: View {
                 Text(control)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(width: 170, alignment: .leading)
+                    .frame(width: 160, alignment: .leading)
             }
             .help(control)
             .accessibilityLabel("Control for knob \(spokenNumber)")
@@ -91,6 +106,7 @@ private struct KnobRow: View {
             name
                 .frame(width: 130, alignment: .leading)
             Button("Clear") { instruments.clear(knob) }
+                .fixedSize()
                 .disabled(instruments.assignments[knob] == nil)
                 .accessibilityLabel("Clear knob \(spokenNumber)")
         }

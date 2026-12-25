@@ -486,6 +486,7 @@ struct InstrumentsView: View {
         .onChange(of: instruments.fileProblem) { _ in fit() }
         .onChange(of: instruments.knobFileProblem) { _ in fit() }
         .onChange(of: instruments.layout) { _ in fit() }
+        .onChange(of: instruments.isAssigning) { _ in fit() }
         .onChange(of: shownKeyboards) { _ in fit() }
     }
 
@@ -630,7 +631,8 @@ struct InstrumentsView: View {
         if shownKeyboards.isEmpty {
             note("No MIDI input is connected.")
         } else {
-            VStack(alignment: .leading, spacing: 6) {
+            // In two columns, so that the window stays on a small screen.
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], alignment: .leading, spacing: 6) {
                 ForEach(shownKeyboards, id: \.uniqueID) { keyboard in
                     Toggle(keyboard.name, isOn: Binding(
                         get: { !instruments.setup.excludes(keyboard) },

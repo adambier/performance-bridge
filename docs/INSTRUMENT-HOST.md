@@ -343,13 +343,13 @@ same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs 
 
 Any knob can be given a control of the loaded instrument, with a name of the user's choosing.
 
-1. Choose Assign Knobs in the menu's Instrument submenu. The bottom line of the Roto-Control's MENU window then
+1. Choose Assign Knobs in the menu's Instrument submenu, or check it in Settings, Instruments, under Knobs. The bottom line of the Roto-Control's MENU window then
    says "Assign Knobs".
 2. Turn the knob to assign. The line says "Knob 6: move". The knob moves nothing meanwhile.
 3. Move the control in the instrument's window. The knob takes its name and goes to its position.
-4. Repeat for other knobs. Choose Assign Knobs again to finish.
+4. Repeat for other knobs. Choose Assign Knobs again, or uncheck it, to finish.
 
-In Settings, Instruments, the Knobs list shows every knob. There a control can be chosen from a searchable list, renamed, or
+In Settings, Instruments, the Knobs list shows a page of eight knobs at a time. There a control can be chosen from a searchable list, renamed, or
 cleared, and Put Macros Back clears what is assigned over a macro.
 
 **The rules.**
