@@ -169,7 +169,9 @@ struct RotoSession {
 
     /// Gives PLUGIN mode to the app's own instrument or to the program on the virtual port, at once,
     /// whatever the device is showing. The owner before is told nothing, as a program never is when the
-    /// device leaves PLUGIN mode; what it sends from then on reaches the device no more.
+    /// device leaves PLUGIN mode; what it sends from then on reaches the device no more. A session without
+    /// a relay (the app never makes one with an instrument) doesn't know the device's mode here, so the
+    /// instrument's page waits for the device to say it.
     mutating func setPluginModeOwner(_ owner: RotoPluginModeOwner, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
         guard owner != pluginModeOwner else { return step }
@@ -311,7 +313,7 @@ struct RotoSession {
                 step.toDevice += decision.bytes
             case .forLocal:
                 // The page is told at once, before the driver draws MIX mode.
-                if pluginModeOwner == .instruments, instrumentRelay.knobMode == .mix { page.leavePluginMode() }
+                if pluginModeOwner == .instruments, page.isInPluginMode, instrumentRelay.knobMode == .mix { page.leavePluginMode() }
                 toDriver(decision.bytes, hub: &hub, now: now, into: &step)
             case .dropped:
                 break

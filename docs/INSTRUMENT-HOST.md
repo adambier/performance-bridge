@@ -13,6 +13,10 @@ statement about what macOS or a plugin does carries one: a prototype's runs,[^pr
 library's checks.[^check] Each was seen with the versions named there and may differ in others.
 Inferences are called inferences.
 
+**Not yet run on a Mac (2026-12-24).** The changes from the review of this stage: restoring the state away from the main
+thread, waiting for an answer before the audio starts again, letting go of notes, leaving a stuck instrument as it is, and
+taking a knob's turns only once the device has asked for the knob.
+
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
 back late (section 3) have been checked with `sbdev instrument`, not on the devices.
@@ -36,12 +40,13 @@ an Instruments tab. Every setting there takes effect at once:
   shows its window, or loads it when it isn't loaded.
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
-  turned on. Both worked as expected in the app, except that turning hosting on was not tried (build 736,
-  Adam's report).
+  turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
+  Adam's report). Turning hosting on was not tried.
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
 - **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
   still counts as running. The instrument stays loaded as it is.
-- **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. The
+- **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. When one that has
+  played is turned off or goes away, the app lets go of the pedal and of all notes, also those held on another keyboard. The
   Roto-Control's ports, the app's own port, and the port of the hardware controller in use are never
   offered.
 
@@ -64,7 +69,8 @@ The pure parts are tested on every platform. The rest is a placeholder outside m
 **PLUGIN mode's two owners.** The app's instrument sits behind a `RotoRelay` of its own, so the rules
 that decide what a program on the port may send to the device decide it for the instrument too.
 `RotoSession` tells its page of every change of mode directly. What a program on the port is sent is
-unchanged from `docs/ROTO-CONTROL.md`, test 21, whose tests still pass. After a change of owner, the
+unchanged from before there was an instrument: 3,000 random sessions gave the same bytes with this code and with the code
+before it (2026-12-24). It has not been run with Bitwig Studio since `docs/ROTO-CONTROL.md`, test 21. After a change of owner, the
 new one is told of the mode the device is in, as if the device had said it again.
 
 ## 3. What it relies on
@@ -99,9 +105,10 @@ new one is told of the mode the device is in, as if the device had said it again
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
   early only where the state holds the preset's name and labels, and otherwise only for the name.
-- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has twice been observed not to answer when asked for its
-  state after a preset change, 0.1 s and 20 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
-  from its main thread. After 10 s without an answer it says that the instrument isn't responding, and
+- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has three times been observed not to answer when asked for its
+  state after a preset change, 0.1 s, 20 s, and about 10 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
+  from its main thread. It restores a saved state there too, and it stops or restarts the audio of a loaded instrument only
+  once the instrument has answered, since the audio engine waits for it. After 10 s without an answer it says that the instrument isn't responding, and
   Load loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
   an instrument that doesn't answer before letting it go, if it knows which process that is. The next
   load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
@@ -121,10 +128,10 @@ new one is told of the mode the device is in, as if the device had said it again
   macros' names, or nothing if it doesn't recognize the state. It also says whether presets can change without
   a notice. There are two, for Arturia's instruments and for Airteq. An instrument that gives its names to
   a host needs none.
-- **A preset change without a notice.** In one run Airteq, loaded with a saved state, sent no notice for any of
+- **A preset change without a notice.** In two runs Airteq, loaded with a saved state, sent no notice for any of
   its preset changes. In two runs in which it was loaded without one, it did.[^airteq] Whether the saved state makes the
   difference is not known. So while Airteq's window is open, the app looks at its state once a second.
-  Each reading has been observed to take 2 to 10 ms. The names on the Roto-Control then kept up with the presets,
+  Each reading has been observed to take 1.8 to 10.2 ms. The names on the Roto-Control then kept up with the presets,
   also with a chord held (build 738, Adam's report).
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
@@ -212,7 +219,7 @@ Pigments' window.[^longer]
 | Buffer | Time | Preset changes | Overloads |
 |---|---|---|---|
 | 64 samples | 16 minutes | 36 | 1 |
-| 128 samples | 5 minutes | 10 | 0 |
+| 128 samples | First 5 minutes | 10 | 0 |
 
 The one overload came at 15:08:48, 58.6 s after the audio started and 0.4 s after the last of 11 preset
 changes made within 1.5 s. The longest cycle took 3.7 ms of the 1.3 ms it had. The next 15 minutes at 64 samples had
@@ -240,11 +247,15 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
+- whether the Roto-Control ever reports a knob's travel in PLUGIN mode when its motor moves it, as it has been observed to in MIX
+  mode. In a recording of its port on 2026-12-24, no knob report came within 1 s of any of the 25 times that it
+  asked for its knobs and the app gave their positions;
+- whether an instrument with an audio format that the engine refuses can end the app;
 - MPE;
 - letting the user assign a plugin's controls to the knobs and name them, remembered for each plugin. That
   would serve instruments whose macros aren't recognized;
 - looking for missed preset changes in every instrument, by asking only for the preset's name;
-- why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
+- why Ctrl-E 1.1.5 has been observed to stop answering after a preset change, and whether it does so without being asked for its state;
 - the second page of an instrument with 9 to 15 macros;
 - for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
   the settings and should be apart from them (Adam, 2026-12-23);
@@ -262,13 +273,13 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 The app gives the instrument no tempo yet.
 
 [^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
-    2.1.5, Acid V 1.1.5, Kontrast 1.17.0, and Mariana 1.2.0. Counted by a script over the seven logs. What
+    2.1.5, Acid V 1.1.5, Kontrast 1.17.0, Mariana 1.2.0, Phase Plant 2.4.6, and Ctrl-E 1.1.5. Counted by a script over the seven logs. What
     was seen on the devices is Adam's report.
 [^overloads]: Counted by a script over the ten logs of builds 715 to 730 of the app, 2026-12-23. The last
     log overlaps the start of the overnight check by a few minutes. It has no overloads.
 [^longer]: Build 734 of the app, on macOS 27.2.1, with Pigments 7.0.1 and a Digiface AES at 48,000 Hz. Counted by
-    a script over its log: 720,995 cycles at 64 samples, and at 128 samples no overload reported in the 5 minutes
-    of playing, or in the 3 minutes after.
+    a script over its log: 720,995 cycles at 64 samples, and 1,203,618 at 128 samples (53.5 minutes, much of it
+    without playing, with 13 preset changes in all) and no overload.
 [^keylab]: The same run. `sbdev midi` recorded each of the KeyLab 61 mk3's ports, and a script counted the
     messages. The DAW program was recorded separately, later in the same run. The program used before it
     was not noted.
@@ -298,7 +309,7 @@ The app gives the instrument no tempo yet.
     1.3.4 and Ctrl-E 1.1.5 as they open. Ctrl-E's names after a preset change are from the log of build 728 of
     the app, the same day, in which it also answered for its state after each of three notices.
 [^hang]: Builds 723 and 725 of the app, 2026-12-23, on macOS 27.2.1. With 723 the app froze. With 725, which
-    asks away from the main thread, it went on and said that Ctrl-E wasn't responding. Samples of the
+    asks away from the main thread, it went on and said that Ctrl-E wasn't responding, and once more later in the same run. Samples of the
     plugin's process showed the same picture both times: its main thread waiting inside Ctrl-E, and the
     request for the state waiting inside UVI Player, which Ctrl-E had loaded. That the two wait for each
     other, and that the request sets it off, are inferences. Also checked with

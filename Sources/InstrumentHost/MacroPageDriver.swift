@@ -73,9 +73,8 @@ public struct MacroPageDriver: Sendable {
     private var lastTurn: [TimeInterval?] = []
     private var lastText: [TimeInterval?] = []
     private var shownText: [String?] = []
-    /// The macros whose knobs the device hasn't asked for since the user changed the page: such a knob
-    /// may still stand where the page before had it.
-    private var awaited: Set<Int> = []
+    /// Whether the user has a hand on each knob, as far as the device says.
+    private var isTouched: [Bool] = []
 
     /// Makes a driver with no instrument.
     public init() {}
@@ -141,14 +140,15 @@ public struct MacroPageDriver: Sendable {
     /// 20 ms or so in PLUGIN mode: a value held back while its knob is turned is sent by a later call.
     public mutating func setValues(_ values: [Double], texts: [String], now: TimeInterval) -> [MacroPageMessage] {
         guard values.count == macroCount, texts.count == macroCount else { return [] }
-        self.values = values
+        // An instrument may give a value that isn't a number.
+        self.values = values.map { $0.isNaN ? 0 : min(max($0, 0), 1) }
         self.texts = texts
         guard isInPluginMode else { return [] }
         var messages: [MacroPageMessage] = []
         for macro in shown {
             let knob = macro - shown.lowerBound
-            let isHeld = lastTurn[macro].map { now - $0 < Self.holdSeconds } ?? false
-            let position = RotoFeedback.position(values[macro])
+            let isHeld = isTouched[macro] || lastTurn[macro].map { now - $0 < Self.holdSeconds } ?? false
+            let position = RotoFeedback.position(self.values[macro])
             if !isHeld, let stands = knobPosition[macro], abs(stands - position) > 1 {
                 messages.append(.knob(knob, position: position))
                 knobPosition[macro] = position
@@ -189,7 +189,6 @@ public struct MacroPageDriver: Sendable {
             // The device then asks for its eight knobs again, with the same numbers on every page.
             pageIndex = min(max(index, 0), pageCount - 1)
             forgetKnobs()
-            awaited = Set(shown)
             return ([], nil)
         case .message(.controlMapped(let mapping)):
             let number = mapping.parameterIndex
@@ -200,18 +199,22 @@ public struct MacroPageDriver: Sendable {
                 return (pageIndex > 0 ? [.message(.learnParameter(.macro(number, name: "", position: 0)))] : [], nil)
             }
             let position = RotoFeedback.position(values[macro])
-            awaited.remove(macro)
             knobPosition[macro] = position
             shownText[macro] = texts[macro]
             return ([.message(.learnParameter(.macro(number, name: names[macro], position: position)))], nil)
         case .control(.knob(let knob, let position)):
             let macro = shown.lowerBound + knob
-            guard shown.contains(macro), !awaited.contains(macro) else { return ([], nil) }
+            // Until the device has asked for the knob, it stands where another mode or page left it.
+            guard shown.contains(macro), knobPosition[macro] != nil else { return ([], nil) }
             lastTurn[macro] = now
             knobPosition[macro] = position
             let value = RotoFeedback.fraction(position)
             values[macro] = value
             return ([], MacroTurn(macro: macro, value: value))
+        case .control(.touch(let knob, let touched)):
+            let macro = shown.lowerBound + knob
+            if shown.contains(macro) { isTouched[macro] = touched }
+            return ([], nil)
         default:
             return ([], nil)
         }
@@ -226,7 +229,7 @@ public struct MacroPageDriver: Sendable {
     }
 
     private mutating func forgetKnobs() {
-        awaited = []
+        isTouched = [Bool](repeating: false, count: macroCount)
         knobPosition = [Int?](repeating: nil, count: macroCount)
         lastTurn = [TimeInterval?](repeating: nil, count: macroCount)
         lastText = [TimeInterval?](repeating: nil, count: macroCount)

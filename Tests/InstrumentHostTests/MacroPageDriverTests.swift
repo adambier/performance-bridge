@@ -91,6 +91,24 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(RotoFeedback.position(.infinity), 16383)
     }
 
+    func testAKnobCountsOnlyOnceTheDeviceHasAskedForIt() {
+        var driver = MacroPageDriver()
+        _ = driver.setInstrument(name: "Synth", macroCount: 4)
+        _ = driver.enterPluginMode()
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 13388)), now: 0).turn, "where MIX mode left it")
+        _ = driver.fromDevice(mapped(1), now: 0.1)
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 9000)), now: 1).turn?.macro, 0)
+    }
+
+    func testATouchedKnobIsNotMoved() {
+        var driver = ready()
+        _ = driver.fromDevice(.control(.touch(0, touched: true)), now: 1)
+        XCTAssertEqual(driver.setValues([0.5, 0, 0, 0], texts: noTexts, now: 3), [])
+        _ = driver.fromDevice(.control(.touch(0, touched: false)), now: 4)
+        XCTAssertEqual(driver.setValues([0.5, 0, 0, 0], texts: noTexts, now: 4.1), [.knob(0, position: 8192)])
+        _ = driver.fromDevice(.control(.touch(9, touched: true)), now: 5)
+    }
+
     func testAPluginEchoDoesNotMoveTheKnob() {
         var driver = ready()
         let value = driver.fromDevice(.control(.knob(0, position: 4001)), now: 2).turn?.value ?? 0
