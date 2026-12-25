@@ -78,6 +78,19 @@ public struct InstrumentSetup: Codable, Equatable, Sendable {
     /// Makes an empty setup.
     public init() {}
 
+    /// Reads a setup. What an older version didn't write gets its default.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        instrument = try values.decodeIfPresent(InstrumentID.self, forKey: .instrument)
+        outputUID = try values.decodeIfPresent(String.self, forKey: .outputUID)
+        outputName = try values.decodeIfPresent(String.self, forKey: .outputName)
+        // Within what any device could have, since one is added to it.
+        firstOutput = min(max(try values.decodeIfPresent(Int.self, forKey: .firstOutput) ?? firstOutput, 1), 4096)
+        bufferSize = try values.decodeIfPresent(Int.self, forKey: .bufferSize) ?? bufferSize
+        excludedKeyboards = try values.decodeIfPresent([KeyboardID].self, forKey: .excludedKeyboards) ?? []
+        state = try values.decodeIfPresent(Data.self, forKey: .state)
+    }
+
     /// Whether the user has turned off a MIDI source: by its unique ID, or by its name, since a
     /// device may get a new ID on another port.
     public func excludes(_ keyboard: KeyboardID) -> Bool {

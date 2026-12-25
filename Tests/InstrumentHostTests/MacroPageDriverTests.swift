@@ -83,6 +83,14 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.setValues([1, 0, 0, 0], texts: noTexts, now: 2.3), [.knob(0, position: 16383)])
     }
 
+    func testAValueThatIsNotANumberIsTakenAsZero() {
+        var driver = ready()
+        _ = driver.setValues([.nan, .infinity, -.infinity, 0.5], texts: noTexts, now: 0)
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [.message(.learnParameter(.macro(1, name: "Macro 1", position: 0)))])
+        XCTAssertEqual(RotoFeedback.position(.nan), 0)
+        XCTAssertEqual(RotoFeedback.position(.infinity), 16383)
+    }
+
     func testAPluginEchoDoesNotMoveTheKnob() {
         var driver = ready()
         let value = driver.fromDevice(.control(.knob(0, position: 4001)), now: 2).turn?.value ?? 0

@@ -40,10 +40,12 @@ final class InstrumentPartsTests: XCTestCase {
         func number(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
         func text(_ text: String) -> [UInt8] { number(text.utf8.count) + Array(text.utf8) }
         func record(_ name: String, _ macros: [[String]]) -> [UInt8] {
-            var body = text("2026/01/01") + text(maker) + [9, 9, 9] + Array("tdtM".utf8) + number(20) + text(name)
-            body += number(1) + number(2) + text("Not") + text("These") + number(2)
-            body += Array("PrsU".utf8) + [UInt8](repeating: 0, count: 7)
-            for pair in macros { body += number(1) + number(2) + pair.flatMap(text) + number(2) + number(1) }
+            // Joined from a list: a long sum of arrays is too slow for the compiler to check.
+            var parts: [[UInt8]] = [text("2026/01/01"), text(maker), [9, 9, 9], Array("tdtM".utf8), number(20), text(name)]
+            parts += [number(1), number(2), text("Not"), text("These"), number(2)]
+            parts += [Array("PrsU".utf8), [UInt8](repeating: 0, count: 7)]
+            for pair in macros { parts += [number(1), number(2), pair.flatMap(text), number(2), number(1)] }
+            let body = Array(parts.joined())
             return Array("XFTP".utf8) + number(body.count) + body
         }
         let bytes = [UInt8](repeating: 7, count: 20) + record("Test Tone", macros) + record("Another", [["Wrong", "Wrong"]])
@@ -188,6 +190,16 @@ final class InstrumentPartsTests: XCTestCase {
             try store.save(setup)
             XCTAssertEqual(try store.load(), setup)
         }
+    }
+
+    func testASetupWithFewerFieldsGetsTheDefaults() throws {
+        let old: [String: Any] = ["outputName": "Interface", "firstOutput": Int.max]
+        let data = try PropertyListSerialization.data(fromPropertyList: old, format: .binary, options: 0)
+        let setup = try PropertyListDecoder().decode(InstrumentSetup.self, from: data)
+        XCTAssertEqual(setup.outputName, "Interface")
+        XCTAssertEqual(setup.bufferSize, InstrumentSetup().bufferSize)
+        XCTAssertEqual(setup.excludedKeyboards, [])
+        XCTAssertEqual(setup.firstOutput, 4096, "held to what a device could have")
     }
 
     func testAnUnreadableFileIsKept() throws {

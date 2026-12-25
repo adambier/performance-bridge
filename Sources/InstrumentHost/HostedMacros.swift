@@ -19,6 +19,8 @@ final class HostedMacros: @unchecked Sendable {
     private var isFast = false
     private var ticks = 0
     private var lastNames: [String]?
+    /// The values and texts last read, so that a text is asked for again only when it may have changed.
+    private var lastValues: [Double] = [], lastTexts: [String] = []
     private var readings: MacroReadings
 
     /// How many macros there are.
@@ -40,7 +42,7 @@ final class HostedMacros: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.ticks += 1
-            if self.fast || self.ticks % 12 == 1, let read = self.read() { onValues(read.values, read.texts) }
+            if self.fast || self.ticks % 12 == 1, let read = self.read(), !self.closed { onValues(read.values, read.texts) }
             if self.ticks % 25 == 1, let names = self.names(), names != self.lastNames {
                 self.lastNames = names
                 onNames(names)
@@ -54,6 +56,12 @@ final class HostedMacros: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return isFast
+    }
+
+    private var closed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isClosed
     }
 
     /// Whether the values are on the Roto-Control's knobs now and must follow at once.
@@ -92,18 +100,23 @@ final class HostedMacros: @unchecked Sendable {
     /// The values, as `MacroReadings` takes them, and the plugin's own texts for them, or `nil` if the instrument doesn't answer.
     private func read() -> (values: [Double], texts: [String])? {
         var values: [Double] = [], texts: [String] = []
+        // Now and then all the texts, since a new preset may show the same value differently.
+        let asksAll = ticks % 25 == 1 || lastTexts.count != parameters.count
         for (macro, parameter) in parameters.enumerated() {
             var value: AudioUnitParameterValue = 0
             guard AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
             let span = parameter.maxValue - parameter.minValue
-            let reported = span > 0 ? Double((value - parameter.minValue) / span) : 0
+            // A plugin may give a value or a range that isn't a number.
+            let share = Double((value - parameter.minValue) / span)
+            let reported = span > 0 && share.isFinite ? min(max(share, 0), 1) : 0
             lock.lock()
             let fraction = readings.value(macro, reported: reported)
             lock.unlock()
             if fraction != reported { value = parameter.minValue + AUValue(fraction) * span }
             values.append(fraction)
-            texts.append(parameter.string(fromValue: &value))
+            texts.append(asksAll || fraction != lastValues[macro] ? parameter.string(fromValue: &value) : lastTexts[macro])
         }
+        (lastValues, lastTexts) = (values, texts)
         return (values, texts)
     }
 

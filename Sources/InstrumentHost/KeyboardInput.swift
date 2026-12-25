@@ -80,7 +80,9 @@ final class KeyboardInput: @unchecked Sendable {
     private func connect() {
         guard port != 0 else { return }
         let sources = Self.sources()
-        connected.formIntersection(sources.map(\.ref))
+        let gone = connected.subtracting(sources.map(\.ref))
+        connected.subtract(gone)
+        gone.forEach(releaseNotes)
         for (source, id) in sources {
             let wanted = plays(id)
             guard wanted != connected.contains(source) else { continue }
@@ -97,7 +99,21 @@ final class KeyboardInput: @unchecked Sendable {
             } else {
                 MIDIPortDisconnectSource(port, source)
                 connected.remove(source)
+                releaseNotes(of: source)
                 log("MIDI: no longer playing from \"\(id.name)\"")
+            }
+        }
+    }
+
+    /// Lets go of the pedal and of every note once a source that has played has gone, since its own note
+    /// offs won't come. That ends notes held on another keyboard too.
+    private func releaseNotes(of source: MIDIEndpointRef) {
+        guard let memory = counts[source]?.counts, memory.pointee.byKind.1 > 0 else { return }
+        gate.lock.lock()
+        defer { gate.lock.unlock() }
+        for channel in UInt8(0)..<16 {
+            for message: [UInt8] in [[0xB0 | channel, 64, 0], [0xB0 | channel, 123, 0]] {
+                message.withUnsafeBufferPointer { if let start = $0.baseAddress { gate.send?(start, 3) } }
             }
         }
     }

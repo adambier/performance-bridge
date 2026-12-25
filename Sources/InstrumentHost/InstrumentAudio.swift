@@ -68,6 +68,8 @@ final class InstrumentAudio {
     private var isStopped = false
     /// The device's sample rate when it started.
     let sampleRate: Double
+    /// Whether the device took the buffer size asked for. Otherwise it plays with its own.
+    private(set) var hasBufferSize = true
 
     /// Starts playing. `onConfigurationChange` is called when macOS has stopped the audio because the
     /// device's settings changed. `volume` is 0 for a silent check.
@@ -82,6 +84,11 @@ final class InstrumentAudio {
               let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2), let output = engine.outputNode.audioUnit else {
             throw InstrumentAudioError(text: "“\(device.name)” gave no sample rate.")
         }
+        // Before the instrument is touched, since a missing output is looked for again every 2 s.
+        guard firstOutput == 1 || (firstOutput > 1 && firstOutput < device.channels) else {
+            throw InstrumentAudioError(text: "“\(device.name)” has no outputs \(firstOutput) and \(firstOutput + 1).")
+        }
+        guard instrument.auAudioUnit.outputBusses.count > 0 else { throw InstrumentAudioError(text: "The instrument has no audio output.") }
         sampleRate = rate
         counts = .allocate(capacity: 1)
         counts.initialize(to: RenderCounts())
@@ -95,16 +102,12 @@ final class InstrumentAudio {
                                                 UInt32(MemoryLayout<AudioObjectID>.size)), "“\(device.name)” can’t be used")
             var address = AudioHardware.address(kAudioDevicePropertyBufferFrameSize)
             var frames = UInt32(min(max(bufferSize, device.bufferRange.lowerBound), device.bufferRange.upperBound))
-            try Self.check(AudioObjectSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &frames),
-                           "“\(device.name)” didn’t accept the buffer size")
+            hasBufferSize = AudioObjectSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &frames) == noErr
             engine.attach(instrument)
             engine.connect(instrument, to: engine.mainMixerNode, format: format)
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
             engine.mainMixerNode.outputVolume = volume
             if firstOutput > 1 {
-                guard firstOutput < device.channels else {
-                    throw InstrumentAudioError(text: "“\(device.name)” has no outputs \(firstOutput) and \(firstOutput + 1).")
-                }
                 var map = [Int32](repeating: -1, count: device.channels)
                 map[firstOutput - 1] = 0
                 map[firstOutput] = 1
@@ -153,6 +156,14 @@ final class InstrumentAudio {
         return "\(now.overloads) overloads, \(now.late) late cycles, \(now.gaps) gaps in \(now.cycles) cycles of \(now.frames) samples; "
             + "average \(milliseconds(Double(now.totalTicks) / Double(max(now.cycles, 1)))), longest \(milliseconds(Double(now.longestTicks)))"
             + " of \(milliseconds(Double(now.frames) * now.ticksPerSample))"
+    }
+
+    /// Makes no more sound and listens for nothing, without touching the instrument: for one that doesn't
+    /// answer. The engine stays as it is.
+    func silence() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        engine.mainMixerNode.outputVolume = 0
     }
 
     /// Stops the sound and lets the instrument go. Safe to call twice.
