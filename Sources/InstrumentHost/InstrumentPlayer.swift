@@ -70,11 +70,17 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var endCause: String?
     /// Whether its state holds a preset with a name and labels, as Arturia's instruments' does.
     private var stateHasPreset = false
+    /// Whether a preset change may come without a notice, as Airteq's has been observed to, so that the state
+    /// is looked at while the window is open.
+    private var looksForPresets = false
+    private var lastLook = 0.0
     private var abandonsUnit = false
     /// When a stuck instrument's process was last ended.
     private var stuckEnded: Double?
     /// Instruments that don't answer and whose process isn't known: letting one go could make the app wait.
     private static var abandoned: [AVAudioUnit] = []
+    /// How often the state is looked at for a preset that came without a notice.
+    private static let lookSeconds = 1.0
     /// How long an instrument may take to answer before the user is told.
     private static let answerSeconds = 10.0
     /// How long after ending a stuck process a load that fails is tried again.
@@ -276,7 +282,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         statePreset = nil
         shownPreset = nil
         stateQueue = DispatchQueue(label: "Performance Bridge instrument state", qos: .userInitiated)
-        (askedAt, waiting, endCause, stateHasPreset, abandonsUnit) = (nil, nil, nil, false, false)
+        (askedAt, waiting, endCause, stateHasPreset, looksForPresets, abandonsUnit) = (nil, nil, nil, false, false, false)
         status = InstrumentStatus()
     }
 
@@ -437,6 +443,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             status.phase = .notResponding
         }
         if schedule.isDue(now: now, lastPlayed: keyboards?.lastNote) { read(Reading(cause: "settled", saves: true)) }
+        if looksForPresets, askedAt == nil, now - lastLook >= Self.lookSeconds, window?.isVisible == true {
+            lastLook = now
+            read(Reading(cause: "a preset without a notice", isLook: true))
+        }
     }
 
     // MARK: Macros
@@ -511,6 +521,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         var notice: Double?
         /// Whether the preset's name is enough, without the state.
         var isNameOnly = false
+        /// Whether this only looks for a new preset, and so says nothing where there is none.
+        var isLook = false
     }
 
     private struct Answer: @unchecked Sendable {
@@ -528,6 +540,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             var next = reading
             next.saves = reading.saves || waiting?.saves ?? false
             next.isNameOnly = reading.isNameOnly && waiting?.isNameOnly ?? true
+            next.isLook = false
             waiting = next
             return
         }
@@ -574,6 +587,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         guard let state = answer.state else { return log("state (\(reading.cause)): none given") }
         let preset = InstrumentStatePreset(state: state)
         stateHasPreset = preset != nil
+        looksForPresets = preset != nil && state["jucePluginState"] != nil
+        if reading.isLook {
+            guard let preset, preset != statePreset else { return }
+            schedule.changed(now: Self.now())
+        }
         statePreset = preset ?? InstrumentStatePreset(name: answer.presetName, macroLabels: [])
         showPreset(cause: reading.cause, notice: reading.notice)
         guard reading.saves else { return log("state read in \(took) (\(reading.cause))") }

@@ -116,6 +116,10 @@ new one is told of the mode the device is in, as if the device had said it again
   hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
   app reads them there (`AirteqState`). What it reads matched for five presets.[^airteq] If the state
   doesn't fit what was seen, the knobs keep "Macro 1" and "Macro 2".
+- **A preset change without a notice.** In one run Airteq, loaded with a saved state, sent no notice for any of
+  its preset changes. In two runs in which it was loaded without one, it did.[^airteq] Whether the saved state makes the
+  difference is not known. So while Airteq's window is open, the app looks at its state once a second.
+  Each reading has been observed to take 2 to 10 ms.
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
 - **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
@@ -261,7 +265,8 @@ The app gives the instrument no tempo yet.
     was not noted.
 [^airteq]: Airteq 1.0.2 in build 736 of the app, 2026-12-24, on macOS 27.2.1. Adam read the names in Airteq's window for
     three of the presets. For the other two, the starting preset's own description says that its macro 1 is
-    linked to Air, and the last has the same names as the one before it.
+    linked to Air, and the last has the same names as the one before it. The notices are from the logs of
+    builds 730, 736 (loaded without a saved state), and 737 (loaded with one).
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
