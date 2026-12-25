@@ -2,45 +2,64 @@
 import AVFoundation
 import Foundation
 
-/// A loaded instrument's macros, as fractions of their range, read on a queue of their own.
+/// The parameters of a loaded instrument that are on the knobs (its macros and the controls the user has
+/// assigned), as fractions of their range, read on a queue of their own.
 ///
 /// How they are read and set rests on what Pigments 7.0.1 has been observed to do
 /// (docs/INSTRUMENT-HOST.md): it takes a value sent through the schedule block and keeps its old one
 /// when `AUParameter.value` alone is set; and `AudioUnitGetParameter` follows a preset change, where
 /// `AUParameter.value` and `AUParameter`'s names keep what they first had.
-final class HostedMacros: @unchecked Sendable {
+final class HostedKnobs: @unchecked Sendable {
     private let unit: AudioUnit
-    private let parameters: [AUParameter]
+    private let macros: [AUParameter]
     private let schedule: AUScheduleParameterBlock
-    private let queue = DispatchQueue(label: "Performance Bridge macros", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "Performance Bridge knobs", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
     private var isClosed = false
     private var isFast = false
     private var ticks = 0
-    private var lastNames: [String]?
-    private var readings: MacroReadings
+    private var lastNames: Names?
+    /// What each knob controls, `nil` for nothing, with its readings; both under the lock.
+    private var parameters: [AUParameter?] = []
+    private var readings = MacroReadings(count: 0)
+    private var revision = 0
 
-    /// How many macros there are.
-    var count: Int { parameters.count }
+    /// The names the plugin gives a host now.
+    struct Names: Equatable, Sendable {
+        /// Every macro's, also of one whose knob has something else.
+        var macros: [String]
+        /// The assigned controls', by number.
+        var controls: [UInt64: String]
+    }
 
-    init(unit: AudioUnit, parameters: [AUParameter], schedule: @escaping AUScheduleParameterBlock) {
+    init(unit: AudioUnit, macros: [AUParameter], schedule: @escaping AUScheduleParameterBlock) {
         self.unit = unit
-        self.parameters = parameters
+        self.macros = macros
         self.schedule = schedule
-        readings = MacroReadings(count: parameters.count)
+    }
+
+    /// Takes what each knob controls, `nil` for nothing, as of `revision` (`KnobLayout.revision`).
+    func setParameters(_ new: [AUParameter?], revision: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        readings = readings.rearranged(new.map { parameter in
+            parameter.flatMap { wanted in parameters.firstIndex { $0?.address == wanted.address } }
+        })
+        parameters = new
+        self.revision = revision
     }
 
     /// Starts reading: values and texts every 20 ms while `setFast(true)`, and otherwise four times a
     /// second; the plugin's names twice a second, reported when they change. Both closures are
-    /// called on the macros' own queue.
-    func start(onValues: @escaping @Sendable ([Double], [String]) -> Void, onNames: @escaping @Sendable ([String]) -> Void) {
+    /// called on the knobs' own queue. The values come with the revision they belong to.
+    func start(onValues: @escaping @Sendable ([Double], [String], Int) -> Void, onNames: @escaping @Sendable (Names) -> Void) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.ticks += 1
-            if self.fast || self.ticks % 12 == 1, let read = self.read() { onValues(read.values, read.texts) }
+            if self.fast || self.ticks % 12 == 1, let read = self.read() { onValues(read.values, read.texts, read.revision) }
             if self.ticks % 25 == 1, let names = self.names(), names != self.lastNames {
                 self.lastNames = names
                 onNames(names)
@@ -63,15 +82,18 @@ final class HostedMacros: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Sets a macro; from any thread. Does nothing once closed.
-    func set(_ macro: Int, to fraction: Double) {
+    /// Sets what a knob controls, and returns its number; from any thread. Does nothing once closed, for a
+    /// knob that controls nothing, or for a turn made with another revision.
+    @discardableResult
+    func set(_ knob: Int, to fraction: Double, revision: Int? = nil) -> UInt64? {
         lock.lock()
         defer { lock.unlock() }
-        guard !isClosed, parameters.indices.contains(macro) else { return }
-        let parameter = parameters[macro]
-        readings.didSet(macro, to: fraction)
+        guard !isClosed, revision ?? self.revision == self.revision,
+              parameters.indices.contains(knob), let parameter = parameters[knob] else { return nil }
+        readings.didSet(knob, to: fraction)
         schedule(AUEventSampleTimeImmediate, 0, parameter.address,
                  parameter.minValue + AUValue(fraction) * (parameter.maxValue - parameter.minValue))
+        return parameter.address
     }
 
     /// Stops reading and setting. Neither touches the instrument once this has returned.
@@ -90,25 +112,46 @@ final class HostedMacros: @unchecked Sendable {
     }
 
     /// The values, as `MacroReadings` takes them, and the plugin's own texts for them, or `nil` if the instrument doesn't answer.
-    private func read() -> (values: [Double], texts: [String])? {
+    /// A knob that controls nothing reads 0.
+    private func read() -> (values: [Double], texts: [String], revision: Int)? {
+        lock.lock()
+        let (parameters, revision) = (self.parameters, self.revision)
+        lock.unlock()
         var values: [Double] = [], texts: [String] = []
-        for (macro, parameter) in parameters.enumerated() {
+        for (knob, parameter) in parameters.enumerated() {
+            guard let parameter else {
+                values.append(0)
+                texts.append("")
+                continue
+            }
             var value: AudioUnitParameterValue = 0
             guard AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
             let span = parameter.maxValue - parameter.minValue
             let reported = span > 0 ? Double((value - parameter.minValue) / span) : 0
             lock.lock()
-            let fraction = readings.value(macro, reported: reported)
+            guard revision == self.revision else {
+                lock.unlock()
+                return nil
+            }
+            let fraction = readings.value(knob, reported: reported)
             lock.unlock()
             if fraction != reported { value = parameter.minValue + AUValue(fraction) * span }
             values.append(fraction)
             texts.append(parameter.string(fromValue: &value))
         }
-        return (values, texts)
+        return (values, texts, revision)
     }
 
-    /// The names the plugin gives a host now.
-    private func names() -> [String]? {
+    private func names() -> Names? {
+        lock.lock()
+        let isMacro = Set(macros.map(\.address)), assigned = parameters.compactMap { $0 }.filter { !isMacro.contains($0.address) }
+        lock.unlock()
+        guard let macroNames = names(of: macros), let controlNames = names(of: assigned) else { return nil }
+        let numbers = (macros + assigned).map(\.address)
+        return Names(macros: macroNames, controls: Dictionary(zip(numbers, macroNames + controlNames), uniquingKeysWith: { first, _ in first }))
+    }
+
+    private func names(of parameters: [AUParameter]) -> [String]? {
         var names: [String] = []
         for parameter in parameters {
             var info = AudioUnitParameterInfo(), size = UInt32(MemoryLayout<AudioUnitParameterInfo>.size)

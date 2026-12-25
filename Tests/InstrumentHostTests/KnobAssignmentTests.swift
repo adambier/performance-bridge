@@ -1,0 +1,167 @@
+import XCTest
+@testable import InstrumentHost
+
+final class KnobAssignmentTests: XCTestCase {
+    private let cutoff = PluginControl(number: 7, name: "Cutoff"), decay = PluginControl(number: 9, name: "Decay")
+    private let synth = InstrumentID(type: 1, subtype: 2, manufacturer: 3, name: "Synth", maker: "Maker")
+
+    // MARK: What the knobs control
+
+    func testAssignmentsGoOverTheMacrosAndClearingBringsThemBack() {
+        var knobs = KnobAssignments()
+        knobs.assign(cutoff, to: 1)
+        knobs.assign(decay, to: 3)
+        let controls = [cutoff, decay]
+        XCTAssertEqual(knobs.layout(macroCount: 2, controls: controls).contents, [.macro(0), .control(cutoff), .empty, .control(decay)])
+        XCTAssertTrue(knobs.coversMacros(2))
+        knobs.restoreMacros(2)
+        XCTAssertEqual(knobs.layout(macroCount: 2, controls: controls).contents, [.macro(0), .macro(1), .empty, .control(decay)])
+        XCTAssertFalse(knobs.coversMacros(2))
+        knobs.clear(3)
+        XCTAssertEqual(knobs.layout(macroCount: 2, controls: controls), .macros(2))
+    }
+
+    func testAControlMustMatchByNumberAndName() {
+        var knobs = KnobAssignments()
+        knobs.assign(cutoff, to: 0)
+        let renumbered = [PluginControl(number: 7, name: "Drive"), PluginControl(number: 8, name: "Cutoff")]
+        let layout = knobs.layout(macroCount: 1, controls: renumbered)
+        XCTAssertEqual(layout.contents, [.missing(cutoff)])
+        XCTAssertFalse(layout[0].isUsed)
+        XCTAssertEqual(knobs.layout(macroCount: 1, controls: [cutoff]).contents, [.control(cutoff)], "found again")
+    }
+
+    func testANameTypedStaysWithItsControl() {
+        var knobs = KnobAssignments()
+        knobs.assign(cutoff, to: 1)
+        let layout = knobs.layout(macroCount: 1, controls: [cutoff, decay])
+        XCTAssertEqual(knobs.labels(layout, macros: ["Shine"], controls: [7: "Tone"]), ["Shine", "Tone"], "the plugin's name now")
+        XCTAssertEqual(knobs.labels(layout, macros: [nil], controls: [:]), [nil, "Cutoff"])
+        knobs.rename(1, to: "  Mine ")
+        knobs.assign(cutoff, to: 1)
+        XCTAssertEqual(knobs.labels(layout, macros: [nil], controls: [7: "Tone"]), [nil, "Mine"])
+        knobs.rename(1, to: " ")
+        XCTAssertNil(knobs[1]?.label)
+        knobs.rename(1, to: "Mine")
+        knobs.assign(decay, to: 1)
+        XCTAssertNil(knobs[1]?.label, "another control")
+    }
+
+    func testPagesAreAddedOnlyWhenFull() {
+        func pages(_ contents: [KnobContent]) -> [Int] {
+            [false, true].map { KnobLayout(contents).pageCount(isAssigning: $0) }
+        }
+        XCTAssertEqual(pages([]), [1, 1])
+        XCTAssertEqual(pages(KnobLayout.macros(7).contents), [1, 1])
+        XCTAssertEqual(pages(KnobLayout.macros(8).contents), [1, 2])
+        XCTAssertEqual(pages([.empty] + KnobLayout.macros(8).contents), [2, 2], "an empty knob on the first page")
+        XCTAssertEqual(pages([KnobContent](repeating: .control(cutoff), count: 40)), [4, 4])
+    }
+
+    // MARK: The file
+
+    private func withStore(_ body: (KnobAssignmentStore) throws -> Void) rethrows {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("knobs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try body(KnobAssignmentStore(folder: folder))
+    }
+
+    func testEachInstrumentKeepsItsOwn() throws {
+        try withStore { store in
+            XCTAssertEqual(try store.load(), [:])
+            var knobs = KnobAssignments()
+            knobs.assign(cutoff, to: 5)
+            knobs.rename(5, to: "Größe")
+            let other = InstrumentID(type: 1, subtype: 9, manufacturer: 3, name: "Other", maker: "Maker")
+            try store.save([synth: knobs, other: KnobAssignments()])
+            XCTAssertEqual(try store.load(), [synth: knobs])
+        }
+    }
+
+    func testUnreadableFilesAreAllKept() throws {
+        try withStore { store in
+            try store.save([:])
+            for (text, name) in [("one", "Knob Assignments (unreadable).plist"), ("two", "Knob Assignments (unreadable 2).plist")] {
+                try Data(text.utf8).write(to: store.file)
+                XCTAssertThrowsError(try store.load()) { XCTAssertEqual($0 as? KnobAssignmentStore.Unreadable, .init(keptAs: name)) }
+                XCTAssertEqual(try Data(contentsOf: store.folder.appendingPathComponent(name)), Data(text.utf8))
+            }
+            XCTAssertEqual(try store.load(), [:])
+        }
+    }
+
+    func testAssignmentsForKnobsThatDoNotExistAreLeftOut() {
+        let all = [KnobAssignment(knob: -1, control: cutoff), KnobAssignment(knob: 32, control: cutoff),
+                   KnobAssignment(knob: 2, control: cutoff), KnobAssignment(knob: 2, control: decay)]
+        XCTAssertEqual(KnobAssignments(all).all, [KnobAssignment(knob: 2, control: cutoff)])
+    }
+
+    // MARK: Which control moved
+
+    private func waiting() -> MoveDetector {
+        var detector = MoveDetector()
+        detector.start(now: 0)
+        return detector
+    }
+
+    func testOneControlMovedIsTakenOnce() {
+        var detector = waiting()
+        detector.touch(7)
+        detector.value(7, now: 1)
+        XCTAssertNil(detector.result(now: 1.1), "others may follow")
+        XCTAssertEqual(detector.result(now: 1.3), 7)
+        detector.value(9, now: 2)
+        XCTAssertNil(detector.result(now: 3), "no longer waiting")
+    }
+
+    func testAPresetChangeAssignsNothing() {
+        // With a touch for each, as Model D has been observed to report one.
+        var detector = waiting()
+        for control in 1...68 { detector.touch(UInt64(control)); detector.value(UInt64(control), now: 1); detector.release(UInt64(control)) }
+        XCTAssertNil(detector.result(now: 1.3))
+        detector.value(3, now: 1.5)
+        XCTAssertNil(detector.result(now: 2), "a late one")
+        detector.value(7, now: 4)
+        XCTAssertEqual(detector.result(now: 4.3), 7, "it still waits")
+        // One control alone, but with the plugin's notice.
+        detector = waiting()
+        detector.touch(7)
+        detector.value(7, now: 1)
+        detector.presetChanged(now: 1.1)
+        detector.value(7, now: 1.2)
+        XCTAssertNil(detector.result(now: 1.6))
+    }
+
+    func testTheTouchedOneOfAFewIsTaken() {
+        var detector = waiting()
+        detector.touch(7)
+        for control in [7, 8, 9] { detector.value(UInt64(control), now: 1) }
+        XCTAssertEqual(detector.result(now: 1.3), 7)
+        detector = waiting()
+        detector.value(7, now: 1)
+        detector.value(8, now: 1)
+        XCTAssertNil(detector.result(now: 1.3), "neither was touched")
+    }
+
+    func testWhatTheAppSetsAndWhatMovesByItselfDoNotCount() {
+        var detector = MoveDetector()
+        detector.value(4, now: 9.9)
+        detector.start(now: 10)
+        detector.didSet(7, now: 10)
+        detector.value(7, now: 10.1)
+        detector.value(4, now: 10.1)
+        XCTAssertNil(detector.result(now: 10.5))
+        detector.touch(4)
+        detector.value(4, now: 11)
+        XCTAssertEqual(detector.result(now: 11.3), 4, "unless the user takes hold of it")
+    }
+
+    func testReadingsFollowTheirControlToAnotherKnob() {
+        var readings = MacroReadings(count: 2)
+        _ = readings.value(1, reported: 0.2)
+        readings.didSet(1, to: 0.8)
+        var moved = readings.rearranged([1, nil])
+        XCTAssertEqual(moved.value(0, reported: 0.2), 0.8)
+        XCTAssertEqual(moved.value(1, reported: 0.3), 0.3)
+    }
+}

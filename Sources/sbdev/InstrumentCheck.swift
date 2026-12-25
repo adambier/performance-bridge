@@ -17,6 +17,7 @@ let instrumentCheckUsage = """
       --end-process   then end the instrument's process, and see that this program notices
       --stop-process  then stop the instrument's process without ending it, as one that hangs, and see
                       that this program goes on, says so, and can load it again
+      --assign NAME   put the control called NAME on the first knob after the macros, and set and read it
       --window        show the plugin's window while it runs
       --list          list the instruments installed, and quit
     """
@@ -29,6 +30,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     let player = InstrumentPlayer()
     var setup = InstrumentSetup()
     var endsProcess = false, stopsProcess = false, showsWindow = false
+    var assigns: String?
+    private var assignedKnob: Int?, moved: [String] = []
     private var beat: Timer?, lastBeat = 0.0, longestWait = 0.0
     private var peak: Float = 0
     private var lastValues: [Double] = []
@@ -47,7 +50,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         player.volume = 0
         player.onLog = { [unowned self] in say($0) }
-        player.onValues = { [weak self] values, texts in
+        player.onValues = { [weak self] values, texts, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.lastValues = values; self?.lastTexts = texts } }
         }
         player.onState = { [unowned self] in setup.state = $0 }
@@ -64,7 +67,32 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     }
     private var isRunning = false
 
+    /// Assigns the control asked for, with the watch for moved controls on: what this program sets itself
+    /// must not count as one.
+    private func assign() {
+        guard let assigns else { return }
+        guard let control = player.controls.first(where: { $0.name.caseInsensitiveCompare(assigns) == .orderedSame }) else {
+            return expect(false, "a control called \"\(assigns)\"")
+        }
+        let knob = player.status.macroCount
+        var assignments = KnobAssignments()
+        assignments.assign(control, to: knob)
+        player.onMoved = { [unowned self] in moved.append($0.name) }
+        player.setAssignments(assignments)
+        player.setWatchesMoves(true)
+        player.waitForMove()
+        expect(player.layout[knob] == .control(control), "\"\(control.name)\" is on knob \(knob + 1)")
+        assignedKnob = knob
+        after(2) { [self] in player.setKnob(knob, to: 0.375) }
+        after(3.5) { [self] in
+            let value = lastValues.indices.contains(knob) ? lastValues[knob] : -1
+            expect(abs(value - 0.375) < 0.01, "knob \(knob + 1) set to 0.375 reads \(value), \"\(lastTexts.indices.contains(knob) ? lastTexts[knob] : "")\"")
+            expect(moved.isEmpty, "nothing counts as moved by hand (\(moved.joined(separator: ", ")))")
+        }
+    }
+
     private func run() {
+        assign()
         after(1) { [self] in
             expect(player.status.audioProblem == nil, "audio runs")
             if showsWindow { player.showWindow() }
@@ -75,8 +103,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
             player.play([0x80, 60, 0])
             expect(peak > 0.0001, "a note sounds (loudest sample \(peak))")
             guard player.status.macroCount > 0 else { return }
-            player.setMacrosShown(true)
-            player.setMacro(0, to: 0.625)
+            player.setKnobsShown(true)
+            player.setKnob(0, to: 0.625)
         }
         after(4) { [self] in
             if player.status.macroCount > 0 {
@@ -104,6 +132,10 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
             if player.status.macroCount > 0 {
                 expect(abs((lastValues.first ?? -1) - 0.625) < 0.01, "its macro 1 reads \(lastValues.first ?? -1)")
             }
+            if let knob = assignedKnob {
+                let value = lastValues.indices.contains(knob) ? lastValues[knob] : -1
+                expect(player.layout[knob].isUsed && abs(value - 0.375) < 0.01, "its knob \(knob + 1) reads \(value)")
+            }
             if stopsProcess { return stopProcess() }
             guard endsProcess else { return finish() }
             let pids = player.processIDs
@@ -129,7 +161,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         // Only the process this program's own instrument runs in. It is ended when it is let go.
         guard pids.count == 1 else { return }
         kill(pids[0], SIGSTOP)
-        player.setMacro(0, to: 0.25)
+        player.setKnob(0, to: 0.25)
     }
 
     private func stopProcess() {
@@ -187,6 +219,7 @@ func instrumentCheck(_ arguments: ArraySlice<String>) -> Never {
             case "--in-process": check.player.asksForSeparateProcess = false
             case "--end-process": check.endsProcess = true
             case "--stop-process": check.stopsProcess = true
+            case "--assign": check.assigns = value(argument)
             case "--window": check.showsWindow = true
             case "--list":
                 InstrumentPlayer.installed().forEach { print("\($0.maker): \($0.name)") }

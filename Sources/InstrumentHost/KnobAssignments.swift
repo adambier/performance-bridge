@@ -1,0 +1,241 @@
+import Foundation
+
+// What each of the Roto-Control's knobs controls in the hosted instrument: a macro, a control the user
+// has assigned, or nothing; and the file of assignments. No Apple code.
+
+/// One of an instrument's controls (an Audio Unit's parameter), by the number and the name the plugin gave
+/// as it opened, before a preset could rename it. Both must match for it to be the same control: an
+/// update of the plugin may number its controls anew.
+public struct PluginControl: Codable, Hashable, Sendable {
+    /// The parameter's number (its address).
+    public var number: UInt64
+    /// Its name.
+    public var name: String
+
+    /// Makes a control.
+    public init(number: UInt64, name: String) {
+        self.number = number
+        self.name = name
+    }
+}
+
+/// A control the user has assigned to a knob.
+public struct KnobAssignment: Codable, Equatable, Sendable {
+    /// The knob, from 0; knob 8 is the first of the second page.
+    public var knob: Int
+    /// The control.
+    public var control: PluginControl
+    /// The name the user typed for the knob, or `nil` for the plugin's own.
+    public var label: String?
+
+    /// Makes an assignment.
+    public init(knob: Int, control: PluginControl, label: String? = nil) {
+        self.knob = knob
+        self.control = control
+        self.label = label
+    }
+}
+
+/// What a knob controls.
+public enum KnobContent: Equatable, Sendable {
+    /// Nothing.
+    case empty
+    /// A macro, from 0.
+    case macro(Int)
+    /// A control the user assigned.
+    case control(PluginControl)
+    /// A control the user assigned that the instrument no longer has under its number and name. The knob
+    /// does nothing.
+    case missing(PluginControl)
+
+    /// Whether turning the knob moves something.
+    public var isUsed: Bool {
+        switch self {
+        case .macro, .control: return true
+        case .empty, .missing: return false
+        }
+    }
+}
+
+/// The one list that drives the knobs.
+public struct KnobLayout: Equatable, Sendable {
+    /// The knobs on a page.
+    public static let pageSize = 8
+    /// The most knobs: four pages.
+    public static let maximumKnobs = 4 * pageSize
+
+    /// What each knob controls, up to the last that isn't empty.
+    public private(set) var contents: [KnobContent]
+    /// Counts the changes, so that a value read or a turn made before one isn't taken for the control
+    /// that came after it.
+    public var revision: Int
+
+    /// Makes a layout; empty knobs at the end are left out, and any past `maximumKnobs`.
+    public init(_ contents: [KnobContent] = [], revision: Int = 0) {
+        var kept = Array(contents.prefix(Self.maximumKnobs))
+        while kept.last == .empty { kept.removeLast() }
+        self.contents = kept
+        self.revision = revision
+    }
+
+    /// The macros alone, each on its own knob.
+    public static func macros(_ count: Int) -> KnobLayout {
+        KnobLayout((0..<min(max(count, 0), MacroPageDriver.maximumMacros)).map { .macro($0) })
+    }
+
+    /// What a knob controls.
+    public subscript(knob: Int) -> KnobContent { contents.indices.contains(knob) ? contents[knob] : .empty }
+
+    /// The number of pages: as many as hold every knob that isn't empty, at least one, and at most four.
+    /// With `isAssigning` there is an empty one after them once they are full.
+    public func pageCount(isAssigning: Bool) -> Int {
+        let pages = max(1, (contents.count + Self.pageSize - 1) / Self.pageSize)
+        let isFull = contents.count == pages * Self.pageSize && !contents.contains(.empty)
+        return isAssigning && isFull ? min(pages + 1, Self.maximumKnobs / Self.pageSize) : pages
+    }
+}
+
+/// The controls the user has assigned to one instrument's knobs. The macros aren't in it: they have the
+/// first knobs, except where something is assigned over them.
+public struct KnobAssignments: Codable, Equatable, Sendable {
+    /// The assignments, by knob, at most one each.
+    public private(set) var all: [KnobAssignment] = []
+
+    /// None.
+    public init() {}
+
+    /// Assignments from a file: those for knobs that don't exist, or for a knob that already has one, are
+    /// left out.
+    public init(_ assignments: [KnobAssignment]) {
+        for assignment in assignments where self[assignment.knob] == nil { put(assignment) }
+    }
+
+    /// Reads the assignments as `init(_:)` takes them.
+    public init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode([KnobAssignment].self))
+    }
+
+    /// Writes the assignments as a list.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(all)
+    }
+
+    /// The assignment of a knob.
+    public subscript(knob: Int) -> KnobAssignment? { all.first { $0.knob == knob } }
+
+    private mutating func put(_ assignment: KnobAssignment) {
+        guard (0..<KnobLayout.maximumKnobs).contains(assignment.knob) else { return }
+        all.removeAll { $0.knob == assignment.knob }
+        all.append(assignment)
+        all.sort { $0.knob < $1.knob }
+    }
+
+    /// Assigns a control to a knob, in place of what was there. The same control again keeps its name.
+    public mutating func assign(_ control: PluginControl, to knob: Int) {
+        guard self[knob]?.control != control else { return }
+        put(KnobAssignment(knob: knob, control: control))
+    }
+
+    /// Takes away what the user assigned to a knob. A macro that belongs there comes back.
+    public mutating func clear(_ knob: Int) { all.removeAll { $0.knob == knob } }
+
+    /// Names an assigned knob; a blank name gives it the plugin's own again.
+    public mutating func rename(_ knob: Int, to label: String) {
+        guard var assignment = self[knob] else { return }
+        let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        assignment.label = label.isEmpty ? nil : label
+        put(assignment)
+    }
+
+    /// Whether anything is assigned over one of the first `macroCount` knobs.
+    public func coversMacros(_ macroCount: Int) -> Bool { all.contains { $0.knob < macroCount } }
+
+    /// Puts every macro back on its knob. Other knobs keep what they have.
+    public mutating func restoreMacros(_ macroCount: Int) { all.removeAll { $0.knob < macroCount } }
+
+    /// What each knob controls, for an instrument with `macroCount` macros and these controls. A control
+    /// counts as there only with its number and its name, so that no other one is ever moved.
+    public func layout(macroCount: Int, controls: [PluginControl], revision: Int = 0) -> KnobLayout {
+        var contents = KnobLayout.macros(macroCount).contents
+        contents += [KnobContent](repeating: .empty, count: KnobLayout.maximumKnobs - contents.count)
+        let there = Set(controls)
+        for assignment in all {
+            contents[assignment.knob] = there.contains(assignment.control) ? .control(assignment.control) : .missing(assignment.control)
+        }
+        return KnobLayout(contents, revision: revision)
+    }
+
+    /// The knobs' names, before they are shortened: for a macro its own (`nil` for "Macro 1" and so on), and
+    /// for an assigned control the one the user typed, or else the one the plugin gives it now.
+    public func labels(_ layout: KnobLayout, macros: [String?], controls: [UInt64: String]) -> [String?] {
+        layout.contents.enumerated().map { knob, content in
+            switch content {
+            case .empty, .missing: return nil
+            case .macro(let macro): return macros.indices.contains(macro) ? macros[macro] : nil
+            case .control(let control):
+                if let label = self[knob]?.label { return label }
+                let name = controls[control.number]?.trimmingCharacters(in: .whitespaces) ?? ""
+                return name.isEmpty ? control.name : name
+            }
+        }
+    }
+}
+
+/// The file of every instrument's assignments. It is apart from the setup's file, which an older version of
+/// the app can still read.
+public struct KnobAssignmentStore: Sendable {
+    /// The folder it is in.
+    public let folder: URL
+
+    private struct Entry: Codable {
+        var instrument: InstrumentID
+        var knobs: KnobAssignments
+    }
+
+    /// A store in `folder`, which is made when something is first written.
+    public init(folder: URL) { self.folder = folder }
+
+    /// The file.
+    public var file: URL { folder.appendingPathComponent("Knob Assignments.plist") }
+
+    /// What can go wrong when the file is read.
+    public struct Unreadable: Error, Equatable {
+        /// The name under which the file was kept, or `nil` if it couldn't be moved.
+        public var keptAs: String?
+    }
+
+    /// The saved assignments, by instrument; none where there is no file. A file that can't be read is kept
+    /// under another name, never over an earlier one, and `Unreadable` is thrown.
+    public func load() throws -> [InstrumentID: KnobAssignments] {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+        do {
+            let entries = try PropertyListDecoder().decode([Entry].self, from: Data(contentsOf: file))
+            return Dictionary(entries.map { ($0.instrument, $0.knobs) }, uniquingKeysWith: { first, _ in first })
+        } catch {
+            throw Unreadable(keptAs: setAside())
+        }
+    }
+
+    private func setAside() -> String? {
+        for number in 1...1000 {
+            let name = "Knob Assignments (unreadable\(number == 1 ? "" : " \(number)")).plist"
+            let kept = folder.appendingPathComponent(name)
+            // Moving fails where there is already a file of that name.
+            if FileManager.default.fileExists(atPath: kept.path) { continue }
+            return (try? FileManager.default.moveItem(at: file, to: kept)) == nil ? nil : name
+        }
+        return nil
+    }
+
+    /// Saves every instrument's assignments, replacing the file in one step. Instruments with none are left
+    /// out.
+    public func save(_ assignments: [InstrumentID: KnobAssignments]) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let entries = assignments.filter { !$0.value.all.isEmpty }.map { Entry(instrument: $0.key, knobs: $0.value) }
+            .sorted { ($0.instrument.maker, $0.instrument.name) < ($1.instrument.maker, $1.instrument.name) }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .xml
+        try encoder.encode(entries).write(to: file, options: .atomic)
+    }
+}

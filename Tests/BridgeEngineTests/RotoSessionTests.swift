@@ -16,7 +16,7 @@ private struct Rig {
     var device: [UInt8] = []
     var host: [UInt8] = []
     var core = CoreOutput()
-    var turns: [MacroTurn] = []
+    var turns: [KnobTurn] = []
     let id = SurfaceID("roto")
 
     static let pluginMode = sx(0x0B, 0x01, 0x00), mixMode = sx(0x0C, 0x01, 0, 0, 0, 0)
@@ -51,7 +51,7 @@ private struct Rig {
         turns += step.turns
     }
     /// Loads a stand-in instrument with two macros.
-    mutating func loadInstrument() { take(session.setInstrument(name: "Synth", macroCount: 2)) }
+    mutating func loadInstrument() { take(session.setInstrument(name: "Synth", layout: .macros(2))) }
     mutating func setOwner(_ owner: RotoPluginModeOwner) { take(session.setPluginModeOwner(owner, hub: &hub, now: now)) }
     mutating func fromDevice(_ bytes: [UInt8]) { take(session.fromDevice(bytes, hub: &hub, now: now)) }
     mutating func fromHost(_ bytes: [UInt8]) { take(session.fromHost(bytes, hub: &hub, now: now)) }
@@ -342,7 +342,7 @@ final class RotoSessionTests: XCTestCase {
             rig.wait(3)
             XCTAssertEqual(rig.device, [], "the driver holds its output, and nothing is answered late")
             rig.fromDevice([0xBF, 12, 0x40, 0xBF, 44, 0x00])
-            XCTAssertEqual(rig.turns.map(\.macro), [0])
+            XCTAssertEqual(rig.turns.map(\.knob), [0])
             XCTAssertEqual(rig.core.messages, [], "TotalMix FX hears nothing of it")
             rig.clear()
             rig.fromDevice(Rig.mixMode)
@@ -359,12 +359,25 @@ final class RotoSessionTests: XCTestCase {
         }
     }
 
+    func testAKnobTurnedWhileAssigningIsChosenAndMovesNothing() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.take(rig.session.setInstrumentAssigning(true))
+        XCTAssertEqual(rig.device, RotoOutgoing.currentTrackName("Assign Knobs").bytes)
+        let step = rig.session.fromDevice([0xBF, 17, 0x40, 0xBF, 49, 0x00], hub: &rig.hub, now: rig.now)
+        XCTAssertEqual(step.chosenKnob, 5)
+        XCTAssertEqual(step.turns, [])
+        XCTAssertEqual(step.toDevice, RotoOutgoing.currentTrackName("Knob 6: move").bytes)
+    }
+
     func testAnInstrumentThatEndsLeavesABlankPage() {
         var rig = Rig(owner: .instruments)
         rig.loadInstrument()
         rig.fromDevice(Rig.pluginMode)
         rig.clear()
-        rig.take(rig.session.setInstrument(name: nil, macroCount: 0))
+        rig.take(rig.session.setInstrument(name: nil, layout: KnobLayout()))
         XCTAssertTrue(rig.deviceHas(Rig.noPlugins))
         rig.clear()
         rig.loadInstrument()

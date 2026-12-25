@@ -31,8 +31,10 @@ struct RotoSessionStep {
     var toHost: [UInt8] = []
     /// Messages for TotalMix FX and updates for the other surfaces.
     var core = CoreOutput()
-    /// Macros of the app's own instrument that the user turned, in order.
-    var turns: [MacroTurn] = []
+    /// Knobs of the app's own instrument that the user turned to move what they control, in order.
+    var turns: [KnobTurn] = []
+    /// The knob the user chose last, while assigning, for the next control.
+    var chosenKnob: Int?
     /// What changed or was passed on, for the log.
     var log: [String] = []
 }
@@ -216,18 +218,26 @@ struct RotoSession {
     // MARK: The app's own instrument
 
     /// Takes an instrument that has loaded, or `nil` when it was closed or its process ended.
-    mutating func setInstrument(name: String?, macroCount: Int) -> RotoSessionStep {
-        fromInstrument(name.map { page.setInstrument(name: $0, macroCount: macroCount) } ?? page.clearInstrument())
+    mutating func setInstrument(name: String?, layout: KnobLayout) -> RotoSessionStep {
+        fromInstrument(name.map { page.setInstrument(name: $0, layout: layout) } ?? page.clearInstrument())
     }
 
-    /// Takes the loaded preset's name and the macros' names.
+    /// Takes a changed list of what the instrument's knobs control, with their names.
+    mutating func setInstrumentLayout(_ layout: KnobLayout, labels: [String?]) -> RotoSessionStep {
+        fromInstrument(page.setLayout(layout, labels: labels))
+    }
+
+    /// Starts or ends assigning controls to the knobs.
+    mutating func setInstrumentAssigning(_ on: Bool) -> RotoSessionStep { fromInstrument(page.setAssigning(on)) }
+
+    /// Takes the loaded preset's name and the knobs' names.
     mutating func setInstrumentPreset(name: String?, labels: [String?]) -> RotoSessionStep {
         fromInstrument(page.setPreset(name: name, labels: labels))
     }
 
-    /// Takes the macros' values and texts (`MacroPageDriver.setValues`).
-    mutating func setInstrumentValues(_ values: [Double], texts: [String], now: Double) -> RotoSessionStep {
-        fromInstrument(page.setValues(values, texts: texts, now: now))
+    /// Takes the knobs' values and texts (`MacroPageDriver.setValues`).
+    mutating func setInstrumentValues(_ values: [Double], texts: [String], revision: Int = 0, now: Double) -> RotoSessionStep {
+        fromInstrument(page.setValues(values, texts: texts, revision: revision, now: now))
     }
 
     /// The page's messages for the device, by the rules a program's messages follow.
@@ -265,6 +275,7 @@ struct RotoSession {
             let answer = page.fromDevice(input, now: now)
             for message in answer.messages { sendFromInstrument(message, into: &step) }
             if let turn = answer.turn { step.turns.append(turn) }
+            if let knob = answer.chosen { step.chosenKnob = knob }
             // The rest of PLUGIN mode's messages, and the transport switches, get the driver's own
             // answers, as with no program on the port.
             if case .message = input { toDriver(bytes, hub: &hub, now: now, into: &step) }

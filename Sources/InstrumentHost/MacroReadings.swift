@@ -19,6 +19,18 @@ struct MacroReadings {
         set = reported
     }
 
+    /// Readings for another list of controls: each keeps what is known of the one at that place in this
+    /// list, or starts anew where there is `nil`.
+    func rearranged(_ places: [Int?]) -> MacroReadings {
+        var next = MacroReadings(count: places.count)
+        for (index, place) in places.enumerated() {
+            guard let place, reported.indices.contains(place) else { continue }
+            next.reported[index] = reported[place]
+            next.set[index] = set[place]
+        }
+        return next
+    }
+
     /// The app has set a macro.
     mutating func didSet(_ macro: Int, to value: Double) {
         guard set.indices.contains(macro) else { return }

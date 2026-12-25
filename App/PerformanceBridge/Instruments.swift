@@ -44,10 +44,25 @@ final class InstrumentController: ObservableObject {
     /// The instruments installed, or `nil` until they have been looked for.
     @Published private(set) var installed: [InstrumentID]?
 
+    /// Whether controls are being assigned to the Roto-Control's knobs.
+    @Published private(set) var isAssigning = false
+    /// What the loaded instrument's knobs control, and the names they have.
+    @Published private(set) var layout = KnobLayout()
+    @Published private var labels: [String?] = []
+    /// What the user has assigned, for each instrument.
+    @Published private var savedAssignments: [InstrumentID: KnobAssignments] = [:]
+    /// What went wrong with the assignments' file, if anything did.
+    @Published private(set) var knobFileProblem: String?
+
     private let player = InstrumentPlayer()
+    private let knobStore: KnobAssignmentStore
+    /// Whether the file may be written: not over one that couldn't be read or moved aside.
+    private var savesKnobs = true
+    /// The knob turned last while assigning.
+    private var chosenKnob: Int?
     private let store: InstrumentSetupStore
     private let link = EngineLink()
-    private var preset: (name: String?, labels: [String?]) = (nil, [])
+    private var presetName: String?
 
     /// The engine now in use, for the macros' queue as well as the main thread.
     private final class EngineLink: @unchecked Sendable {
@@ -61,11 +76,21 @@ final class InstrumentController: ObservableObject {
 
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = InstrumentSetupStore(folder: support.appendingPathComponent("Performance Bridge", isDirectory: true))
+        let folder = support.appendingPathComponent("Performance Bridge", isDirectory: true)
+        store = InstrumentSetupStore(folder: folder)
+        knobStore = KnobAssignmentStore(folder: folder)
         do {
             setup = try store.load() ?? InstrumentSetup()
         } catch {
             fileProblem = "The saved instrument setup couldn’t be read. It was kept as “\(store.unreadableFile.lastPathComponent)” in the app’s Application Support folder."
+        }
+        do {
+            savedAssignments = try knobStore.load()
+        } catch {
+            let kept = (error as? KnobAssignmentStore.Unreadable)?.keptAs
+            savesKnobs = kept != nil
+            knobFileProblem = "The saved knob assignments couldn’t be read. " + (kept.map { "They were kept as “\($0)” in the app’s Application Support folder." }
+                ?? "New ones won’t be saved until you move “\(knobStore.file.lastPathComponent)” out of the app’s Application Support folder and reopen the app.")
         }
         player.ownPortName = BridgeSettings.defaultRotoHostPortName
         player.onLog = { line in
@@ -74,14 +99,26 @@ final class InstrumentController: ObservableObject {
         }
         player.onStatus = { [weak self] in self?.statusChanged($0) }
         player.onPreset = { [weak self] name, labels in
-            self?.preset = (name, labels)
+            self?.presetName = name
+            self?.labels = labels
             self?.link.engine?.setInstrumentPreset(name: name, labels: labels)
+        }
+        player.onLayout = { [weak self] layout, labels in
+            self?.layout = layout
+            self?.labels = labels
+            self?.link.engine?.setInstrumentLayout(layout, labels: labels)
+        }
+        player.onMoved = { [weak self] control in
+            guard let self, let knob = self.chosenKnob else { return }
+            self.assign(control, to: knob)
         }
         player.onState = { [weak self] state in
             self?.setup.state = state
             self?.save()
         }
-        player.onValues = { [link] values, texts in link.engine?.setInstrumentValues(values, texts: texts) }
+        player.onValues = { [link] values, texts, revision in
+            link.engine?.setInstrumentValues(values, texts: texts, revision: revision)
+        }
         isHeld = store.endedWhileLoading && setup.instrument != nil
         recents = UserDefaults.standard.data(forKey: Self.recentsKey)
             .flatMap { try? PropertyListDecoder().decode([InstrumentID].self, from: $0) } ?? []
@@ -124,8 +161,19 @@ final class InstrumentController: ObservableObject {
 
     /// Links a new engine, before it starts, in place of the one before.
     func attach(_ engine: BridgeEngine) {
-        engine.onInstrumentTurn = { [weak self] macro, value in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.player.setMacro(macro, to: value) } }
+        engine.onInstrumentTurn = { [weak self] turn in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.player.setKnob(turn.knob, to: turn.value, revision: turn.revision) }
+            }
+        }
+        engine.onInstrumentKnobChosen = { [weak self] knob in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.isAssigning else { return }
+                    self.chosenKnob = knob
+                    self.player.waitForMove()
+                }
+            }
         }
         link.engine = engine
         showOnRotoControl()
@@ -133,16 +181,81 @@ final class InstrumentController: ObservableObject {
 
     /// Takes the engine's latest status.
     func engineChanged(_ status: BridgeStatus) {
-        player.setMacrosShown(owner == .instruments && status.rotoInPluginMode)
+        player.setKnobsShown(owner == .instruments && status.rotoInPluginMode)
+        // The Roto-Control forgets the chosen knob too when it leaves PLUGIN mode.
+        if !status.rotoInPluginMode { forgetChosenKnob() }
         guard status.controllerSourceIDs != controllerSourceIDs else { return }
         controllerSourceIDs = status.controllerSourceIDs
         player.setControllerSources(controllerSourceIDs)
     }
 
     private func showOnRotoControl() {
-        guard status.phase == .loaded else { link.engine?.setInstrument(name: nil, macroCount: 0); return }
-        link.engine?.setInstrument(name: name, macroCount: status.macroCount)
-        link.engine?.setInstrumentPreset(name: preset.name, labels: preset.labels)
+        forgetChosenKnob()
+        guard status.phase == .loaded else { link.engine?.setInstrument(name: nil, layout: KnobLayout()); return }
+        link.engine?.setInstrument(name: name, layout: layout)
+        link.engine?.setInstrumentPreset(name: presetName, labels: labels)
+        if isAssigning { link.engine?.setInstrumentAssigning(true) }
+    }
+
+    // MARK: Knobs
+
+    /// Whether controls are being assigned, for a menu item.
+    var assignsKnobs: Binding<Bool> { Binding(get: { self.isAssigning }, set: { self.setAssigning($0) }) }
+
+    private func setAssigning(_ on: Bool) {
+        guard on != isAssigning, !on || status.phase == .loaded else { return }
+        isAssigning = on
+        forgetChosenKnob()
+        player.setWatchesMoves(on)
+        link.engine?.setInstrumentAssigning(on)
+    }
+
+    private func forgetChosenKnob() {
+        chosenKnob = nil
+        player.stopWaitingForMove()
+    }
+
+    /// What the user has assigned for the chosen instrument.
+    var assignments: KnobAssignments { setup.instrument.flatMap { savedAssignments[$0] } ?? KnobAssignments() }
+
+    /// The loaded instrument's controls, for choosing one.
+    var controls: [PluginControl] { player.controls }
+
+    /// The name a knob has before it is shortened for the Roto-Control, or `nil` for "Macro 1" and so on.
+    func label(_ knob: Int) -> String? { labels.indices.contains(knob) ? labels[knob] : nil }
+
+    /// Whether anything is assigned over a macro.
+    var canRestoreMacros: Bool { assignments.coversMacros(status.macroCount) }
+
+    func assign(_ control: PluginControl, to knob: Int) { changeKnobs { $0.assign(control, to: knob) } }
+    func clear(_ knob: Int) { changeKnobs { $0.clear(knob) } }
+    /// Only while the instrument is loaded, so that a name still being typed can't go to the next one's knob.
+    func rename(_ knob: Int, to name: String) {
+        if status.phase == .loaded { changeKnobs { $0.rename(knob, to: name) } }
+    }
+    func restoreMacros() { changeKnobs { $0.restoreMacros(status.macroCount) } }
+
+    private func changeKnobs(_ change: (inout KnobAssignments) -> Void) {
+        guard let instrument = setup.instrument else { return }
+        var changed = assignments
+        change(&changed)
+        // The Roto-Control drops the chosen knob with every change.
+        forgetChosenKnob()
+        if changed != assignments {
+            savedAssignments[instrument] = changed
+            saveKnobs()
+        }
+        player.setAssignments(changed)
+    }
+
+    private func saveKnobs() {
+        guard savesKnobs else { return }
+        do {
+            try knobStore.save(savedAssignments)
+            knobFileProblem = nil
+        } catch {
+            knobFileProblem = "The knob assignments couldn’t be saved: \(error.localizedDescription)"
+        }
     }
 
     // MARK: Loading
@@ -163,6 +276,7 @@ final class InstrumentController: ObservableObject {
         guard owner == .instruments, setup.instrument != nil else { return }
         // Without the mark there is only no protection the next time.
         try? store.beginLoading()
+        player.setAssignments(assignments)
         player.load(setup)
     }
 
@@ -174,7 +288,11 @@ final class InstrumentController: ObservableObject {
         default: break
         }
         if new.phase != old.phase || new.macroCount != old.macroCount {
-            if new.phase != .loaded, new.phase != .notResponding { preset = (nil, []) }
+            if new.phase != .loaded, new.phase != .notResponding {
+                (presetName, labels) = (nil, [])
+                setAssigning(false)
+            }
+            layout = player.layout
             showOnRotoControl()
         }
     }
@@ -285,7 +403,12 @@ struct InstrumentMenuItems: View {
         }
         // The makers are a second level of submenus, which Apple's HIG (Menus) advises against. Adam
         // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
-        Menu("Instrument") { InstrumentChoices(instruments: instruments) }
+        Menu("Instrument") {
+            Toggle("Assign Knobs", isOn: instruments.assignsKnobs)
+                .disabled(instruments.status.phase != .loaded)
+            Divider()
+            InstrumentChoices(instruments: instruments)
+        }
         .disabled(instruments.owner == .program)
         Toggle("Host Instruments", isOn: instruments.hostsInstruments)
         Divider()
@@ -346,6 +469,7 @@ struct InstrumentsView: View {
             box { pluginMode }
             Group {
                 box { instrument }
+                if instruments.status.phase == .loaded { box { InstrumentKnobsView(instruments: instruments) } }
                 box { keyboardList }
             }
             .disabled(instruments.owner == .program)
@@ -360,6 +484,8 @@ struct InstrumentsView: View {
         .onChange(of: instruments.owner) { _ in fit() }
         .onChange(of: instruments.isHeld) { _ in fit() }
         .onChange(of: instruments.fileProblem) { _ in fit() }
+        .onChange(of: instruments.knobFileProblem) { _ in fit() }
+        .onChange(of: instruments.layout) { _ in fit() }
         .onChange(of: shownKeyboards) { _ in fit() }
     }
 
@@ -441,6 +567,7 @@ struct InstrumentsView: View {
         }
         if let state { note(state.text, isProblem: state.isProblem) }
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
+        if let problem = instruments.knobFileProblem { note(problem, isProblem: true) }
     }
 
     private var instrumentMenu: some View {

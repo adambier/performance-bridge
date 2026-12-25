@@ -11,11 +11,13 @@ final class MacroPageDriverTests: XCTestCase {
     /// A driver in PLUGIN mode whose knobs have been asked for, all at 0.
     private func ready(_ count: Int = 4) -> MacroPageDriver {
         var driver = MacroPageDriver()
-        _ = driver.setInstrument(name: "Synth", macroCount: count)
+        _ = driver.setInstrument(name: "Synth", layout: .macros(count))
         _ = driver.enterPluginMode()
         for number in 1...count { _ = driver.fromDevice(mapped(number), now: 0) }
         return driver
     }
+
+    private func blank(_ number: Int) -> MacroPageMessage { .message(.learnParameter(.macro(number, name: "", position: 0))) }
 
     private let noTexts = ["", "", "", ""]
     private let noPlugins: [MacroPageMessage] = [.message(.pluginCount(0)), .message(.firstPlugin(0)), .message(.pluginDetailsEnd),
@@ -23,7 +25,7 @@ final class MacroPageDriverTests: XCTestCase {
 
     func testNothingIsSentOutsidePluginMode() {
         var driver = MacroPageDriver()
-        XCTAssertEqual(driver.setInstrument(name: "Synth", macroCount: 4), [])
+        XCTAssertEqual(driver.setInstrument(name: "Synth", layout: .macros(4)), [])
         XCTAssertEqual(driver.setPreset(name: "Glass", labels: ["Timbre", nil, "", "Space"]), [])
         XCTAssertEqual(driver.setValues([1, 1, 1, 1], texts: noTexts, now: 0), [])
         XCTAssertEqual(driver.names, ["Timbre", "Macro 2", "Macro 3", "Space"])
@@ -33,7 +35,7 @@ final class MacroPageDriverTests: XCTestCase {
 
     func testPluginModeListsTheInstrumentAndThePresetsName() {
         var driver = MacroPageDriver()
-        _ = driver.setInstrument(name: "Synth", macroCount: 4)
+        _ = driver.setInstrument(name: "Synth", layout: .macros(4))
         _ = driver.setPreset(name: "Glass", labels: [])
         let sent = driver.enterPluginMode()
         XCTAssertTrue(sent.contains(.message(.pluginDetails(.macro(index: 0, name: "Synth", pages: 1)))))
@@ -43,35 +45,35 @@ final class MacroPageDriverTests: XCTestCase {
     func testWithNoInstrumentThePageIsBlank() {
         var driver = MacroPageDriver()
         XCTAssertEqual(driver.enterPluginMode(), noPlugins)
-        XCTAssertTrue(driver.setInstrument(name: "Synth", macroCount: 2).contains(.message(.pluginCount(1))), "loaded in PLUGIN mode")
+        XCTAssertTrue(driver.setInstrument(name: "Synth", layout: .macros(2)).contains(.message(.pluginCount(1))), "loaded in PLUGIN mode")
         XCTAssertEqual(driver.clearInstrument(), noPlugins, "ended in PLUGIN mode")
         XCTAssertEqual(driver.clearInstrument(), [])
         XCTAssertEqual(driver.setValues([1, 1], texts: ["", ""], now: 1), [], "a late reading of a closed instrument")
         XCTAssertEqual(driver.setPreset(name: "Glass", labels: []), [])
     }
 
-    func testAnInstrumentWithNoMacrosHasNoKnobs() {
+    func testAnInstrumentWithNoMacrosHasEmptyKnobs() {
         var driver = MacroPageDriver()
-        _ = driver.setInstrument(name: "Synth", macroCount: 0)
+        _ = driver.setInstrument(name: "Synth", layout: .macros(0))
         XCTAssertTrue(driver.enterPluginMode().contains(.message(.pluginCount(1))))
-        XCTAssertEqual(driver.fromDevice(mapped(1), now: 0).messages, [])
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 0).messages, [blank(1)])
         XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 9)), now: 0).turn)
     }
 
     func testControlMappedIsAnsweredWithNameAndPosition() {
         var driver = MacroPageDriver()
-        _ = driver.setInstrument(name: "Synth", macroCount: 4)
+        _ = driver.setInstrument(name: "Synth", layout: .macros(4))
         _ = driver.setPreset(name: "Glass", labels: ["Timbre"])
         _ = driver.setValues([1, 0, 0, 0], texts: noTexts, now: 0)
         _ = driver.enterPluginMode()
         XCTAssertEqual(driver.fromDevice(mapped(1), now: 0).messages,
                        [.message(.learnParameter(.macro(1, name: "Timbre", position: 16383)))])
-        XCTAssertEqual(driver.fromDevice(mapped(5), now: 0).messages, [])
+        XCTAssertEqual(driver.fromDevice(mapped(5), now: 0).messages, [blank(5)])
     }
 
     func testAKnobSetsItsMacroAtFullResolution() {
         var driver = ready()
-        XCTAssertEqual(driver.fromDevice(.control(.knob(2, position: 5000)), now: 1).turn, MacroTurn(macro: 2, value: 5000.0 / 16383))
+        XCTAssertEqual(driver.fromDevice(.control(.knob(2, position: 5000)), now: 1).turn, KnobTurn(knob: 2, value: 5000.0 / 16383))
         XCTAssertNil(driver.fromDevice(.control(.knob(5, position: 5000)), now: 1).turn)
     }
 
@@ -117,14 +119,14 @@ final class MacroPageDriverTests: XCTestCase {
     func testAtMostSixteenMacros() {
         var driver = ready(8)
         XCTAssertEqual(driver.names.last, "Macro 8")
-        XCTAssertEqual(driver.fromDevice(.control(.knob(7, position: 0)), now: 1).turn, MacroTurn(macro: 7, value: 0))
-        _ = driver.setInstrument(name: "Synth", macroCount: 20)
-        XCTAssertEqual(driver.macroCount, 16)
+        XCTAssertEqual(driver.fromDevice(.control(.knob(7, position: 0)), now: 1).turn, KnobTurn(knob: 7, value: 0))
+        _ = driver.setInstrument(name: "Synth", layout: .macros(20))
+        XCTAssertEqual(driver.layout.contents.count, 16)
     }
 
     func testTheSecondPageHasMacrosNineAndUp() {
         var driver = MacroPageDriver()
-        XCTAssertEqual(driver.setInstrument(name: "Synth", macroCount: 10), [])
+        XCTAssertEqual(driver.setInstrument(name: "Synth", layout: .macros(10)), [])
         XCTAssertTrue(driver.enterPluginMode().contains(.message(.pluginDetails(.macro(index: 0, name: "Synth", pages: 2)))))
         let texts = [String](repeating: "", count: 10)
         var values = [Double](repeating: 0, count: 10)
@@ -135,7 +137,7 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 0)), now: 1).turn, "a late turn on the first page")
         XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [.message(.learnParameter(.macro(1, name: "Macro 9", position: 16383)))])
         XCTAssertEqual(driver.fromDevice(mapped(3), now: 1).messages, [.message(.learnParameter(.macro(3, name: "", position: 0)))])
-        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 0)), now: 2).turn, MacroTurn(macro: 8, value: 0))
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 0)), now: 2).turn, KnobTurn(knob: 8, value: 0))
         XCTAssertNil(driver.fromDevice(.control(.knob(2, position: 5)), now: 2).turn)
         values = [Double](repeating: 0.5, count: 10)
         XCTAssertEqual(driver.setValues(values, texts: texts, now: 3), [.knob(0, position: 8192)], "only this page's, once asked for")
@@ -143,7 +145,108 @@ final class MacroPageDriverTests: XCTestCase {
                        [.message(.mappedControlName(parameterIndex: 1, hash: .macroParameter(1), name: "Air"))])
         driver.leavePluginMode()
         XCTAssertTrue(driver.enterPluginMode().contains(.message(.dawSelectPlugin(index: 0, macroPage: 1, force: false))), "back on its page")
-        _ = driver.setInstrument(name: "Other", macroCount: 4)
+        _ = driver.setInstrument(name: "Other", layout: .macros(4))
         XCTAssertEqual(driver.pageIndex, 0)
+    }
+
+    // MARK: Assigning
+
+    private let cutoff = PluginControl(number: 7, name: "Cutoff")
+
+    /// Four macros and the cutoff on knob 6.
+    private var withCutoff: KnobLayout { KnobLayout(KnobLayout.macros(4).contents + [.empty, .control(cutoff)], revision: 1) }
+
+    /// A driver with every knob of the first page asked for, assigning, and knob 6 chosen at 9 s.
+    private func choosing() -> MacroPageDriver {
+        var driver = ready()
+        for number in 5...8 { _ = driver.fromDevice(mapped(number), now: 0) }
+        XCTAssertEqual(driver.setAssigning(true), [.message(.currentTrackName("Assign Knobs"))])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3000)), now: 9),
+                       .init(messages: [.message(.currentTrackName("Knob 6: move"))], chosen: 5))
+        return driver
+    }
+
+    func testTheMenuTextsFitTheDevice() {
+        XCTAssertLessThan(MacroPageDriver.assigningText.count, RotoSysEx.nameFieldLength)
+        XCTAssertLessThan("Knob 8: move".count, RotoSysEx.nameFieldLength)
+    }
+
+    func testAKnobIsChosenOnceUntilAnotherIsTurned() {
+        var driver = choosing()
+        XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3100)), now: 9), .init())
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 100)), now: 9).chosen, 0, "a macro's knob too")
+        XCTAssertEqual(driver.setPreset(name: "Glass", labels: []), [], "the preset's name waits")
+        XCTAssertEqual(driver.setAssigning(false), [.message(.currentTrackName("Glass"))])
+    }
+
+    func testAnAssignedKnobGoesToItsControlsValueAndNeverTheOtherWay() {
+        var driver = choosing()
+        let labels: [String?] = [nil, nil, nil, nil, nil, "Cutoff"]
+        XCTAssertEqual(driver.setLayout(withCutoff, labels: labels), [.message(.currentTrackName("Assign Knobs"))])
+        _ = driver.setAssigning(false)
+        XCTAssertNil(driver.fromDevice(.control(.knob(5, position: 3200)), now: 9.1).turn, "still turning")
+        let values = [0, 0, 0, 0, 0, 1.0], texts = [String](repeating: "", count: 6)
+        XCTAssertEqual(driver.setValues(values, texts: texts, revision: 1, now: 9.2), [], "held")
+        XCTAssertEqual(driver.setValues([0, 0, 0, 0], texts: noTexts, revision: 0, now: 9.5), [], "read before the change")
+        XCTAssertEqual(driver.setValues(values, texts: texts, revision: 1, now: 9.5),
+                       [.message(.learnParameter(.macro(6, name: "Cutoff", position: 16383)))])
+        XCTAssertNil(driver.fromDevice(.control(.knob(5, position: 3300)), now: 9.6).turn, "the knob isn't there yet")
+        XCTAssertEqual(driver.setValues(values, texts: texts, revision: 1, now: 10), [.knob(5, position: 16383)])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 16000)), now: 11).turn,
+                       KnobTurn(knob: 5, value: 16000.0 / 16383, revision: 1))
+    }
+
+    func testAClearedKnobIsBlankedAndAMacroComesBack() {
+        var driver = choosing()
+        _ = driver.setLayout(withCutoff, labels: [])
+        _ = driver.setAssigning(false)
+        _ = driver.setValues([0, 0, 0, 0, 0, 1], texts: [String](repeating: "", count: 6), revision: 1, now: 10)
+        _ = driver.setLayout(KnobLayout(KnobLayout.macros(4).contents, revision: 2), labels: [])
+        XCTAssertEqual(driver.setValues([0, 0, 0, 0], texts: noTexts, revision: 2, now: 11), [blank(6)])
+        _ = driver.setLayout(KnobLayout([.control(cutoff)], revision: 3), labels: ["Mine"])
+        XCTAssertEqual(driver.setValues([0], texts: [""], revision: 3, now: 12).first,
+                       .message(.learnParameter(.macro(1, name: "Mine", position: 0))))
+        _ = driver.setLayout(KnobLayout(KnobLayout.macros(4).contents, revision: 4), labels: ["Timbre"])
+        XCTAssertEqual(driver.setValues([1, 0, 0, 0], texts: noTexts, revision: 4, now: 13).first,
+                       .message(.learnParameter(.macro(1, name: "Timbre", position: 16383))))
+    }
+
+    func testARenamedKnobIsToldItsNameAlone() {
+        var driver = choosing()
+        _ = driver.setLayout(withCutoff, labels: [])
+        _ = driver.setValues([0, 0, 0, 0, 0, 0], texts: [String](repeating: "", count: 6), revision: 1, now: 10)
+        XCTAssertEqual(driver.setLayout(withCutoff, labels: [nil, nil, nil, nil, nil, "Mine"]),
+                       [.message(.mappedControlName(parameterIndex: 6, hash: .macroParameter(6), name: "Mine"))])
+    }
+
+    func testAMissingControlLeavesTheKnobBlankAndStill() {
+        var driver = MacroPageDriver()
+        _ = driver.setInstrument(name: "Synth", layout: KnobLayout([.missing(cutoff)]))
+        _ = driver.enterPluginMode()
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 0).messages, [blank(1)])
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 0)), now: 1).turn)
+    }
+
+    func testAFullPageGetsAnotherOnlyWhileAssigning() {
+        var driver = ready(8)
+        func pages(_ count: Int) -> MacroPageMessage { .message(.pluginDetails(.macro(index: 0, name: "Synth", pages: count))) }
+        XCTAssertTrue(driver.setAssigning(true).contains(pages(2)))
+        _ = driver.fromDevice(.message(.macroPage(1)), now: 1)
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [blank(1)])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 50)), now: 2).chosen, 8)
+        let more = driver.setAssigning(false)
+        XCTAssertTrue(more.contains(pages(1)))
+        XCTAssertTrue(more.contains(.message(.dawSelectPlugin(index: 0, macroPage: 0, force: true))), "off the page that is gone")
+        _ = driver.setAssigning(true)
+        _ = driver.setLayout(KnobLayout(KnobLayout.macros(8).contents + [.control(cutoff)], revision: 1), labels: [])
+        XCTAssertEqual(driver.setAssigning(false).last, .message(.currentTrackName("")))
+        XCTAssertEqual(driver.layout.pageCount(isAssigning: false), 2, "it stays once something is on it")
+    }
+
+    func testAnotherInstrumentEndsAssigning() {
+        var driver = choosing()
+        _ = driver.setInstrument(name: "Other", layout: KnobLayout())
+        XCTAssertFalse(driver.isAssigning)
+        XCTAssertNil(driver.chosenKnob)
     }
 }

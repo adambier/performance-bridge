@@ -6,10 +6,10 @@ import AVFoundation
 import CoreAudioKit
 
 /// One instrument Audio Unit, loaded in a process of its own, played from MIDI keyboards through an
-/// audio device, with its window, its state, and its macros.
+/// audio device, with its window, its state, and what its knobs control.
 ///
 /// Used on the main thread. CoreMIDI's thread passes notes straight to the instrument, Core Audio's
-/// renders, and a queue of its own reads the macros (`HostedMacros`).
+/// renders, and a queue of its own reads what is on the knobs (`HostedKnobs`).
 @MainActor
 public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// How long the instrument's notices of a new preset must have stopped before its state is read.
@@ -19,12 +19,17 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     public private(set) var status = InstrumentStatus() { didSet { if status != oldValue { onStatus?(status) } } }
     /// Called when `status` changes.
     public var onStatus: ((InstrumentStatus) -> Void)?
-    /// Called with the preset's name and the macros' names when either changes.
+    /// Called with the preset's name and the knobs' names (`KnobAssignments.labels`) when either changes.
     public var onPreset: ((_ name: String?, _ labels: [String?]) -> Void)?
     /// Called with the plugin's state once a change to it has settled.
     public var onState: ((Data) -> Void)?
-    /// Called with the macros' values (0–1) and texts, on a queue of the macros' own. Set it before `load`.
-    public var onValues: (@Sendable ([Double], [String]) -> Void)?
+    /// Called when what the knobs control changes while an instrument is loaded, with the knobs' names.
+    public var onLayout: ((_ layout: KnobLayout, _ labels: [String?]) -> Void)?
+    /// Called with the control the user moved in the window, after `waitForMove()`.
+    public var onMoved: ((PluginControl) -> Void)?
+    /// Called with the knobs' values (0–1) and texts and the layout's revision, on a queue of the knobs' own.
+    /// Set it before `load`.
+    public var onValues: (@Sendable ([Double], [String], Int) -> Void)?
     /// Called with a line for a log.
     public var onLog: ((String) -> Void)?
     /// The port the app publishes, which never plays the instrument.
@@ -39,7 +44,18 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var unit: AVAudioUnit?
     private var audio: InstrumentAudio?
     private var keyboards: KeyboardInput?
-    private var macros: HostedMacros?
+    private var knobs: HostedKnobs?
+    /// What the knobs control.
+    public private(set) var layout = KnobLayout()
+    /// The controls that can be assigned, in the plugin's order, named as the plugin opened.
+    public private(set) var controls: [PluginControl] = []
+    private var assignments = KnobAssignments()
+    private var parameters: [UInt64: AUParameter] = [:]
+    private var controlsByNumber: [UInt64: PluginControl] = [:]
+    private var macroParameters: [AUParameter] = []
+    private var detector = MoveDetector()
+    private var automationObserver: AUParameterObserverToken?
+    private var sizeObserver: NSKeyValueObservation?
     private var isFast = false
     private var window: NSWindow?
     private var wantsWindow = false
@@ -55,7 +71,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var savedState: Data?
     private var firstNotice: Double?
     private var notices = 0
-    private var pluginNames: [String] = []
+    private var pluginNames = HostedKnobs.Names(macros: [], controls: [:])
     private var statePreset: InstrumentStatePreset?
     private var shownPreset: (name: String?, labels: [String?])?
     private var overloadsLogged: UInt64 = 0
@@ -200,6 +216,12 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         // macros names of its own (docs/INSTRUMENT-HOST.md).
         let parameters = plugin.parameterTree?.allParameters ?? []
         let found = InstrumentMacros.indices(in: parameters.map(\.displayName)).map { parameters[$0] }
+        // The controls are named then too, so that the names kept with assignments are never a preset's.
+        // One that a host can't write, e.g., Pigments' "Next Preset", isn't offered.
+        controls = parameters.filter { $0.flags.contains(.flag_IsWritable) }.map { PluginControl(number: $0.address, name: $0.displayName) }
+        controlsByNumber = Dictionary(controls.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        self.parameters = Dictionary(parameters.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
+        macroParameters = found
         if let state = setup.state {
             if let dictionary = try? PropertyListSerialization.propertyList(from: state, format: nil) as? [String: Any] {
                 plugin.fullState = dictionary
@@ -209,9 +231,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             }
         }
         watchChanges(unit)
-        let macros = HostedMacros(unit: unit.audioUnit, parameters: found, schedule: plugin.scheduleParameterBlock)
-        macros.setFast(isFast)
-        self.macros = macros
+        let knobs = HostedKnobs(unit: unit.audioUnit, macros: found, schedule: plugin.scheduleParameterBlock)
+        knobs.setFast(isFast)
+        self.knobs = knobs
+        layOut(macroCount: found.count)
         var next = status
         next.phase = .loaded
         next.macroCount = found.count
@@ -222,7 +245,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         log("loaded in \(next.isSeparate ? "a process of its own" : "the app’s own process"); \(parameters.count) parameters, \(found.count) macros")
         status = next
         let load = generation, onValues = onValues
-        macros.start(onValues: { values, texts in onValues?(values, texts) }, onNames: { [weak self] names in
+        knobs.start(onValues: { values, texts, revision in onValues?(values, texts, revision) }, onNames: { [weak self] names in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, load == self.generation else { return }
@@ -250,8 +273,12 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             keyboards.close()
         }
         keyboards = nil
-        if abandonsUnit { macros?.abandon() } else { macros?.close() }
-        macros = nil
+        if abandonsUnit { knobs?.abandon() } else { knobs?.close() }
+        knobs = nil
+        stopWatchingMoves()
+        detector = MoveDetector()
+        layout = KnobLayout(revision: layout.revision + 1)
+        (controls, controlsByNumber, parameters, macroParameters) = ([], [:], [:], [])
         stopAudio()
         (overloadsLogged, overloadsBefore) = (0, 0)
         if let unit, let listener, !abandonsUnit {
@@ -268,6 +295,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         endObserver = nil
         watched.values.forEach { $0.cancel() }
         // The process IDs are kept, since macOS may use the same process for the next instrument.
+        sizeObserver = nil
         window?.delegate = nil
         window?.orderOut(nil)
         window?.contentViewController = nil
@@ -278,7 +306,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         activity = nil
         schedule = SaveSchedule()
         firstNotice = nil
-        pluginNames = []
+        pluginNames = HostedKnobs.Names(macros: [], controls: [:])
         statePreset = nil
         shownPreset = nil
         stateQueue = DispatchQueue(label: "Performance Bridge instrument state", qos: .userInitiated)
@@ -447,21 +475,93 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             lastLook = now
             read(Reading(cause: "a preset without a notice", isLook: true))
         }
+        if let number = detector.result(now: now), let control = controlsByNumber[number] {
+            log("MOVED: \(number) \"\(control.name)\"")
+            onMoved?(control)
+        }
     }
 
-    // MARK: Macros
+    // MARK: Knobs
 
-    /// Sets a macro (from 0) to a value from 0 to 1.
-    public func setMacro(_ macro: Int, to value: Double) {
-        macros?.set(macro, to: value)
+    /// Sets what a knob (from 0) controls to a value from 0 to 1. A turn made with another `revision` of the
+    /// layout is dropped, so that it can't move the control that came after.
+    public func setKnob(_ knob: Int, to value: Double, revision: Int? = nil) {
+        guard let number = knobs?.set(knob, to: value, revision: revision) else { return }
+        detector.didSet(number, now: Self.now())
         schedule.changed(now: Self.now())
     }
 
-    /// Whether the macros are on the Roto-Control's knobs now, so that they must be read often.
-    public func setMacrosShown(_ shown: Bool) {
+    /// Whether the knobs are on the Roto-Control now, so that their values must be read often.
+    public func setKnobsShown(_ shown: Bool) {
         isFast = shown
-        macros?.setFast(shown)
+        knobs?.setFast(shown)
     }
+
+    /// Takes the controls the user has assigned, for the instrument loaded now or the next one.
+    public func setAssignments(_ new: KnobAssignments) {
+        assignments = new
+        guard knobs != nil else { return }
+        layOut(macroCount: status.macroCount)
+        let labels = labels
+        shownPreset?.labels = labels
+        onLayout?(layout, labels)
+    }
+
+    private func layOut(macroCount: Int) {
+        let new = assignments.layout(macroCount: macroCount, controls: controls, revision: layout.revision)
+        guard new != layout || new.contents.isEmpty else { return }
+        layout = KnobLayout(new.contents, revision: layout.revision + 1)
+        knobs?.setParameters(layout.contents.map { content in
+            switch content {
+            case .macro(let macro): return macroParameters[macro]
+            case .control(let control): return parameters[control.number]
+            case .empty, .missing: return nil
+            }
+        }, revision: layout.revision)
+        let missing = layout.contents.filter { if case .missing = $0 { return true } else { return false } }.count
+        if missing > 0 { log("\(missing) assigned controls not found under their number and name") }
+    }
+
+    /// The knobs' names, as things stand.
+    private var labels: [String?] {
+        let names = pluginNames.macros.isEmpty ? [String](repeating: "", count: status.macroCount) : pluginNames.macros
+        return assignments.labels(layout, macros: InstrumentMacros.names(plugin: names, labels: statePreset?.macroLabels ?? []),
+                                  controls: pluginNames.controls)
+    }
+
+    /// Watches which control the user takes hold of in the window, while knobs are being assigned.
+    public func setWatchesMoves(_ on: Bool) {
+        stopWatchingMoves()
+        guard on, let tree = unit?.auAudioUnit.parameterTree else { return }
+        let load = generation
+        automationObserver = tree.token(byAddingParameterAutomationObserver: { [weak self] count, events in
+            let copy = (0..<count).map { (events[$0].address, events[$0].eventType) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, load == self.generation else { return }
+                    for (number, type) in copy where self.controlsByNumber[number] != nil {
+                        switch type {
+                        case .touch: self.detector.touch(number)
+                        case .release: self.detector.release(number)
+                        default: self.detector.value(number, now: Self.now())
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    private func stopWatchingMoves() {
+        detector.stop()
+        if let automationObserver, !abandonsUnit { unit?.auAudioUnit.parameterTree?.removeParameterObserver(automationObserver) }
+        automationObserver = nil
+    }
+
+    /// Waits for the user to move one control in the window, and then calls `onMoved` once.
+    public func waitForMove() { detector.start(now: Self.now()) }
+
+    /// Waits no longer.
+    public func stopWaitingForMove() { detector.stop() }
 
     // MARK: The state and the preset
 
@@ -475,11 +575,12 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         // Pigments and Serum 2 have been observed to send this notice at each preset change made in
         // their windows (docs/INSTRUMENT-HOST.md).
         AudioUnitAddPropertyListener(unit.audioUnit, kAudioUnitProperty_PresentPreset, presetChanged, box.toOpaque())
-        parameterObserver = unit.auAudioUnit.parameterTree?.token(byAddingParameterObserver: { [weak self] _, _ in
+        parameterObserver = unit.auAudioUnit.parameterTree?.token(byAddingParameterObserver: { [weak self] number, _ in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, load == self.generation else { return }
                     self.schedule.changed(now: Self.now())
+                    if self.controlsByNumber[number] != nil { self.detector.value(number, now: Self.now()) }
                 }
             }
         })
@@ -490,6 +591,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// holds the preset's name and labels; the plugin may still be loading.
     private func presetNotice(at time: Double) {
         notices += 1
+        detector.presetChanged(now: Self.now())
         let notice = notices, load = generation
         if firstNotice == nil {
             firstNotice = time
@@ -649,8 +751,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     }
 
     private func showPreset(cause: String, notice: Double? = nil) {
-        let names = pluginNames.isEmpty ? [String](repeating: "", count: status.macroCount) : pluginNames
-        let labels = InstrumentMacros.names(plugin: names, labels: statePreset?.macroLabels ?? [])
+        let labels = labels
         let name = statePreset?.name
         if let shownPreset, shownPreset.name == name, shownPreset.labels == labels { return }
         shownPreset = (name, labels)
@@ -687,10 +788,30 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                     window.title = name
                     window.isReleasedWhenClosed = false
                     window.delegate = self
+                    self.follow(content, in: window)
                     window.center()
                     self.window = window
                     self.bringForward(window)
                 }
+            }
+        }
+    }
+
+    /// Keeps the window at the size the plugin asks for, larger or smaller: Pigments has been observed to
+    /// ask for a wider one when it opens its settings (docs/INSTRUMENT-HOST.md).
+    private func follow(_ content: NSViewController, in window: NSWindow) {
+        sizeObserver = content.observe(\.preferredContentSize, options: [.initial, .new]) { [weak window] content, _ in
+            MainActor.assumeIsolated {
+                let size = content.preferredContentSize
+                guard let window, size.width > 0, size.height > 0, window.contentLayoutRect.size != size else { return }
+                var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+                // The top left corner stays, unless the window would then reach past the screen's edge.
+                frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+                if let screen = window.screen?.visibleFrame {
+                    frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+                    frame.origin.y = min(screen.maxY - frame.height, max(frame.minY, screen.minY))
+                }
+                window.setFrame(frame, display: true)
             }
         }
     }

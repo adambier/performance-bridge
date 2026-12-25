@@ -334,9 +334,12 @@ public final class BridgeEngine: @unchecked Sendable {
     /// with the lock released.
     public var onE16SendsChange: (@Sendable ([Int?]) -> Void)?
 
-    /// Called with each macro (from 0) of the app's own instrument that the user turns on the
-    /// Roto-Control, and its value from 0 to 1, with the lock released. Set it before `start()`.
-    public var onInstrumentTurn: (@Sendable (Int, Double) -> Void)?
+    /// Called with each knob of the app's own instrument that the user turns on the Roto-Control, and its
+    /// value from 0 to 1, with the lock released. Set it before `start()`.
+    public var onInstrumentTurn: (@Sendable (KnobTurn) -> Void)?
+    /// Called with the knob (from 0) that the user turns to choose it while controls are being assigned, with
+    /// the lock released. Set it before `start()`.
+    public var onInstrumentKnobChosen: (@Sendable (Int) -> Void)?
 
     private let lock = NSLock()
     private let startDate = Date()
@@ -1029,16 +1032,33 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
-    /// Takes the instrument the app has loaded and its number of macros, or `nil` when it was closed or
-    /// its process ended, which blanks its page on the Roto-Control.
-    public func setInstrument(name: String?, macroCount: Int) {
+    /// Takes the instrument the app has loaded and what its knobs control, or `nil` when it was closed
+    /// or its process ended, which blanks its page on the Roto-Control. Assigning is then off.
+    public func setInstrument(name: String?, layout: KnobLayout) {
         lock.lock()
-        carryOut(roto.setInstrument(name: name, macroCount: macroCount))
+        carryOut(roto.setInstrument(name: name, layout: layout))
         lock.unlock()
         publishStatusIfChanged()
     }
 
-    /// Takes the name of the instrument's preset and its macros' names (`nil` for "Macro 1" and so on).
+    /// Takes a changed list of what the instrument's knobs control, with their names.
+    public func setInstrumentLayout(_ layout: KnobLayout, labels: [String?]) {
+        lock.lock()
+        carryOut(roto.setInstrumentLayout(layout, labels: labels))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    /// Starts or ends assigning controls to the instrument's knobs. Meanwhile a turned knob is only chosen
+    /// (`onInstrumentKnobChosen`).
+    public func setInstrumentAssigning(_ on: Bool) {
+        lock.lock()
+        carryOut(roto.setInstrumentAssigning(on))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    /// Takes the name of the instrument's preset and its knobs' names (`nil` for "Macro 1" and so on).
     public func setInstrumentPreset(name: String?, labels: [String?]) {
         lock.lock()
         carryOut(roto.setInstrumentPreset(name: name, labels: labels))
@@ -1046,11 +1066,12 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
-    /// Takes the values (0–1) and value texts of the instrument's macros. Call it every 20 ms or so
+    /// Takes the values (0–1) and value texts of what the instrument's knobs control, and the
+    /// layout's revision they belong to. Call it every 20 ms or so
     /// while the Roto-Control is in PLUGIN mode.
-    public func setInstrumentValues(_ values: [Double], texts: [String]) {
+    public func setInstrumentValues(_ values: [Double], texts: [String], revision: Int) {
         lock.lock()
-        carryOut(roto.setInstrumentValues(values, texts: texts, now: now))
+        carryOut(roto.setInstrumentValues(values, texts: texts, revision: revision, now: now))
         lock.unlock()
     }
 
@@ -1075,7 +1096,8 @@ public final class BridgeEngine: @unchecked Sendable {
         let step = roto.fromDevice(bytes, hub: &hub, now: now)
         carryOut(step)
         lock.unlock()
-        for turn in step.turns { onInstrumentTurn?(turn.macro, turn.value) }
+        for turn in step.turns { onInstrumentTurn?(turn) }
+        if let knob = step.chosenKnob { onInstrumentKnobChosen?(knob) }
         publishStatusIfChanged()
     }
 
