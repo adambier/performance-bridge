@@ -24,7 +24,7 @@ instrument whose process isn't known as it is has not been run at all.
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
 back late (section 3) have been checked with `sbdev instrument`, not on the devices. Assigning controls to the
-knobs (section 9) was built on 2026-12-24 and has not been used on the devices yet.
+knobs (section 9) was built on 2026-12-24 and first used on the devices on 2026-12-25.
 
 ## 1. Turning it on
 
@@ -370,6 +370,11 @@ cleared, and Put Macros Back clears what is assigned over a macro.
 
 **Why LEARN doesn't start it.** Under the plugin hash the app uses, pressing LEARN sent nothing. Under another hash it did,
 but the device then stayed in a learn mode of its own, in which turned knobs sent nothing (`docs/ROTO-CONTROL.md`, test 23).
+A knob learned in that mode was reported, but the page's other seven knobs then went dark (test 24).
+
+**First use on the devices (2026-12-25).** Knobs 6 and 5 took "Env Amp Sustain" and "Wavetable 1 PM Amount", moved by hand in
+Pigments' window, and knob 5's screen said "Learning..." before that (Adam's report and the log). Knob 6's assignment was there
+again after the app was quit and reopened.
 
 **How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
 observer (touch, value, and release), and Audio Unit events.[^assign]

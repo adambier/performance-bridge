@@ -72,13 +72,15 @@ words ("inference", "untested").
     firmware 4.0.0.
 [^test-23]: [Test 23](#test-23-2026-12-24-learn-and-blank-knobs-on-a-macro-page) (2026-12-24), section 9;
     firmware not read again.
+[^test-24]: [Test 24](#test-24-2026-12-25-the-devices-own-learn-mode-on-a-macro-page) (2026-12-25), section 9;
+    firmware 4.0.0.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
 [^totalmix-meters]: [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#3-addresses-this-project-uses),
     section 3, "Meter colors".
 
-**Status.** Twenty-two tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21 and 22. Section 8 lists what is still
+**Status.** Twenty-four tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21, 22, and 24. Section 8 lists what is still
 open.
 
 ## 1. Two interfaces
@@ -283,6 +285,11 @@ that wasn't learned sent nothing.
 nothing under Bitwig's, and SET DEVICE LEARN under one of the project's own. In that second case the device stayed in
 its learn mode until LEARN was pressed again, and turned knobs sent nothing meanwhile. A knob with a blank name reports
 its touch and its turns as any other does.
+
+**A knob learned on a macro page.**[^test-24] In learn mode a knob took a LEARN PARAM that wasn't one of the page's macros, and
+CONTROL LEARNED said which knob. After that, CONTROL MAPPED came for that knob alone and the other seven went dark. So a
+stored mapping has been observed to end the page's own eight. Turning learn mode on and off with nothing learned left all
+eight as they were.
 
 ## 4b. MIDI mode
 
@@ -1390,3 +1397,25 @@ taken from the logs by a script, and what the screens showed is Adam's report. T
 
 **Consequence.** LEARN can't start assigning in the app, whose macro page uses Bitwig's hash. A menu command does (`docs/INSTRUMENT-HOST.md`,
 section 9). Under that hash an accidental press has been observed to change nothing.
+
+### Test 24 (2026-12-25): the device's own learn mode on a macro page
+
+**Setup.** Adam's Roto-Control with `sbdev roto`, `macro native`: the page of test 23 under another hash of the project's own.
+While learn mode was on, the program sent a LEARN PARAM for a new control about every 8.5 s. The question was whether the host
+can find out which knob is being learned. What the screens showed is Adam's report. The log is kept outside this repository.
+
+- **The learn screen** showed "---" twice on each knob's screen, white above and dark gray or black below (seen).
+- **With no knob known to have been turned,** six LEARN PARAM messages drew no answer.
+- **With knob 6 turned first,** CONTROL LEARNED for knob 6 came 27 ms after LEARN PARAM, and the screen took the name (seen).
+  That LEARN PARAM had the macro flag. Three more, sent while no other knob was reported learned, drew no answer.
+- **After LEARN was turned off,** CONTROL MAPPED came for knob 6 alone, with the index and hash it had learned. The other seven
+  screens were dark (seen). LEARN PARAM sent unasked for all eight, with their positions, didn't bring them back (seen).
+- **With nothing learned,** learn mode was turned on and off twice, and CONTROL MAPPED came for all eight knobs each time.
+- **Leaving learn mode from the host.** The plugin list under Bitwig's hash, and then DAW SELECT PLUGIN with the force byte on,
+  didn't end it (seen). A press of LEARN did, and all eight knobs were then asked for under that hash.
+- **Colors.** SET PLUGIN CONTROL DETAILS for knobs 7 and 8, with color schemes 15 and 71, showed nothing while those knobs were
+  dark (seen). It was also sent once while they had blank names; what showed then was not reported.
+
+**Consequence.** The device's own learn mode can't be used as it is for an instrument's page, since the first knob learned would
+cost the page its macros. Melbourne Instruments' serial interface has commands that clear a plugin's stored mappings
+and set a knob's, a color scheme included.[^serial-1.3] They have not been tried.
