@@ -79,7 +79,8 @@ let rotoCommandHelp = """
       macro learn on    with assigning on from the start, as a menu command would have it
       macro native      the same page, on which LEARN is left to the device: while it is on, a control
                         is given every 8 s, to find out whether the device says which knob took it.
-                        Once it is off, knobs 7 and 8 are given a color
+                        Once it is off, the page is listed under a new hash if a knob was learned, to
+                        find out whether all eight knobs come back
       color K SCHEME NAME
                         SET PLUGIN CONTROL DETAILS with a color scheme (0–82): name knob K (1–64)
       macro off         back to the stand-in plugins
@@ -449,9 +450,18 @@ final class RotoSession: @unchecked Sendable {
         case .learnMode(let on) where test.isNative:
             learnEnder += 1
             log("   LEARN \(on ? "ON: turn a knob" : "OFF")")
-            if on { giveControl(learnEnder) } else { colorKnobs(learnEnder) }
+            if on { giveControl(learnEnder); break }
+            guard !test.learned.isEmpty else { break }
+            for (knob, name) in test.learned { (test.names[0][knob], test.positions[0][knob]) = (name, 8192) }
+            test.learned = [:]
+            test.nativeRound += 1
+            macro = test
+            log("   a NEW HASH for the page")
+            sendMacroPlugin()
         case .controlLearned(let kind, let control) where test.isNative:
-            let name = test.givenCount > 0 ? MacroTest.givenNames[test.givenCount - 1] : "nothing given"
+            let name = test.givenCount > 0 ? MacroTest.givenNames[(test.givenCount - 1) % MacroTest.givenNames.count] : "nothing given"
+            if kind == .knob, (0..<8).contains(control) { test.learned[control] = name }
+            macro = test
             log("   LEARNED: \(kind) \(control + 1) took \"\(name)\"")
         case .controlMapped(let mapping) where test.isNative && mapping.parameterIndex >= MacroTest.firstGiven:
             let number = mapping.parameterIndex - MacroTest.firstGiven
@@ -538,26 +548,13 @@ final class RotoSession: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             defer { self.lock.unlock() }
-            guard press == self.learnEnder, var test = self.macro, test.isNative, MacroTest.givenNames.indices.contains(test.givenCount) else { return }
-            let number = test.givenCount
+            guard press == self.learnEnder, var test = self.macro, test.isNative else { return }
+            let number = test.givenCount % MacroTest.givenNames.count
             test.givenCount += 1
             self.macro = test
             self.log("   GIVING \"\(MacroTest.givenNames[number])\"\(number % 2 == 0 ? ", with the macro flag" : "")")
             self.send([.learnParameter(MacroTest.given(number))])
             self.giveControl(press)
-        }
-    }
-
-    /// Names knobs 7 and 8 in two colors, orange and red, 3 s after learn mode ends.
-    private func colorKnobs(_ press: Int) {
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            guard press == self.learnEnder, self.macro?.isNative == true else { return }
-            self.log("   COLORING knobs 7 and 8")
-            self.send([.controlDetails(.knob, control: 6, name: "Learning...", colorScheme: 15),
-                       .controlDetails(.knob, control: 7, name: "Learning...", colorScheme: 71)])
         }
     }
 

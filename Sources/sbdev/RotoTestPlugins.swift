@@ -96,6 +96,11 @@ struct MacroTest {
     var isNative = false
     /// How many controls `macro native` has given.
     var givenCount = 0
+    /// Counts the hashes `macro native` has used: a new one each time knobs were learned, since a stored
+    /// mapping ends the device's asking for all eight. It starts at the time, so that none was used before.
+    var nativeRound = Int(Date().timeIntervalSince1970)
+    /// The knobs learned since LEARN was turned on, with what each took.
+    var learned: [Int: String] = [:]
     /// The knob turned last while `isAssigning`, from 0.
     var chosenKnob: Int?
     /// The buttons (0–7) learned on `macro steps`, with the parameter index each was learned to.
@@ -173,7 +178,7 @@ struct MacroTest {
         // A hash of its own, so that buttons learned on `macro steps` are not learned for the app's
         // instruments or Bitwig's macro plugins, which share one hash.
         if preset != nil { details.hash = stepsHash }
-        if isNative { details.hash = RotoHash.of("sbdev macro native", length: 8) }
+        if isNative { details.hash = RotoHash.of("sbdev macro native \(nativeRound)", length: 8) }
         if usesOwnHash { details.hash = RotoHash.of("sbdev macro learn", length: 8) }
         return details
     }
