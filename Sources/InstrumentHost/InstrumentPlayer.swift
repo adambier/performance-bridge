@@ -231,7 +231,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             }
         }
         watchChanges(unit)
-        let knobs = HostedKnobs(unit: unit.audioUnit, macros: found, schedule: plugin.scheduleParameterBlock)
+        let knobs = HostedKnobs(unit: unit.audioUnit, macros: found,
+                                isVersion3: plugin.componentDescription.componentFlags & AudioComponentFlags.isV3AudioUnit.rawValue != 0,
+                                schedule: plugin.scheduleParameterBlock)
         knobs.setFast(isFast)
         self.knobs = knobs
         layOut(macroCount: found.count)
@@ -519,7 +521,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             }
         }, revision: layout.revision)
         let missing = layout.contents.filter { if case .missing = $0 { return true } else { return false } }.count
-        if missing > 0 { log("\(missing) assigned controls not found under their number and name") }
+        if missing > 0 { log("\(missing) assigned control\(missing == 1 ? "" : "s") not found by number and name") }
     }
 
     /// The knobs' names, as things stand.

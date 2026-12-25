@@ -9,10 +9,14 @@ import Foundation
 /// (docs/INSTRUMENT-HOST.md): it takes a value sent through the schedule block and keeps its old one
 /// when `AUParameter.value` alone is set; and `AudioUnitGetParameter` follows a preset change, where
 /// `AUParameter.value` and `AUParameter`'s names keep what they first had.
+///
+/// A version 3 Audio Unit is read and set through `AUParameter` alone: Model D 1.6.0 has been observed to
+/// refuse its parameters' addresses in `AudioUnitGetParameter` (error -10878).
 final class HostedKnobs: @unchecked Sendable {
     private let unit: AudioUnit
     private let macros: [AUParameter]
     private let schedule: AUScheduleParameterBlock
+    private let isVersion3: Bool
     private let queue = DispatchQueue(label: "Performance Bridge knobs", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
@@ -33,8 +37,9 @@ final class HostedKnobs: @unchecked Sendable {
         var controls: [UInt64: String]
     }
 
-    init(unit: AudioUnit, macros: [AUParameter], schedule: @escaping AUScheduleParameterBlock) {
+    init(unit: AudioUnit, macros: [AUParameter], isVersion3: Bool, schedule: @escaping AUScheduleParameterBlock) {
         self.unit = unit
+        self.isVersion3 = isVersion3
         self.macros = macros
         self.schedule = schedule
     }
@@ -91,8 +96,8 @@ final class HostedKnobs: @unchecked Sendable {
         guard !isClosed, revision ?? self.revision == self.revision,
               parameters.indices.contains(knob), let parameter = parameters[knob] else { return nil }
         readings.didSet(knob, to: fraction)
-        schedule(AUEventSampleTimeImmediate, 0, parameter.address,
-                 parameter.minValue + AUValue(fraction) * (parameter.maxValue - parameter.minValue))
+        let value = parameter.minValue + AUValue(fraction) * (parameter.maxValue - parameter.minValue)
+        if isVersion3 { parameter.value = value } else { schedule(AUEventSampleTimeImmediate, 0, parameter.address, value) }
         return parameter.address
     }
 
@@ -124,8 +129,8 @@ final class HostedKnobs: @unchecked Sendable {
                 texts.append("")
                 continue
             }
-            var value: AudioUnitParameterValue = 0
-            guard AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
+            var value = isVersion3 ? parameter.value : 0
+            guard isVersion3 || AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
             let span = parameter.maxValue - parameter.minValue
             let reported = span > 0 ? Double((value - parameter.minValue) / span) : 0
             lock.lock()
@@ -152,6 +157,7 @@ final class HostedKnobs: @unchecked Sendable {
     }
 
     private func names(of parameters: [AUParameter]) -> [String]? {
+        if isVersion3 { return parameters.map(\.displayName) }
         var names: [String] = []
         for parameter in parameters {
             var info = AudioUnitParameterInfo(), size = UInt32(MemoryLayout<AudioUnitParameterInfo>.size)

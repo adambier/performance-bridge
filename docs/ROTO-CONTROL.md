@@ -70,6 +70,8 @@ words ("inference", "untested").
     firmware 4.0.0.
 [^test-22]: [Test 22](#test-22-2026-12-24-midi-mode-and-buttons-for-stepping-presets) (2026-12-24), section 9;
     firmware 4.0.0.
+[^test-23]: [Test 23](#test-23-2026-12-24-learn-and-blank-knobs-on-a-macro-page) (2026-12-24), section 9;
+    firmware not read again.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
@@ -276,6 +278,11 @@ and track paging are MIX-mode features.[^sysex-1.6]
 With one that gave three pages, each press sent ROTO PAGE LEFT or RIGHT and the new page's index, and DAW SELECT PLUGIN
 with the force byte on put the device back on the middle page. LEARN didn't stay on for a macro plugin, and a button
 that wasn't learned sent nothing.
+
+**LEARN and blank knobs on a macro page.**[^test-23] Whether LEARN sends anything has been observed to depend on the plugin's hash:
+nothing under Bitwig's, and SET DEVICE LEARN under one of the project's own. In that second case the device stayed in
+its learn mode until LEARN was pressed again, and turned knobs sent nothing meanwhile. A knob with a blank name reports
+its touch and its turns as any other does.
 
 ## 4b. MIDI mode
 
@@ -1359,3 +1366,27 @@ after the press. Whether the screens flickered was not reported.
 - The buttons under the knobs would have to be learned on an ordinary plugin of the same hash first, and it seems the
   knobs too. That a macro plugin takes over an ordinary one's learned controls may not be intended (a guess), so
   the app shouldn't rely on it.
+
+### Test 23 (2026-12-24): LEARN and blank knobs on a macro page
+
+**Setup.** Adam's Roto-Control with `sbdev roto`, `macro learn`: a macro plugin of one page with four named knobs and four blank
+ones. The question was whether a host can use LEARN to start assigning knobs, and tell which knob is turned. The counts were
+taken from the logs by a script, and what the screens showed is Adam's report. The logs are kept outside this repository.
+
+| Run | Plugin hash | LEARN pressed | Knobs turned |
+|---|---|---|---|
+| 1 | Bitwig's | Nothing was sent; nothing changed (seen) | None recorded |
+| 2 | The project's own | On, and off at the second press 8.8 s later | Knob 1 before LEARN: 200 position messages. None recorded while it was on |
+| 3 | The project's own | On, and off at the second press 41 s later | Knobs 6 and 2 while it was on: nothing |
+| 4 | Bitwig's, with "Assign Knobs" sent as the track name | Nothing was sent; nothing changed (seen) | Knobs 6 and 7, both blank, and knob 2: a touch and position messages from each, 355 in all |
+
+- **The screen.** In run 2 it switched to a learn display. In run 3 it named the knob turned ("Knob 6", then "Knob 2"; seen). In both, the
+  device sent the host nothing between the two presses.
+- **Ending learn mode from the host** (run 3). DAW SELECT PLUGIN with the force byte on, the plugin list sent again, and an empty list followed
+  by the full one, 0.7 s apart: none ended it.
+- **Test 22 differs.** There, with a macro plugin of three pages, LEARN went off by itself within 0.16 s. Whether the number of pages makes the
+  difference is not known.
+- **The MENU window's bottom line** took "Assign Knobs", "Knob 6: move", and so on, 12 characters, as SET CURRENT TRACK NAME (seen, run 4).
+
+**Consequence.** LEARN can't start assigning in the app, whose macro page uses Bitwig's hash. A menu command does (`docs/INSTRUMENT-HOST.md`,
+section 9). Under that hash an accidental press has been observed to change nothing.

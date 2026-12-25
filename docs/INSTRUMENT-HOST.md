@@ -15,7 +15,8 @@ Inferences are called inferences.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
-back late (section 3) have been checked with `sbdev instrument`, not on the devices.
+back late (section 3) have been checked with `sbdev instrument`, not on the devices. Assigning controls to the
+knobs (section 9) was built on 2026-12-24 and has not been used on the devices yet.
 
 ## 1. Turning it on
 
@@ -38,6 +39,8 @@ an Instruments tab. Every setting there takes effect at once:
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
   turned on. Both worked as expected in the app, except that turning hosting on was not tried (build 736,
   Adam's report).
+- **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
+  (section 9).
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
 - **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
   still counts as running. The instrument stays loaded as it is.
@@ -52,7 +55,9 @@ an Instruments tab. Every setting there takes effect at once:
 | `InstrumentPlayer` | Loads the Audio Unit, watches its process, reads its state, and shows its window |
 | `InstrumentAudio`, `AudioOutputs` | The audio engine on a chosen device and pair of outputs, and the counts of overloads, late cycles, and gaps |
 | `KeyboardInput`, `KeyboardMessages` | MIDI from the keyboards; channel messages only, so no clock and no SysEx |
-| `HostedMacros` | The macros' values, texts, and names |
+| `HostedKnobs` | The values, texts, and names of what is on the knobs |
+| `KnobAssignments`, `KnobLayout` | What each knob controls, the user's assignments, and their file (pure) |
+| `MoveDetector` | Which control the user moved in the plugin's window (pure) |
 | `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
 | `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
 | `InstrumentNames`, `InstrumentSetup` | Names from a state; the saved setup, its file, and when to save (pure) |
@@ -107,6 +112,9 @@ new one is told of the mode the device is in, as if the device had said it again
   load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
   that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
   without anyone at the controls, so the second try was checked with failures made on purpose.
+- **Version 3 Audio Units.** Model D 1.6.0 is one. `AudioUnitGetParameter` has been observed to refuse its
+  parameters' addresses (error −10878), so the app reads and sets a version 3 instrument through
+  `AUParameter` alone.[^assign]
 - **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
   the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
   macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
@@ -147,6 +155,7 @@ another instrument drops the state of the one before.
   note has been played for 2 s, or after 60 s of steady change, and when the instrument is closed.
 - A file named "Instrument Setup Loading" is there while a setup loads. If the app finds it when it
   opens, it doesn't load the setup. It says so, in the Instruments tab, and waits for Load.
+- What the user has assigned to the knobs is in a file of its own, "Knob Assignments.plist" (section 9).
 - A setup file that can't be read is kept as "Instrument Setup (unreadable).plist".
 
 ## 5. Checks without anyone at the controls
@@ -242,10 +251,11 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
   code that hides it. When it happens, and what brings it back, are not recorded;
 - Pigments' settings panel, which makes its window wider. The app's window stayed as it was, so the panel was
   cut off, and its edge couldn't be dragged (seen, 2026-12-24).[^presets] In `sbdev presets`, whose window
-  follows the size the plugin asks for, the panel showed;
+  follows the size the plugin asks for, the panel showed. The app's window now does the same, which has not
+  been tried with the panel yet;
 - MPE;
-- letting the user assign a plugin's controls to the knobs and name them, remembered for each plugin. That
-  would serve instruments whose macros aren't recognized;
+- assigning controls to the knobs, on the devices, and whether Serum 2 and Model D say which control was moved by
+  hand (section 9);
 - looking for missed preset changes in every instrument, by asking only for the preset's name;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
 - the second page of an instrument with 9 to 15 macros;
@@ -310,6 +320,57 @@ nothing. They did send with a stand-in that said it had three pages and was sent
 after each press. The buttons under the knobs send nothing on a macro page unless they were learned under the
 same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs the arrows for its pages.
 
+## 9. Assigning controls to knobs
+
+Any knob can be given a control of the loaded instrument, with a name of the user's choosing.
+
+1. Choose Assign Knobs in the menu's Instrument submenu. The bottom line of the Roto-Control's MENU window then
+   says "Assign Knobs".
+2. Turn the knob to assign. The line says "Knob 6: move". The knob moves nothing meanwhile.
+3. Move the control in the instrument's window. The knob takes its name and goes to its position.
+4. Repeat for other knobs. Choose Assign Knobs again to finish.
+
+In Settings, Instruments, the Knobs list shows every knob. There a control can be chosen from a searchable list, renamed, or
+cleared, and Put Macros Back clears what is assigned over a macro.
+
+**The rules.**
+
+- One list, `KnobLayout`, says what each knob controls: a macro, an assigned control, or nothing. The macros have the
+  first knobs. Assigning over one replaces it, and clearing the knob brings it back.
+- Assignments belong to the instrument, not to the preset, and are in "Knob Assignments.plist". Nothing is stored on the
+  Roto-Control. A file that can't be read is kept under another name, never over an earlier one.
+- A control is saved with its number and the name the plugin gave it as it opened, before a preset was
+  restored. Both must match. Where they don't, the knob is blank and the list says "not found", so that another
+  control is never moved.
+- The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
+- There are up to four pages of eight. Another page comes only when the ones before are full, and an empty one shows only
+  while assigning.
+- A knob with a new control goes to the control's value. Its turns count only once it has been there, and a
+  value or turn from before the change is dropped, so the control doesn't jump.
+
+**Why LEARN doesn't start it.** Under the plugin hash the app uses, pressing LEARN sent nothing. Under another hash it did,
+but the device then stayed in a learn mode of its own, in which turned knobs sent nothing (`docs/ROTO-CONTROL.md`, test 23).
+
+**How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
+observer (touch, value, and release), and Audio Unit events.[^assign]
+
+| Instrument | One control set by the host | A control moved by hand | A preset change |
+|---|---|---|---|
+| Pigments 7.0.1 | Reported alone, with no touch | Three controls, each reported alone in all three ways, with a touch and a release | Nothing reported as moved |
+| Serum 2 2.1.5 | Reported alone, with no touch | Not tried | Not tried |
+| Model D 1.6.0 | Not tried | Not tried | Made by the host, a factory preset: 68 of 70 parameters at once, each with a touch, a value, and a release |
+
+So a touch alone proves nothing. `MoveDetector` waits 0.25 s after the first value and takes a control only if it is the only one that
+moved, or the only one touched among four at most. It takes nothing for 1 s after many have moved or after a preset
+notice, and it ignores what the app has set itself. The app uses the two observers. The Audio Unit events told no more in
+these runs, and Model D refused one registration for each of its parameters.
+
+Parameters that the plugin marks as not writable, such as Pigments' "Next Preset", can't be assigned.
+
+**Checked without anyone at the controls.** `sbdev instrument NAME --assign CONTROL` puts a control on the first knob after the
+macros, sets it, and reads it back, also in a second copy given the first one's state. It passed with Pigments ("F1 Cutoff"), Serum 2 ("A Level"),
+and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a control moved by hand.[^assign]
+
 [^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
     2.1.5, Acid V 1.1.5, Kontrast 1.17.0, and Mariana 1.2.0. Counted by a script over the seven logs. What
     was seen on the devices is Adam's report.
@@ -328,6 +389,7 @@ same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs 
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
+
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
@@ -359,3 +421,5 @@ same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs 
 [^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
     by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
     windows is Adam's report.
+[^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
+    loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.

@@ -18,13 +18,9 @@ struct InstrumentKnobsView: View {
             Button("Put Macros Back") { instruments.restoreMacros() }
                 .disabled(!instruments.canRestoreMacros)
         }
-        if pageCount == 1 {
-            rows
-        } else {
-            // One page's height, so that the window stays on the screen.
-            ScrollView { rows.padding(.trailing, 12) }
-                .frame(height: 290)
-        }
+        // Of one height, so that the window stays on a small screen.
+        ScrollView { rows.padding(.trailing, 14) }
+            .frame(height: 180)
         if hasMissing {
             Text("\(instruments.name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them or clear them.")
                 .font(.callout)
