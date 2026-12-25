@@ -88,6 +88,12 @@ struct MacroTest {
     var page = 0
     /// The preset number of `macro steps`, or `nil` for a plugin whose pages are pages.
     var preset: Int?
+    /// Whether `macro learn` goes under a hash that isn't Bitwig's.
+    var usesOwnHash = false
+    /// Whether `macro learn` takes knobs to be assigned, switched by LEARN; `nil` for the other plugins.
+    var isAssigning: Bool?
+    /// The knob turned last while `isAssigning`, from 0.
+    var chosenKnob: Int?
     /// The buttons (0–7) learned on `macro steps`, with the parameter index each was learned to.
     var stepButtons: [Int: Int] = [:]
     /// The hash `macro steps` is sent under.
@@ -122,6 +128,18 @@ struct MacroTest {
         return test
     }
 
+    /// `macro learn`: four macros and four knobs with blank names, to see what LEARN sends and whether a
+    /// blank knob reports its turns.
+    /// Under Bitwig's hash, which the app's instruments have too, or under one of its own.
+    static func learn(ownHash: Bool) -> MacroTest {
+        var test = MacroTest(pages: 1, wait: true)
+        test.usesOwnHash = ownHash
+        test.names = [["Timbre", "Time", "Unison", "Reverb", "", "", "", ""]]
+        test.positions = [[3000, 6000, 9000, 12000, 0, 0, 0, 0]]
+        test.isAssigning = false
+        return test
+    }
+
     /// The page as an index into `names` and `positions` (the device's value, kept in range).
     var pageIndex: Int { min(max(page, 0), names.count - 1) }
 
@@ -131,6 +149,7 @@ struct MacroTest {
         // A hash of its own, so that buttons learned on `macro steps` are not learned for the app's
         // instruments or Bitwig's macro plugins, which share one hash.
         if preset != nil { details.hash = stepsHash }
+        if usesOwnHash { details.hash = RotoHash.of("sbdev macro learn", length: 8) }
         return details
     }
 

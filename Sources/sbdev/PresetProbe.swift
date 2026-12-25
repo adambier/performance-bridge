@@ -31,6 +31,8 @@ let presetProbeUsage = """
       --window-behind    the same window, behind the others, for the steps only
       --port NAME        with --window: publish a MIDI port NAME and play what comes in to the plugin
       --parameters       list every parameter
+      --moves            with --window: say which parameters the plugin reports as moved, by each of
+                         three ways a host can be told, a line for each burst
     """
 
 #if os(macOS)
@@ -45,7 +47,7 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
     var state: Data?
     var steps: [String] = []
     var seconds = 2.5
-    var showsWindow = false, showsWindowBehind = false, listsParameters = false
+    var showsWindow = false, showsWindowBehind = false, listsParameters = false, reportsMoves = false
     var portName: String?
     private let engine = AVAudioEngine()
     private var unit: AVAudioUnit!
@@ -55,6 +57,7 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
     private var sizes: NSKeyValueObservation?, frames: NSObjectProtocol?
     private var port: VirtualMIDIPort?
     private var notices = 0
+    private var moves: MoveWatch?
     private var peak: Float = 0
     private var before: Look?
     private let began = Date()
@@ -333,6 +336,7 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
                 say("publishing \"\(portName)\"")
             } catch { fail("\(error)") }
         }
+        if reportsMoves { moves = MoveWatch(unit: unit) { [weak self] in self?.say($0) } }
         readSteps()
         say("watching; type a step and press Return, or press Control-C to stop")
         var last = 0
@@ -358,6 +362,86 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Compares three ways a host is told that a plugin's control was moved: the parameter tree's value
+/// observer, its automation observer (touch, value, release), and the older Audio Unit events (gesture
+/// begins and ends, value changes).
+@MainActor
+private final class MoveWatch {
+    private struct Move {
+        var counts: [String: Int] = [:], first = 0.0, last = 0.0, value: Float = 0
+    }
+    private let names: [AUParameterAddress: String], say: (String) -> Void
+    private var moves: [AUParameterAddress: Move] = [:]
+    private var tokens: [AUParameterObserverToken] = []
+    private var listener: AUEventListenerRef?
+    private var timer: Timer?
+
+    init(unit: AVAudioUnit, say: @escaping (String) -> Void) {
+        self.say = say
+        let tree = unit.auAudioUnit.parameterTree, parameters = tree?.allParameters ?? []
+        names = Dictionary(parameters.map { ($0.address, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        if let tree {
+            tokens.append(tree.token(byAddingParameterObserver: { [weak self] address, value in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.note(address, "observer", value) } }
+            }))
+            tokens.append(tree.token(byAddingParameterAutomationObserver: { [weak self] count, events in
+                let copy = (0..<count).map { (events[$0].address, events[$0].eventType, events[$0].value) }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        for (address, type, value) in copy {
+                            self?.note(address, type == .touch ? "automation touch" : type == .release ? "automation release" : "automation value", value)
+                        }
+                    }
+                }
+            }))
+        }
+        let created = AUEventListenerCreateWithDispatchQueue(&listener, 0.01, 0.01, .main) { [weak self] _, event, _, value in
+            let type = event.pointee.mEventType, address = AUParameterAddress(event.pointee.mArgument.mParameter.mParameterID)
+            MainActor.assumeIsolated {
+                self?.note(address, type == .beginParameterChangeGesture ? "event begin"
+                    : type == .endParameterChangeGesture ? "event end" : "event value", value)
+            }
+        }
+        guard created == noErr, let listener else {
+            say("no Audio Unit events: error \(created)")
+            return
+        }
+        var failed = 0
+        for parameter in parameters {
+            let id = AudioUnitParameter(mAudioUnit: unit.audioUnit, mParameterID: AudioUnitParameterID(parameter.address),
+                                        mScope: kAudioUnitScope_Global, mElement: 0)
+            for type in [AudioUnitEventType.beginParameterChangeGesture, .endParameterChangeGesture, .parameterValueChange] {
+                var event = AudioUnitEvent(mEventType: type, mArgument: .init(mParameter: id))
+                if AUEventListenerAddEventType(listener, nil, &event) != noErr { failed += 1 }
+            }
+        }
+        say("watching the moves of \(parameters.count) parameters" + (failed > 0 ? "; \(failed) event types refused" : ""))
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.report() } }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func note(_ address: AUParameterAddress, _ way: String, _ value: Float) {
+        let now = ProcessInfo.processInfo.systemUptime
+        var move = moves[address] ?? Move(first: now)
+        move.counts[way, default: 0] += 1
+        move.last = now
+        move.value = value
+        moves[address] = move
+    }
+
+    /// Prints what moved once nothing has for 0.5 s.
+    private func report() {
+        guard let last = moves.values.map(\.last).max(), ProcessInfo.processInfo.systemUptime - last > 0.5 else { return }
+        say("MOVED: \(moves.count) parameter\(moves.count == 1 ? "" : "s")")
+        for (address, move) in moves.sorted(by: { $0.value.first < $1.value.first }).prefix(6) {
+            say("    \(address) \"\(names[address] ?? "?")\" now \(move.value): "
+                + move.counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+        }
+        moves = [:]
+    }
+}
+
 func presetProbe(_ arguments: ArraySlice<String>) -> Never {
     var rest = arguments, words: [String] = []
     func value(_ option: String) -> String {
@@ -376,6 +460,7 @@ func presetProbe(_ arguments: ArraySlice<String>) -> Never {
             case "--window": probe.showsWindow = true
             case "--window-behind": probe.showsWindowBehind = true
             case "--port": probe.portName = value(argument)
+            case "--moves": probe.reportsMoves = true
             case "--parameters": probe.listsParameters = true
             case "-h", "--help": print(presetProbeUsage); exit(0)
             default:

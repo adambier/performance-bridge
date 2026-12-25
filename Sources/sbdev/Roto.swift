@@ -72,6 +72,11 @@ let rotoCommandHelp = """
       macro steps P     the same under the hash of stand-in plugin P (1–4), to see whether buttons
                         learned on that ordinary plugin come along: the first of each pair is
                         Previous, the second Next
+      macro learn       four macros and four blank knobs, to find out whether LEARN and a blank knob
+                        can be used to assign controls: each press of LEARN is reported and
+                        turns assigning on or off, and the knob turned while it is on is named
+      macro learn own   the same under a hash of its own instead of Bitwig's macro plugins'
+      macro learn on    with assigning on from the start, as a menu command would have it
       macro off         back to the stand-in plugins
       hex BYTES         send raw bytes, e.g. hex F0 00 22 03 02 0A 0D F7
       restart           start the handshake again (DAW STARTED)
@@ -250,6 +255,8 @@ final class RotoSession: @unchecked Sendable {
     private var mappings: [String: Int] = [:]
     /// The macro plugin of the `macro` command, while it replaces the stand-in plugins.
     private var macro: MacroTest?
+    /// The presses of LEARN counted, and the way now being tried to end the device's learn mode.
+    private var learnEnder = 0, learnStep: Int?
 
     init(options: RotoOptions) {
         self.options = options
@@ -322,6 +329,7 @@ final class RotoSession: @unchecked Sendable {
                     if elapsed < 2 { line += String(format: "   [%.0f ms after a knob command]", elapsed * 1000) }
                 }
                 log(line, at: arrived)
+                if inPluginMode, case .knob(let index, _) = event { turnedWhileAssigning(index) }
             }
         }
     }
@@ -433,6 +441,23 @@ final class RotoSession: @unchecked Sendable {
             guard index == 0 else { log("   only plugin 1 exists"); break }
             // A guess: the device selected the plugin itself, so only the parameters are sent.
             if !test.wait { sendMacroParameters() }
+        case .learnMode(let on) where test.isAssigning != nil:
+            // In the device's own learn mode a turned knob sends nothing, so it is brought out of it again;
+            // the "off" that follows is then not a press.
+            if on {
+                learnEnder += 1
+                endLearnMode(learnEnder, step: 0)
+            } else if let step = learnStep {
+                log("   learn mode ENDED by: \(Self.learnEnders[step].name)")
+                learnStep = nil
+                break
+            }
+            guard let was = test.isAssigning else { break }
+            test.isAssigning = !was
+            test.chosenKnob = nil
+            macro = test
+            log("   LEARN PRESSED: assigning \(was ? "off" : "on")")
+            send([.currentTrackName(was ? "Glass" : "Assign Knobs")])
         case .controlMapped(let mapping) where test.preset != nil && MacroTest.stepIndexes.contains(mapping.parameterIndex):
             test.stepButtons[mapping.control] = mapping.parameterIndex
             macro = test
@@ -490,6 +515,42 @@ final class RotoSession: @unchecked Sendable {
         }
     }
 
+    /// What might bring the device out of its learn mode, tried in this order.
+    private static let learnEnders: [(name: String, messages: (MacroTest) -> [RotoOutgoing])] = [
+        ("DAW SELECT PLUGIN, forced", { [.dawSelectPlugin(index: 0, macroPage: $0.pageIndex, force: true)] }),
+        ("the plugin list", { [.pluginCount(1), .firstPlugin(0), .pluginDetails($0.details), .pluginDetailsEnd,
+                               .dawSelectPlugin(index: 0, macroPage: $0.pageIndex, force: true)] }),
+        ("an empty plugin list, then the list", { [.pluginCount(0), .firstPlugin(0), .pluginDetailsEnd,
+                                                   .pluginCount(1), .firstPlugin(0), .pluginDetails($0.details), .pluginDetailsEnd,
+                                                   .dawSelectPlugin(index: 0, macroPage: $0.pageIndex, force: true)] }),
+    ]
+
+    /// Tries one way after another, 0.7 s apart, until the device says that learn mode is off.
+    private func endLearnMode(_ press: Int, step: Int) {
+        guard let test = macro, press == learnEnder, step == 0 || learnStep != nil else { return }
+        guard Self.learnEnders.indices.contains(step) else {
+            learnStep = nil
+            return log("   nothing ended learn mode")
+        }
+        learnStep = step
+        send(Self.learnEnders[step].messages(test))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.endLearnMode(press, step: step + 1)
+            self.lock.unlock()
+        }
+    }
+
+    /// Notes the knob turned while `macro learn` assigns.
+    private func turnedWhileAssigning(_ knob: Int) {
+        guard var test = macro, test.isAssigning == true, test.chosenKnob != knob else { return }
+        test.chosenKnob = knob
+        macro = test
+        log("   KNOB CHOSEN: \(knob + 1)")
+        send([.currentTrackName("Knob \(knob + 1): move")])
+    }
+
     /// Steps 1–3 of the macro sequence: NUM PLUGINS, FIRST PLUGIN, PLUGIN DETAILS, PLUGIN DETAILS
     /// END, and DAW SELECT PLUGIN; then, unless waiting, the parameters (unasked: this project's
     /// own variant, since Bitwig's integration stops after DAW SELECT PLUGIN). The integration sets
@@ -499,6 +560,7 @@ final class RotoSession: @unchecked Sendable {
         send([.pluginCount(1), .firstPlugin(0), .pluginDetails(test.details), .pluginDetailsEnd,
               .dawSelectPlugin(index: 0, macroPage: test.pageIndex, force: false)])
         if let preset = test.preset { send([.currentTrackName("Preset \(preset)")]) }
+        if let assigning = test.isAssigning { send([.currentTrackName(assigning ? "Assign Knobs" : "Glass")]) }
         if !test.wait { sendMacroParameters() }
     }
 
@@ -673,6 +735,14 @@ final class RotoSession: @unchecked Sendable {
                     test.stepsHash = testPlugins[number].hash
                 }
                 macro = test
+                mappings.removeAll()
+                pendingLearn = nil
+                sendMacroPlugin()
+                break
+            }
+            if words.count > 1, words[1].lowercased() == "learn" {
+                macro = .learn(ownHash: words.contains("own"))
+                if words.contains("on") { macro?.isAssigning = true }
                 mappings.removeAll()
                 pendingLearn = nil
                 sendMacroPlugin()
