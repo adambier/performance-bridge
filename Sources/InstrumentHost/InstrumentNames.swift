@@ -19,9 +19,13 @@ public struct InstrumentStatePreset: Equatable, Sendable {
     }
 
     /// Reads the state an instrument gives its host. `nil` unless it holds a preset in the text form
-    /// that Arturia's instruments have been observed to give under the key "Controller State"
-    /// (docs/INSTRUMENT-HOST.md).
+    /// that Arturia's instruments have been observed to give under the key "Controller State", or in
+    /// Airteq's (docs/INSTRUMENT-HOST.md).
     public init?(state: [String: Any]) {
+        if let data = state["jucePluginState"] as? Data, let preset = AirteqState.preset(in: data) {
+            self = preset
+            return
+        }
         let preset: ArturiaPresetFile?
         switch state["Controller State"] {
         case let data as Data: preset = ArturiaPresetFile(bytes: Array(data))

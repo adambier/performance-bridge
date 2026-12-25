@@ -23,6 +23,46 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertNil(InstrumentStatePreset(state: [:]))
     }
 
+    /// A state laid out as Airteq's has been observed to be, with made-up contents.
+    private func airteqState(_ macros: [[String]], maker: String = "Airteq 1.0", cut: Int = 0) -> [String: Any] {
+        func number(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+        func text(_ text: String) -> [UInt8] { number(text.utf8.count) + Array(text.utf8) }
+        func record(_ name: String, _ macros: [[String]]) -> [UInt8] {
+            var body = text("2026/01/01") + text(maker) + [9, 9, 9] + Array("tdtM".utf8) + number(20) + text(name)
+            body += number(1) + number(2) + text("Not") + text("These") + number(2)
+            body += Array("PrsU".utf8) + [UInt8](repeating: 0, count: 7)
+            for pair in macros { body += number(1) + number(2) + pair.flatMap(text) + number(2) + number(1) }
+            return Array("XFTP".utf8) + number(body.count) + body
+        }
+        let bytes = [UInt8](repeating: 7, count: 20) + record("Test Tone", macros) + record("Another", [["Wrong", "Wrong"]])
+        // After other bytes, since a `Data` needn't start at 0.
+        return ["jucePluginState": Data([1, 2, 3] + bytes.dropLast(cut)).dropFirst(3)]
+    }
+
+    func testAirteqsNamesAreReadFromItsState() {
+        func labels(_ macros: [[String]]) -> [String?]? { InstrumentStatePreset(state: airteqState(macros))?.macroLabels }
+        XCTAssertEqual(InstrumentStatePreset(state: airteqState([["Shine", "Grit"]])),
+                       InstrumentStatePreset(name: "Test Tone", macroLabels: ["Shine", "Grit"]))
+        XCTAssertEqual(labels([["Shine", ""]]), ["Shine", nil])
+        XCTAssertEqual(labels([["", "Größe"]]), [nil, "Größe"])
+        XCTAssertEqual(labels([["", ""]]), [], "no names")
+        XCTAssertEqual(labels([["Shine", "Grit"], ["Air", "Dust"]]), [], "unclear which")
+        XCTAssertEqual(labels([["Shi\u{1}ne", "Grit"]]), [], "not a text")
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro 1", "Macro 2"], labels: ["Shine", nil]), ["Shine", nil])
+    }
+
+    func testAStateThatIsNotAirteqsGivesNothing() {
+        XCTAssertNil(InstrumentStatePreset(state: airteqState([["Shine", "Grit"]], maker: "Another 1.0")))
+        XCTAssertNil(InstrumentStatePreset(state: ["jucePluginState": Data()]))
+        XCTAssertNil(InstrumentStatePreset(state: ["jucePluginState": Data("XFTP".utf8)]))
+        // Cut short anywhere, it gives the names or nothing, and never crashes.
+        let whole = (airteqState([["Shine", "Grit"]])["jucePluginState"] as? Data)?.count ?? 0
+        for cut in 0...whole {
+            let preset = InstrumentStatePreset(state: airteqState([["Shine", "Grit"]], cut: cut))
+            if let preset { XCTAssertEqual(preset.macroLabels, ["Shine", "Grit"]) }
+        }
+    }
+
     func testMacrosAreFoundUnderBothNames() {
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Macro 1", "Macro 2", "Macro 3", "Macro 4"]), [1, 2, 3, 4])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Macro4", "Macro3", "Macro2", "Macro1"]), [3, 2, 1, 0])

@@ -36,7 +36,8 @@ an Instruments tab. Every setting there takes effect at once:
   shows its window, or loads it when it isn't loaded.
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
-  turned on.
+  turned on. Both worked as expected in the app, except that turning hosting on was not tried (build 736,
+  Adam's report).
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
 - **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
   still counts as running. The instrument stays loaded as it is.
@@ -111,6 +112,10 @@ new one is told of the mode the device is in, as if the device had said it again
   macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
   if every macro with a name of its own starts with its own number, so that a name such as "2-Step" stays
   whole. It also takes off "Macros: ".
+- **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
+  hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
+  app reads them there (`AirteqState`). What it reads matched for five presets.[^airteq] If the state
+  doesn't fit what was seen, the knobs keep "Macro 1" and "Macro 2".
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
 - **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
@@ -254,6 +259,9 @@ The app gives the instrument no tempo yet.
 [^keylab]: The same run. `sbdev midi` recorded each of the KeyLab 61 mk3's ports, and a script counted the
     messages. The DAW program was recorded separately, later in the same run. The program used before it
     was not noted.
+[^airteq]: Airteq 1.0.2 in build 736 of the app, 2026-12-24, on macOS 27.2.1. Adam read the names in Airteq's window for
+    three of the presets. For the other two, the starting preset's own description says that its macro 1 is
+    linked to Air, and the last has the same names as the one before it.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
