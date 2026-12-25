@@ -17,6 +17,10 @@ final class MacroPageDriverTests: XCTestCase {
         return driver
     }
 
+    private func listing(_ pages: Int, round: Int = 0) -> MacroPageMessage {
+        .message(.pluginDetails(MacroPageDriver.details(name: "Synth", pages: pages, round: round)))
+    }
+
     private func blank(_ number: Int) -> MacroPageMessage { .message(.learnParameter(.macro(number, name: "", position: 0))) }
 
     private let noTexts = ["", "", "", ""]
@@ -38,7 +42,7 @@ final class MacroPageDriverTests: XCTestCase {
         _ = driver.setInstrument(name: "Synth", layout: .macros(4))
         _ = driver.setPreset(name: "Glass", labels: [])
         let sent = driver.enterPluginMode()
-        XCTAssertTrue(sent.contains(.message(.pluginDetails(.macro(index: 0, name: "Synth", pages: 1)))))
+        XCTAssertTrue(sent.contains(listing(1)))
         XCTAssertEqual(sent.last, .message(.currentTrackName("Glass")))
     }
 
@@ -153,7 +157,7 @@ final class MacroPageDriverTests: XCTestCase {
     func testTheSecondPageHasMacrosNineAndUp() {
         var driver = MacroPageDriver()
         XCTAssertEqual(driver.setInstrument(name: "Synth", layout: .macros(10)), [])
-        XCTAssertTrue(driver.enterPluginMode().contains(.message(.pluginDetails(.macro(index: 0, name: "Synth", pages: 2)))))
+        XCTAssertTrue(driver.enterPluginMode().contains(listing(2)))
         let texts = [String](repeating: "", count: 10)
         var values = [Double](repeating: 0, count: 10)
         values[8] = 1
@@ -296,7 +300,7 @@ final class MacroPageDriverTests: XCTestCase {
 
     func testAFullPageGetsAnotherOnlyWhileAssigning() {
         var driver = ready(8)
-        func pages(_ count: Int) -> MacroPageMessage { .message(.pluginDetails(.macro(index: 0, name: "Synth", pages: count))) }
+        func pages(_ count: Int) -> MacroPageMessage { listing(count) }
         XCTAssertTrue(driver.setAssigning(true).contains(pages(2)))
         _ = driver.fromDevice(.message(.macroPage(1)), now: 1)
         XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [blank(1)])
@@ -308,6 +312,96 @@ final class MacroPageDriverTests: XCTestCase {
         _ = driver.setLayout(KnobLayout(KnobLayout.macros(8).contents + [.control(cutoff)], revision: 1), labels: [])
         XCTAssertEqual(driver.setAssigning(false).last, .message(.currentTrackName("")))
         XCTAssertEqual(driver.layout.pageCount(isAssigning: false), 2, "it stays once something is on it")
+    }
+
+    // MARK: LEARN on the device (docs/ROTO-CONTROL.md, test 24)
+
+    private func learned(_ knob: Int) -> RotoInput { .message(.controlLearned(.knob, control: knob)) }
+
+    /// CONTROL MAPPED for a control that knob 6 learned in `round`.
+    private func mappedOffer(round: Int) -> RotoInput {
+        .message(.controlMapped(RotoControlMapping(parameterIndex: MacroPageDriver.firstOffered + round * MacroPageDriver.offeredPerRound,
+                                                   parameterHash: .macroParameter(1), kind: .knob, control: 5, isMacro: true)))
+    }
+
+    func testLearnOffersTheMovedControlAndSaysWhichKnobTookIt() {
+        var driver = ready()
+        XCTAssertEqual(driver.offer(cutoff, value: 1), [], "not in learn mode")
+        XCTAssertEqual(driver.fromDevice(.message(.learnMode(true)), now: 1), .init(learning: true))
+        guard case .message(.learnParameter(let first))? = driver.offer(cutoff, value: 1).first else { return XCTFail("no LEARN PARAM") }
+        XCTAssertEqual(first.name, cutoff.name)
+        XCTAssertEqual(first.position, 16383)
+        XCTAssertTrue(first.isMacro)
+        XCTAssertGreaterThan(first.index, 8, "not one of the page's own")
+        XCTAssertEqual(driver.fromDevice(learned(5), now: 2).learned, LearnedKnob(knob: 5, control: cutoff))
+        guard case .message(.learnParameter(let second))? = driver.offer(cutoff, value: 0).first else { return XCTFail("no LEARN PARAM") }
+        XCTAssertNotEqual(first.index, second.index, "another number for the next knob")
+    }
+
+    func testNothingElseIsSentInLearnMode() {
+        var driver = ready()
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        XCTAssertEqual(driver.setValues([1, 1, 1, 1], texts: ["a", "b", "c", "d"], now: 2), [])
+        XCTAssertEqual(driver.setPreset(name: "Glass", labels: ["Timbre"]), [])
+        XCTAssertEqual(driver.setLayout(withCutoff, labels: []), [])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 900)), now: 3), .init())
+        XCTAssertEqual(driver.setInstrument(name: "Synth", layout: .macros(4)), [])
+        XCTAssertTrue(driver.fromDevice(.message(.learnMode(false)), now: 4).messages.contains(listing(1)), "listed once it ends")
+    }
+
+    func testAPageIsListedUnderANewHashOnlyAfterAKnobIsLearned() {
+        var driver = ready()
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        XCTAssertEqual(driver.fromDevice(.message(.learnMode(false)), now: 2), .init(messages: [.message(.currentTrackName(""))], learning: false))
+        XCTAssertEqual(driver.pageRound, 0)
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 3)
+        _ = driver.offer(cutoff, value: 0.5)
+        _ = driver.fromDevice(learned(5), now: 4)
+        XCTAssertEqual(driver.pageRound, 1, "kept at once, in case the app ends now")
+        _ = driver.setLayout(withCutoff, labels: [])
+        let after = driver.fromDevice(.message(.learnMode(false)), now: 5)
+        XCTAssertTrue(after.messages.contains(listing(1, round: 1)))
+        XCTAssertEqual(driver.pageRound, 1)
+        // The device's late answer for the hash before is not taken for one of this hash.
+        XCTAssertEqual(driver.fromDevice(mappedOffer(round: 0), now: 5.1), .init())
+        XCTAssertEqual(driver.pageRound, 1)
+        // The assigned knob waits for its control's value.
+        XCTAssertEqual(driver.fromDevice(mapped(6), now: 5.2).messages, [])
+        XCTAssertEqual(driver.setValues([0, 0, 0, 0, 0, 1], texts: ["", "", "", "", "", "9"], revision: 1, now: 5.3),
+                       [.message(.learnParameter(.macro(6, name: cutoff.name, position: 16383)))])
+    }
+
+    func testAHashTheDeviceHasLearnedUnderBeforeIsLeft() {
+        var driver = ready()
+        let answer = driver.fromDevice(mappedOffer(round: 0), now: 1)
+        XCTAssertTrue(answer.messages.contains(listing(1, round: 1)))
+        XCTAssertEqual(driver.pageRound, 1)
+        driver.setPageRound(7)
+        XCTAssertTrue(driver.enterPluginMode().contains(listing(1, round: 7)))
+    }
+
+    func testLearnOffEndsAssigningBegunInTheApp() {
+        var driver = choosing()
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 10)
+        XCTAssertNil(driver.chosenKnob)
+        _ = driver.fromDevice(.message(.learnMode(false)), now: 11)
+        XCTAssertFalse(driver.isAssigning)
+    }
+
+    func testAButtonLearnedAssignsNothing() {
+        var driver = ready()
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        _ = driver.offer(cutoff, value: 0)
+        XCTAssertNil(driver.fromDevice(.message(.controlLearned(.switch, control: 2)), now: 2).learned)
+        XCTAssertEqual(driver.pageRound, 1, "but the device has stored it")
+    }
+
+    func testLeavingPluginModeEndsLearning() {
+        var driver = ready()
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        driver.leavePluginMode()
+        XCTAssertFalse(driver.isLearning)
+        XCTAssertTrue(driver.enterPluginMode().contains(listing(1)))
     }
 
     func testAnotherInstrumentEndsAssigning() {

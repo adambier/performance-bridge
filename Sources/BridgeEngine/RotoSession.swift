@@ -35,6 +35,12 @@ struct RotoSessionStep {
     var turns: [KnobTurn] = []
     /// The knob the user chose last, while assigning, for the next control.
     var chosenKnob: Int?
+    /// Whether the device has entered its own learn mode on the instrument's page, or left it.
+    var learning: Bool?
+    /// The knob that took the control offered in learn mode.
+    var learnedKnob: LearnedKnob?
+    /// The page's new `MacroPageDriver.pageRound`, to be kept.
+    var pageRound: Int?
     /// What changed or was passed on, for the log.
     var log: [String] = []
 }
@@ -232,6 +238,14 @@ struct RotoSession {
     /// Starts or ends assigning controls to the knobs.
     mutating func setInstrumentAssigning(_ on: Bool) -> RotoSessionStep { fromInstrument(page.setAssigning(on)) }
 
+    /// Offers a control to the knob the device is learning (`MacroPageDriver.offer`).
+    mutating func offerInstrumentControl(_ control: PluginControl, value: Double) -> RotoSessionStep {
+        fromInstrument(page.offer(control, value: value))
+    }
+
+    /// Takes the page's round kept from the last launch.
+    mutating func setInstrumentPageRound(_ round: Int) { page.setPageRound(round) }
+
     /// Takes the loaded preset's name and the knobs' names.
     mutating func setInstrumentPreset(name: String?, labels: [String?]) -> RotoSessionStep {
         fromInstrument(page.setPreset(name: name, labels: labels))
@@ -268,9 +282,12 @@ struct RotoSession {
 
     /// A message the relay has routed to the app's instrument.
     private mutating func toInstrument(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
+        let round = page.pageRound
+        defer { if page.pageRound != round { step.pageRound = page.pageRound } }
         for input in instrumentInput.feed(bytes) {
             if case .message(.pluginMode) = input {
                 driver.handToHost()
+                if page.isLearning { step.learning = false }
                 for message in page.enterPluginMode() { sendFromInstrument(message, into: &step) }
                 continue
             }
@@ -278,6 +295,8 @@ struct RotoSession {
             for message in answer.messages { sendFromInstrument(message, into: &step) }
             if let turn = answer.turn { step.turns.append(turn) }
             if let knob = answer.chosen { step.chosenKnob = knob }
+            if let learning = answer.learning { step.learning = learning }
+            if let learned = answer.learned { step.learnedKnob = learned }
             // The rest of PLUGIN mode's messages, and the transport switches, get the driver's own
             // answers, as with no program on the port.
             if case .message = input { toDriver(bytes, hub: &hub, now: now, into: &step) }

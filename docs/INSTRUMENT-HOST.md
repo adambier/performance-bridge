@@ -350,6 +350,9 @@ Any knob can be given a control of the loaded instrument, with a name of the use
 3. Move the control in the instrument's window. The knob takes its name and goes to its position.
 4. Repeat for other knobs. Choose Assign Knobs again, or uncheck it, to finish.
 
+LEARN on the Roto-Control does the same in PLUGIN mode: press it, turn a knob, move a control, repeat, and press LEARN again to
+finish. The device then shows its own learn screens, and Assign Knobs is checked and dimmed until LEARN is off.
+
 In Settings, Instruments, the Knobs list shows a page of eight knobs at a time. There a control can be chosen from a searchable list, renamed, or
 cleared, and Put Macros Back clears what is assigned over a macro.
 
@@ -357,8 +360,8 @@ cleared, and Put Macros Back clears what is assigned over a macro.
 
 - One list, `KnobLayout`, says what each knob controls: a macro, an assigned control, or nothing. The macros have the
   first knobs. Assigning over one replaces it, and clearing the knob brings it back.
-- Assignments belong to the instrument, not to the preset, and are in "Knob Assignments.plist". Nothing is stored on the
-  Roto-Control. A file that can't be read is kept under another name, never over an earlier one.
+- Assignments belong to the instrument, not to the preset, and are in "Knob Assignments.plist". The Roto-Control stores
+  only what it learns with LEARN, which the app doesn't use again. A file that can't be read is kept under another name, never over an earlier one.
 - A control is saved with its number and the name the plugin gave it as it opened, before a preset was
   restored. Both must match. Where they don't, the knob is blank and the list says "not found", so that another
   control is never moved.
@@ -368,9 +371,17 @@ cleared, and Put Macros Back clears what is assigned over a macro.
 - A knob with a new control goes to the control's value. Its turns count only once it has been there, and a
   value or turn from before the change is dropped, so the control doesn't jump.
 
-**Why LEARN doesn't start it.** Under the plugin hash the app uses, pressing LEARN sent nothing. Under another hash it did,
-but the device then stayed in a learn mode of its own, in which turned knobs sent nothing (`docs/ROTO-CONTROL.md`, test 23).
-A knob learned in that mode was reported, but the page's other seven knobs then went dark (test 24).
+**How LEARN works** (`docs/ROTO-CONTROL.md`, tests 23 and 24). Under the hash Bitwig's integration uses, pressing LEARN sent nothing, so the
+app lists its page under one of its own.
+
+- In learn mode a turned knob sends nothing. The app offers each control the user moves (LEARN PARAM), and the device answers with the knob
+  that took it, or not at all if none was turned. The app sends nothing else until LEARN is off.
+- After a knob was learned, the device asked for that knob alone under that hash. So the app lists the page under a new hash once
+  LEARN is off. The number in the hash is kept in the app's preferences (`instrumentPageRound`). If it is lost, the app
+  recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
+- The assignment itself is the app's, as with Assign Knobs.
+- Not known: how many old hashes the device has room for. LEARN with an instrument of more than one page has not been
+  tried. A stand-in with three pages had LEARN go off by itself (`docs/ROTO-CONTROL.md`, test 22).
 
 **First use on the devices (2026-12-25).** Knobs 6 and 5 took "Env Amp Sustain" and "Wavetable 1 PM Amount", moved by hand in
 Pigments' window, and knob 5's screen said "Learning..." before that (Adam's report and the log). Knob 6's assignment was there

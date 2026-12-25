@@ -289,7 +289,7 @@ its touch and its turns as any other does.
 **A knob learned on a macro page.**[^test-24] In learn mode a knob took a LEARN PARAM that wasn't one of the page's macros, and
 CONTROL LEARNED said which knob. After that, CONTROL MAPPED came for that knob alone and the other seven went dark. So a
 stored mapping has been observed to end the page's own eight. Turning learn mode on and off with nothing learned left all
-eight as they were.
+eight as they were. Listed under a new hash afterward, the page had all eight again, the learned name included.
 
 ## 4b. MIDI mode
 
@@ -1416,6 +1416,17 @@ can find out which knob is being learned. What the screens showed is Adam's repo
 - **Colors.** SET PLUGIN CONTROL DETAILS for knobs 7 and 8, with color schemes 15 and 71, showed nothing while those knobs were
   dark (seen). It was also sent once while they had blank names; what showed then was not reported.
 
-**Consequence.** The device's own learn mode can't be used as it is for an instrument's page, since the first knob learned would
-cost the page its macros. Melbourne Instruments' serial interface has commands that clear a plugin's stored mappings
+**Runs 2 and 3: a new hash after a knob is learned.** Once LEARN was off and a knob had been learned, the program listed the same
+page under a hash it had not used before.
+
+- **All eight knobs were asked for again,** and knobs 1 to 4 had their names (seen, both runs).
+- **Knob 6 kept the learned name** in run 3 (seen). In run 2 it lost it: an earlier copy of the program was still
+  connected, and its log shows that it answered for knob 6 with a blank name.
+- **A late answer for the old hash.** In run 3, CONTROL MAPPED for the learned control came once more 25 ms after the new list, before the
+  eight.
+- **CONTROL LEARNED** came 19 ms (run 2) and 27 ms (run 3) after LEARN PARAM.
+
+**Consequence.** Under one hash, the first knob learned costs the page its macros. With a new hash after each time knobs were
+learned, the device's own learn mode can assign knobs, and the app does it that way (`docs/INSTRUMENT-HOST.md`, section 9). The
+device probably keeps the old hashes' mappings (an inference from tests 2 and 3); how many it has room for is not known. Melbourne Instruments' serial interface has commands that clear a plugin's stored mappings
 and set a knob's, a color scheme included.[^serial-1.3] They have not been tried.

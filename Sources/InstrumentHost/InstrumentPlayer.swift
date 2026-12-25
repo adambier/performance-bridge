@@ -573,6 +573,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         schedule.changed(now: Self.now())
     }
 
+    /// A control's value now, from 0 to 1.
+    public func value(of control: PluginControl) -> Double {
+        parameters[control.number].flatMap { knobs?.fraction(of: $0) } ?? 0
+    }
+
     /// Whether the knobs are on the Roto-Control now, so that their values must be read often.
     public func setKnobsShown(_ shown: Bool) {
         isFast = shown

@@ -340,6 +340,16 @@ public final class BridgeEngine: @unchecked Sendable {
     /// Called with the knob (from 0) that the user turns to choose it while controls are being assigned, with
     /// the lock released. Set it before `start()`.
     public var onInstrumentKnobChosen: (@Sendable (Int) -> Void)?
+    /// Called when the user presses LEARN on the Roto-Control with the instrument's page on it: with true as
+    /// the device enters its learn mode and false as it leaves it. While it is on, give it each control the
+    /// user moves (`offerInstrumentControl`). With the lock released; set it before `start()`.
+    public var onInstrumentLearning: (@Sendable (Bool) -> Void)?
+    /// Called with the knob that took the control offered in learn mode, with the lock released. Set it
+    /// before `start()`.
+    public var onInstrumentKnobLearned: (@Sendable (LearnedKnob) -> Void)?
+    /// Called with a number to keep and to give to `setInstrumentPageRound` in the next launch, with the lock
+    /// released. Set it before `start()`.
+    public var onInstrumentPageRound: (@Sendable (Int) -> Void)?
 
     private let lock = NSLock()
     private let startDate = Date()
@@ -1058,6 +1068,20 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
+    /// Offers a control the user has moved, with its value (0–1), to the knob the Roto-Control is learning.
+    public func offerInstrumentControl(_ control: PluginControl, value: Double) {
+        lock.lock()
+        carryOut(roto.offerInstrumentControl(control, value: value))
+        lock.unlock()
+    }
+
+    /// Takes the number last given to `onInstrumentPageRound`, before `start()`.
+    public func setInstrumentPageRound(_ round: Int) {
+        lock.lock()
+        roto.setInstrumentPageRound(round)
+        lock.unlock()
+    }
+
     /// Takes the name of the instrument's preset and its knobs' names (`nil` for "Macro 1" and so on).
     public func setInstrumentPreset(name: String?, labels: [String?]) {
         lock.lock()
@@ -1097,7 +1121,10 @@ public final class BridgeEngine: @unchecked Sendable {
         carryOut(step)
         lock.unlock()
         for turn in step.turns { onInstrumentTurn?(turn) }
+        if let round = step.pageRound { onInstrumentPageRound?(round) }
         if let knob = step.chosenKnob { onInstrumentKnobChosen?(knob) }
+        if let learned = step.learnedKnob { onInstrumentKnobLearned?(learned) }
+        if let learning = step.learning { onInstrumentLearning?(learning) }
         publishStatusIfChanged()
     }
 

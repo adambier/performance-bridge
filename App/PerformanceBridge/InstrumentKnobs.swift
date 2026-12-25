@@ -22,7 +22,9 @@ struct InstrumentKnobsView: View {
         }
         // The menu's Instrument submenu has it too.
         HStack {
+            // LEARN can be turned off only on the Roto-Control.
             Toggle("Assign Knobs", isOn: instruments.assignsKnobs)
+                .disabled(instruments.isLearning)
             Spacer()
             if pageCount > 1 {
                 Picker("Page", selection: Binding(get: { page }, set: { chosenPage = $0 })) {
@@ -33,7 +35,9 @@ struct InstrumentKnobsView: View {
             }
         }
         if instruments.isAssigning {
-            Text("With the Roto-Control in PLUGIN mode, turn a knob, then move the control for it in the instrument’s window. Repeat for other knobs.")
+            Text(instruments.isLearning
+                ? "Turn a knob on the Roto-Control, then move the control for it in the instrument’s window. Repeat for other knobs. Press LEARN to finish."
+                : "With the Roto-Control in PLUGIN mode, turn a knob, then move the control for it in the instrument’s window. Repeat for other knobs.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

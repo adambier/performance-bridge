@@ -380,6 +380,22 @@ final class RotoSessionTests: XCTestCase {
             + RotoOutgoing.currentTrackName("Knob 6: move").bytes)
     }
 
+    func testLearnOnTheDeviceAssignsAKnob() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertEqual(rig.session.fromDevice(Rig.sx(0x0B, 0x09, 0x01), hub: &rig.hub, now: rig.now).learning, true)
+        let control = PluginControl(number: 70, name: "Cutoff")
+        XCTAssertFalse(rig.session.offerInstrumentControl(control, value: 0.5).toDevice.isEmpty)
+        let step = rig.session.fromDevice(Rig.sx(0x0B, 0x11, 0x00, 0x05), hub: &rig.hub, now: rig.now)
+        XCTAssertEqual(step.learnedKnob, LearnedKnob(knob: 5, control: control))
+        XCTAssertEqual(step.pageRound, 1)
+        let end = rig.session.fromDevice(Rig.sx(0x0B, 0x09, 0x00), hub: &rig.hub, now: rig.now)
+        XCTAssertEqual(end.learning, false)
+        XCTAssertNil(end.pageRound, "said once")
+        XCTAssertFalse(end.toDevice.isEmpty, "the page is listed again")
+    }
+
     func testAnInstrumentThatEndsLeavesABlankPage() {
         var rig = Rig(owner: .instruments)
         rig.loadInstrument()

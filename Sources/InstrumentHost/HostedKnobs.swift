@@ -110,6 +110,14 @@ final class HostedKnobs: @unchecked Sendable {
         return parameter.address
     }
 
+    /// The value of a parameter that may not be on a knob, as a fraction of its range; 0 if it can't be read.
+    func fraction(of parameter: AUParameter) -> Double {
+        var value = isVersion3 ? parameter.value : 0
+        guard isVersion3 || AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return 0 }
+        let span = parameter.maxValue - parameter.minValue, share = Double((value - parameter.minValue) / span)
+        return span > 0 && share.isFinite ? min(max(share, 0), 1) : 0
+    }
+
     /// Stops reading and setting. Neither touches the instrument once this has returned.
     func close() {
         abandon()
