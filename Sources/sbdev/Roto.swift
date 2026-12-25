@@ -65,6 +65,13 @@ let rotoCommandHelp = """
       macrosend         send the eight LEARN PARAM messages and knob positions again
       macroname N TEXT  SET MAPPED CONTROL NAME: rename macro N (1–8) of the current page
       macropos N VALUE  LEARN PARAM for macro N with a new position (0 to 1), and move its knob
+      macro steps       a macro plugin of one page that says it has three, to find out whether the
+                        arrow buttons can step presets: each page change counts as a step, and
+                        the device is sent back to the middle page. In learn mode, `learn 1`
+                        and `learn 2` make a button Previous and Next, which step as well
+      macro steps P     the same under the hash of stand-in plugin P (1–4), to see whether buttons
+                        learned on that ordinary plugin come along: the first of each pair is
+                        Previous, the second Next
       macro off         back to the stand-in plugins
       hex BYTES         send raw bytes, e.g. hex F0 00 22 03 02 0A 0D F7
       restart           start the handshake again (DAW STARTED)
@@ -426,6 +433,31 @@ final class RotoSession: @unchecked Sendable {
             guard index == 0 else { log("   only plugin 1 exists"); break }
             // A guess: the device selected the plugin itself, so only the parameters are sent.
             if !test.wait { sendMacroParameters() }
+        case .controlMapped(let mapping) where test.preset != nil && MacroTest.stepIndexes.contains(mapping.parameterIndex):
+            test.stepButtons[mapping.control] = mapping.parameterIndex
+            macro = test
+            send([.learnParameter(test.stepParameter(mapping.parameterIndex))])
+        case .controlMapped(let mapping) where test.preset != nil && mapping.control < 8 && mapping.kind == .knob:
+            // Under a hash the device had not seen, it numbered the knobs of page 2 from 9 to 16; the
+            // answer carries the index and hash it asked for.
+            var details = test.parameter(mapping.control + 1)
+            details.index = mapping.parameterIndex
+            details.hash = mapping.parameterHash
+            send([.learnParameter(details)])
+        case .controlMapped(let mapping) where test.preset != nil && mapping.kind == .switch:
+            // A button learned on the ordinary plugin of the same hash: the even ones step back.
+            let step = MacroTest.stepIndexes.lowerBound + mapping.control % 2
+            test.stepButtons[mapping.control] = step
+            macro = test
+            var details = test.stepParameter(step)
+            details.index = mapping.parameterIndex
+            details.hash = mapping.parameterHash
+            send([.learnParameter(details)])
+        case .controlLearned(.switch, let control):
+            guard let index = pendingLearn?.parameter else { break }
+            test.stepButtons[control] = index
+            macro = test
+            pendingLearn = nil
         case .controlMapped(let mapping):
             // The device asks for a mapped control's details; a macro is found by its index (1–8),
             // as Bitwig's integration finds it. (The integration then sends all eight LEARN PARAMs;
@@ -438,6 +470,14 @@ final class RotoSession: @unchecked Sendable {
                 log("   the hash is not that of \"Macro \(mapping.parameterIndex)\"")
             }
             send([.learnParameter(test.parameter(mapping.parameterIndex))])
+        case .macroPage(let page) where test.preset != nil:
+            // An arrow moved off the middle page: a step to the next or previous preset. The device is
+            // sent back to the middle, so that there is always a page on both sides.
+            guard page != 1, let preset = test.preset else { break }
+            test.preset = max(1, preset + (page > 1 ? 1 : -1))
+            macro = test
+            log("   STEP \(page > 1 ? "next" : "previous"): preset \(test.preset ?? 0)")
+            send([.dawSelectPlugin(index: 0, macroPage: 1, force: true), .currentTrackName("Preset \(test.preset ?? 0)")])
         case .macroPage(let page):
             test.page = page
             macro = test
@@ -458,6 +498,7 @@ final class RotoSession: @unchecked Sendable {
         guard let test = macro else { return }
         send([.pluginCount(1), .firstPlugin(0), .pluginDetails(test.details), .pluginDetailsEnd,
               .dawSelectPlugin(index: 0, macroPage: test.pageIndex, force: false)])
+        if let preset = test.preset { send([.currentTrackName("Preset \(preset)")]) }
         if !test.wait { sendMacroParameters() }
     }
 
@@ -487,6 +528,13 @@ final class RotoSession: @unchecked Sendable {
     /// The parameter a knob or switch event changed, updating its position. Called with the lock held.
     private func pluginNote(for event: RotoControlEvent) -> String? {
         if var test = macro {
+            if case .switch(let control, let value) = event, let preset = test.preset {
+                guard let index = test.stepButtons[control] else { return "not learned" }
+                test.preset = max(1, preset + (index == MacroTest.stepIndexes.lowerBound ? -1 : 1))
+                macro = test
+                send([.currentTrackName("Preset \(test.preset ?? 0)")])
+                return "STEP by button, value \(value): preset \(test.preset ?? 0)"
+            }
             // An inference from Bitwig's integration: knob K is macro K of the current page.
             guard case .knob(let control, let position) = event else { return nil }
             test.positions[test.pageIndex][control] = position
@@ -618,6 +666,18 @@ final class RotoSession: @unchecked Sendable {
                 }
                 break
             }
+            if (2...3).contains(words.count), words[1].lowercased() == "steps" {
+                var test = MacroTest.steps
+                if words.count == 3 {
+                    guard let number = index(2), testPlugins.indices.contains(number) else { log("macro steps [P]: P from 1 to \(testPlugins.count)"); break }
+                    test.stepsHash = testPlugins[number].hash
+                }
+                macro = test
+                mappings.removeAll()
+                pendingLearn = nil
+                sendMacroPlugin()
+                break
+            }
             let arguments = words.dropFirst().filter { $0 != "--wait" }
             let wait = words.contains("--wait")
             var pages = 1
@@ -679,6 +739,12 @@ final class RotoSession: @unchecked Sendable {
             pendingLearn = nil
             send([.dawSelectPlugin(index: selectedPlugin, macroPage: 0, force: true)])
         case "learn":
+            if let test = macro, test.preset != nil, words.count > 1, let number = Int(words[1]), (1...2).contains(number) {
+                let index = MacroTest.stepIndexes.lowerBound + number - 1
+                pendingLearn = (plugin: 0, parameter: index)
+                send([.learnParameter(test.stepParameter(index))])
+                break
+            }
             guard macro == nil else { log("learn: not with the macro plugin; use macrosend or macropos"); break }
             let parameters = plugins[selectedPlugin].parameters
             guard words.count > 1, let number = Int(words[1]), (1...parameters.count).contains(number) else {

@@ -86,6 +86,12 @@ struct MacroTest {
     var wait: Bool
     /// The page the device last reported with MACRO PLUGIN PAGE INDEX.
     var page = 0
+    /// The preset number of `macro steps`, or `nil` for a plugin whose pages are pages.
+    var preset: Int?
+    /// The buttons (0–7) learned on `macro steps`, with the parameter index each was learned to.
+    var stepButtons: [Int: Int] = [:]
+    /// The hash `macro steps` is sent under.
+    var stepsHash = RotoHash.of("sbdev macro steps", length: 8)
     /// Each page's eight names.
     var names: [[String]]
     /// Each page's eight positions (0–16383).
@@ -105,12 +111,37 @@ struct MacroTest {
         }
     }
 
+    /// `macro steps`: a plugin of one page of four macros that says it has three, so that the arrow
+    /// buttons send something. The middle page is shown, and all three are the same.
+    static var steps: MacroTest {
+        var test = MacroTest(pages: 3, wait: true)
+        test.page = 1
+        test.preset = 1
+        test.names = Array(repeating: ["Timbre", "Time", "Unison", "Reverb", "", "", "", ""], count: 3)
+        test.positions = Array(repeating: [3000, 6000, 9000, 12000, 0, 0, 0, 0], count: 3)
+        return test
+    }
+
     /// The page as an index into `names` and `positions` (the device's value, kept in range).
     var pageIndex: Int { min(max(page, 0), names.count - 1) }
 
     /// PLUGIN DETAILS for the plugin, at index 0.
     var details: RotoPluginDetails {
-        .macro(index: 0, name: Self.pluginName, pages: pages)
+        var details = RotoPluginDetails.macro(index: 0, name: Self.pluginName, pages: pages)
+        // A hash of its own, so that buttons learned on `macro steps` are not learned for the app's
+        // instruments or Bitwig's macro plugins, which share one hash.
+        if preset != nil { details.hash = stepsHash }
+        return details
+    }
+
+    /// The parameter indexes of the two buttons of `macro steps`, Previous and Next: past the macros'.
+    static let stepIndexes = 101...102
+
+    /// LEARN PARAM's details for a button of `macro steps`: an ordinary parameter of two steps, so that
+    /// each press sends a value.
+    func stepParameter(_ index: Int) -> RotoParameterDetails {
+        let name = index == Self.stepIndexes.lowerBound ? "Previous" : "Next"
+        return RotoParameterDetails(index: index, hash: .of("sbdev step " + name, length: 6), name: name, position: 0, steps: 2)
     }
 
     /// LEARN PARAM's details for macro `number` (1–8) of the current page.

@@ -240,6 +240,9 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
+- Pigments' settings panel, which makes its window wider. The app's window stayed as it was, so the panel was
+  cut off, and its edge couldn't be dragged (seen, 2026-12-24).[^presets] In `sbdev presets`, whose window
+  follows the size the plugin asks for, the panel showed;
 - MPE;
 - letting the user assign a plugin's controls to the knobs and name them, remembered for each plugin. That
   would serve instruments whose macros aren't recognized;
@@ -260,6 +263,52 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 - a notarized build, and one on another Mac.
 
 The app gives the instrument no tempo yet.
+
+## 8. Stepping presets
+
+A probe of how a host could go to an instrument's next or previous preset (2026-12-24). The app does none of this yet.
+All of it was observed with `sbdev presets`, which hosts the plugin without sound, except where the app is
+named.[^presets]
+
+| Way | Pigments 7.0.1 | Serum 2 2.1.5 |
+|---|---|---|
+| The Audio Unit's factory presets | 128 listed; choosing one changed only the name the host is given | The same |
+| The Audio Unit's user presets | Not supported | Not supported |
+| A parameter | "Next Preset" and "Previous Preset" are there, marked as not writable; setting them changed nothing | "Bank" changed only the name the host is given |
+| Program change | Works with a playlist | Loaded no preset |
+| A control change | Works once assigned in its window | Works once its settings file is edited |
+
+A note sounded in both, so MIDI reached them. Where a preset changed, the plugin sent its notice and the macros'
+names followed.
+
+**Pigments, program change.** With no playlist opened, program changes did nothing. Once a preset had been loaded
+from a playlist of two songs and four presets, programs 0 to 3 loaded the four in order, straight through both
+songs. All seven sent through the app did so, five with the preset browser open and two with it closed. The app had the new names
+0.12 s after each notice. Program 5, past the end, did nothing. A second copy given the state the app
+had saved followed all three sent to it, so the playlist comes back with the state. With a preset from another list loaded, program 0
+went back to the playlist's first.
+
+**Pigments, control change.** The down arrow beside the preset's name can be assigned in the MIDI tab of its settings
+(Learn). It was listed as "Next Preset". Only this arrow was tried.
+
+- In a list outside the playlist, four presses gave four new presets.
+- In the playlist, four of eleven presses did. Five of the others were on its last preset. The other two
+  were the first press after the assignment and the first after a program change; why they did nothing is not known.
+- The assignment belongs to Pigments' MIDI configuration. A second copy, opened before it was saved, didn't have it. The test took a number
+  that the configuration seems to have used for another control (an inference from its list), so it was
+  discarded at the end. After that the number changed no preset.
+
+**Serum 2, control change.** Its settings file has entries for stepping presets by control change, which were off on
+Adam's Mac. [Jamstik's support article](https://support.jamstik.com/hc/en-us/articles/36105116351373) describes them.
+With them on and two numbers entered, all ten presses changed the preset: six forward and four back, half of them
+with its window open. With the window closed, the first press went to the start of the list instead of
+the next preset. No way to set this in Serum 2's own window was found. The app must not write another
+program's settings, so a user would have to edit the file. The file was put back as it was after the test.
+
+**The Roto-Control's buttons** (`docs/ROTO-CONTROL.md`, test 22). With an instrument of one page the arrow buttons sent
+nothing. They did send with a stand-in that said it had three pages and was sent back to the middle one
+after each press. The buttons under the knobs send nothing on a macro page unless they were learned under the
+same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs the arrows for its pages.
 
 [^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
     2.1.5, Acid V 1.1.5, Kontrast 1.17.0, and Mariana 1.2.0. Counted by a script over the seven logs. What
@@ -307,3 +356,6 @@ The app gives the instrument no tempo yet.
     open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app
     bundle confirmed to be in front, one load worked with a bundle identifier and one without. With no
     window open, the bare executable loaded it each time (6 tries).
+[^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
+    by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
+    windows is Adam's report.

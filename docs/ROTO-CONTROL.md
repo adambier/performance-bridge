@@ -68,13 +68,15 @@ words ("inference", "untested").
     (2026-11-15), section 9; firmware 3.3.0.
 [^test-21]: [Test 21](#test-21-2026-12-23-the-apps-own-relay-to-bitwig-studio) (2026-12-23), section 9;
     firmware 4.0.0.
+[^test-22]: [Test 22](#test-22-2026-12-24-midi-mode-and-buttons-for-stepping-presets) (2026-12-24), section 9;
+    firmware 4.0.0.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
 [^totalmix-meters]: [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#3-addresses-this-project-uses),
     section 3, "Meter colors".
 
-**Status.** Twenty tests so far (section 9), with firmware 3.3.0 where it was read. Section 8 lists what is still
+**Status.** Twenty-two tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21 and 22. Section 8 lists what is still
 open.
 
 ## 1. Two interfaces
@@ -270,6 +272,25 @@ track page, so which of the two filled the line with Bitwig is not known (sectio
 **What PLUGIN mode lacks.** The meter CCs are listed for MIX mode only, and the per-track screens
 and track paging are MIX-mode features.[^sysex-1.6]
 
+**Arrows and buttons on a macro page.**[^test-22] With a macro plugin of one page, the arrow buttons sent nothing.
+With one that gave three pages, each press sent ROTO PAGE LEFT or RIGHT and the new page's index, and DAW SELECT PLUGIN
+with the force byte on put the device back on the middle page. LEARN didn't stay on for a macro plugin, and a button
+that wasn't learned sent nothing.
+
+## 4b. MIDI mode
+
+In MIDI mode the Roto-Control sends the messages of a setup stored on it, which the user edits. What one setup did:[^test-22]
+
+- **It isn't announced.** Entering MIDI mode sent nothing, from MIX or PLUGIN mode, with or without the app connected. MIX and PLUGIN
+  mode are announced on return, as usual. So a host goes on taking the device to be in the mode it left.
+- **What it sends** is ordinary MIDI: the setup's knob a control change and its buttons bank select and
+  program change, all on channel 1. The arrow buttons change the setup's page and sent nothing.
+- **What a host sends is ignored.** Knob positions, names, and meters for MIX mode changed nothing on the
+  device (seen).
+- **A limit.** Because the mode isn't announced, a setup that uses channel 16 and MIX mode's own control
+  changes (section 5) would move TotalMix FX's faders. This is an inference from the code, which a test in `RotoSessionTests` shows;
+  it was not tried on the device.
+
 ## 5. CCs
 
 All on MIDI channel 16.[^sysex-1.6] "Knob 1–8" means CC numbers in that order.
@@ -373,7 +394,7 @@ and step names.
    hash for every plugin) and answers each CONTROL MAPPED with LEARN PARAM.
 9. **Does a macro plugin need stored mappings?** (test 15, run 1). Offer a macro plugin (type
    `01`) under a plugin hash the device has never been sent and see whether CONTROL MAPPED still
-   comes for all eight knobs.
+   comes for all eight knobs. Answered by test 22: it does, with nothing learned.[^test-22]
 10. **Bitwig and learned mappings** (test 16). With Show Remote Controls off, the Roto-Control
     sent CONTROL MAPPED for mappings it had stored (three sets, 20 messages) and the
     extension answered none of them with LEARN PARAM; the knobs showed the names stored with
@@ -1276,3 +1297,65 @@ the knobs, buttons, and motors rest on what Adam saw. Three logs, kept outside t
 **Consequences.** The relay worked from the app in this test. The app's guide has to say that the knobs
 pause while the transport switches show, that a controller left on the device's own ports has to be
 turned off, and that Show Remote Controls has to be on.
+
+### Test 22 (2026-12-24): MIDI mode, and buttons for stepping presets
+
+**Setup.** Adam's Roto-Control, firmware 4.0.0 (as it reported), with one of Adam's own MIDI setups, which has a control on
+knob 1 and on the buttons under knobs 1 and 2. `sbdev midi` recorded the device's port throughout. The app was build 738 with
+`--log-relay` and its own instrument in PLUGIN mode. The counts were taken from the logs by a script, and
+what the screens showed is Adam's report. The logs are kept outside this repository.
+
+**MIDI mode with the app closed.**
+
+- Entering it sent nothing. The MENU screen showed "MIDI" and the setup's name.
+- **Knob 1** sent 190 control changes (number 99, channel 1, 7-bit), and no touch message. It stopped at 5 o'clock, at
+  value 99.
+- **The button under knob 1** sent bank select (CC 0 and CC 32) and program change 21 on each of two presses. The one under
+  knob 2 sent bank select and program change 20, three times.
+- **The arrow buttons** changed the page, and **the tape button** showed the transport controls. Neither sent anything.
+  Play and stop were asked for and nothing was sent; that they were pressed was not confirmed.
+  Record was not tried.
+- Going to MIX mode sent SET MIX ALL TRACKS MODE.
+
+**The app's own code,** run on these messages (`RotoSessionTests`), takes none of them for a control, from MIX mode, the
+transport switches, or PLUGIN mode with either owner.
+
+**MIDI mode with the app running.**
+
+- Entering it sent nothing, from MIX mode or from PLUGIN mode.
+- Knob 1 sent 275 control changes. Nothing moved in TotalMix FX (seen).
+- A fader moved in TotalMix FX, a channel renamed there and back, and music on a playback changed nothing on the
+  device's knobs or screens (seen).
+- Back in MIX mode the names returned and knob 1 stood where its fader did (seen). Back in PLUGIN mode the macros' names
+  returned (seen).
+- **A second reader.** `sbdev midi` received the device's messages while the app was connected to the same port. That a DAW could do the
+  same is an inference.
+
+**The arrow buttons with one page.** With Pigments in the app (four macros, one page), pressing the arrows sent nothing and
+changed nothing (seen).
+
+**A plugin that says it has more pages** (`sbdev roto`, `macro steps`: four macros, three pages that are the same, starting on the
+middle one). Each of 12 presses, five right and seven left, sent the page message and the page's index, 2 or 0.
+`sbdev` answered with DAW SELECT PLUGIN for page 1 with the force byte on and a new SET CURRENT TRACK NAME, which showed (seen). The next press again
+came from the middle page. After each press the device sent CONTROL MAPPED for its eight knobs twice, the last of them 164 to 169 ms
+after the press. Whether the screens flickered was not reported.
+
+**The buttons under the knobs, on a macro page.**
+
+- Not learned, they sent nothing.
+- **LEARN** went on and off again within 0.16 s with a macro plugin. With an ordinary plugin it stayed on ("PLUGIN LEARN", seen).
+- **A macro plugin under a hash the device had not been sent before** got CONTROL MAPPED for all eight knobs, with nothing learned. On its second page
+  the parameter indexes were 9 to 16. Under Bitwig's hash they are 1 to 8 on every page.
+- **A macro plugin under the hash of an ordinary one** whose first two knobs and first two buttons had been learned
+  earlier: nothing came for the second page. For the first page the device sent CONTROL MAPPED for those four controls and not for the other
+  six knobs. The two buttons then sent 127 and 42, their old steps, and their screens kept the learned
+  names, "Dim" and "Main Out", not the ones `sbdev` answered with (seen).
+
+**Consequences.**
+
+- The app and MIDI mode have not been observed to disturb each other. The limit in section 4b remains.
+- The arrow buttons could step presets for an instrument of one page, if it said it had three. The messages are the SysEx doc's own,
+  but giving pages that aren't there is not a use it describes, so a firmware update could change how it behaves (an inference).
+- The buttons under the knobs would have to be learned on an ordinary plugin of the same hash first, and it seems the
+  knobs too. That a macro plugin takes over an ordinary one's learned controls may not be intended (a guess), so
+  the app shouldn't rely on it.

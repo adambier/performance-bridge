@@ -19,6 +19,7 @@
 //   sbdev bridge [options]            run SurfaceCore and the Roto-Control driver between TotalMix FX
 //                                     and a Roto-Control, as the app will (Bridge.swift)
 //   sbdev instrument NAME [options]   load an instrument as the app does and check it, silently
+//   sbdev presets NAME [STEP …]        how an instrument lets a host step its presets, silently
 //                                     (InstrumentCheck.swift)
 //   sbdev lcxl ports | sbdev lcxl [options]
 //                                     talk to a Launch Control XL 3 in DAW mode (LaunchControl.swift)
@@ -57,6 +58,7 @@ let usage = """
       sbdev arturia [options]   an Arturia instrument on a Roto-Control's PLUGIN mode (sbdev arturia --help)
       sbdev arturia-files INSTRUMENT [PRESET [TYPE]]   what sbdev arturia reads from an instrument's files
       sbdev instrument NAME     loads an instrument as the app does and checks it (sbdev instrument --help)
+      sbdev presets NAME        finds out how to step an instrument's presets (sbdev presets --help)
       sbdev bridge [options]    (sbdev bridge --help for the options)
       sbdev lcxl [options]      talks to a Launch Control XL 3 (sbdev lcxl --help)
       sbdev lcbridge [options]  TotalMix FX and a Launch Control, as the app will (sbdev lcbridge --help)
@@ -325,6 +327,7 @@ case "relay": relay(arguments.dropFirst())
 case "arturia": arturia(arguments.dropFirst())
 case "arturia-files": arturiaFiles(arguments.dropFirst())
 case "instrument": instrumentCheck(arguments.dropFirst())
+case "presets": presetProbe(arguments.dropFirst())
 case "lcxl": launchControl(arguments.dropFirst())
 case "lcbridge": launchBridge(arguments.dropFirst())
 case "e16": e16(arguments.dropFirst())

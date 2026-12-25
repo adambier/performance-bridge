@@ -499,4 +499,49 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertNil(BridgeSettings.defaultRotoHostPortName.range(of: settings.rotoPortName, options: .caseInsensitive),
                      "the engine must not take its own port for the Roto-Control")
     }
+
+    // MARK: MIDI mode (docs/ROTO-CONTROL.md, test 22)
+
+    /// What the Roto-Control was observed to send in MIDI mode, with one setup of Adam's: knob 1 as
+    /// control change 99 and two switches as bank select and program change, all on channel 1.
+    private static let midiModeMessages: [[UInt8]] = [
+        [0xB0, 99, 71], [0xB0, 99, 72], [0xB0, 99, 99], [0xB0, 99, 44],
+        [0xB0, 0, 0], [0xB0, 32, 3, 0xC0, 21], [0xB0, 0, 0], [0xB0, 32, 0], [0xC0, 20],
+    ]
+
+    /// The rigs MIDI mode can be entered from: MIX mode, the transport switches, and PLUGIN mode with
+    /// each owner.
+    private func rigsBeforeMIDIMode() -> [(name: String, rig: Rig)] {
+        [("MIX", RotoPluginModeOwner.program, [[UInt8]]()), ("transport", .program, [Rig.transport]),
+         ("PLUGIN, program", .program, [Rig.pluginMode]), ("MIX, instrument", .instruments, []),
+         ("PLUGIN, instrument", .instruments, [Rig.pluginMode, Rig.sx(0x0B, 0x05, 0x01)])].map { name, owner, messages in
+            var rig = Rig(owner: owner)
+            if owner == .instruments { rig.loadInstrument() }
+            messages.forEach { rig.fromDevice($0) }
+            rig.wait(3)
+            rig.clear()
+            return (name, rig)
+        }
+    }
+
+    func testMIDIModeMessagesMoveNothing() {
+        for (name, rig) in rigsBeforeMIDIMode() {
+            var rig = rig
+            for message in Self.midiModeMessages { rig.fromDevice(message) }
+            XCTAssertTrue(rig.core.messages.isEmpty, name)
+            XCTAssertTrue(rig.turns.isEmpty, name)
+            XCTAssertEqual(rig.device, [], name)
+            XCTAssertEqual(rig.host, [], name)
+        }
+    }
+
+    /// A MIDI setup is the user's to edit. One that uses channel 16 and the control changes of MIX mode
+    /// can't be told from MIX mode, unless the device says that it has left it.
+    func testAMIDISetupOnMIXModesOwnControlChangesWouldMoveAFader() {
+        var rig = Rig()
+        rig.wait(3)
+        rig.clear()
+        rig.fromDevice([0xBF, 12, 100, 0xBF, 44, 0])
+        XCTAssertFalse(rig.core.messages.isEmpty)
+    }
 }
