@@ -92,6 +92,10 @@ struct MacroTest {
     var usesOwnHash = false
     /// Whether `macro learn` takes knobs to be assigned, switched by LEARN; `nil` for the other plugins.
     var isAssigning: Bool?
+    /// Whether this is `macro native`.
+    var isNative = false
+    /// How many controls `macro native` has given.
+    var givenCount = 0
     /// The knob turned last while `isAssigning`, from 0.
     var chosenKnob: Int?
     /// The buttons (0–7) learned on `macro steps`, with the parameter index each was learned to.
@@ -140,6 +144,26 @@ struct MacroTest {
         return test
     }
 
+    /// `macro native`: the page of `macro learn` under another hash, on which the device's own learn mode is
+    /// left on and is given controls.
+    static var native: MacroTest {
+        var test = learn(ownHash: false)
+        test.isAssigning = nil
+        test.isNative = true
+        return test
+    }
+
+    /// The controls `macro native` gives, one after another: the odd ones with the macro flag.
+    static let givenNames = ["Cutoff", "Resonance", "Drive", "Attack", "Release", "Width"]
+    /// The parameter index of the first of them, past the macros'.
+    static let firstGiven = 111
+
+    /// LEARN PARAM's details for a given control, by its place in `givenNames`.
+    static func given(_ number: Int) -> RotoParameterDetails {
+        RotoParameterDetails(index: firstGiven + number, hash: .of("sbdev given \(number)", length: 6), name: givenNames[number],
+                             position: 8192, isMacro: number % 2 == 0)
+    }
+
     /// The page as an index into `names` and `positions` (the device's value, kept in range).
     var pageIndex: Int { min(max(page, 0), names.count - 1) }
 
@@ -149,6 +173,7 @@ struct MacroTest {
         // A hash of its own, so that buttons learned on `macro steps` are not learned for the app's
         // instruments or Bitwig's macro plugins, which share one hash.
         if preset != nil { details.hash = stepsHash }
+        if isNative { details.hash = RotoHash.of("sbdev macro native", length: 8) }
         if usesOwnHash { details.hash = RotoHash.of("sbdev macro learn", length: 8) }
         return details
     }

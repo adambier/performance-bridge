@@ -77,6 +77,11 @@ let rotoCommandHelp = """
                         turns assigning on or off, and the knob turned while it is on is named
       macro learn own   the same under a hash of its own instead of Bitwig's macro plugins'
       macro learn on    with assigning on from the start, as a menu command would have it
+      macro native      the same page, on which LEARN is left to the device: while it is on, a control
+                        is given every 8 s, to find out whether the device says which knob took it.
+                        Once it is off, knobs 7 and 8 are given a color
+      color K SCHEME NAME
+                        SET PLUGIN CONTROL DETAILS with a color scheme (0–82): name knob K (1–64)
       macro off         back to the stand-in plugins
       hex BYTES         send raw bytes, e.g. hex F0 00 22 03 02 0A 0D F7
       restart           start the handshake again (DAW STARTED)
@@ -441,6 +446,18 @@ final class RotoSession: @unchecked Sendable {
             guard index == 0 else { log("   only plugin 1 exists"); break }
             // A guess: the device selected the plugin itself, so only the parameters are sent.
             if !test.wait { sendMacroParameters() }
+        case .learnMode(let on) where test.isNative:
+            learnEnder += 1
+            log("   LEARN \(on ? "ON: turn a knob" : "OFF")")
+            if on { giveControl(learnEnder) } else { colorKnobs(learnEnder) }
+        case .controlLearned(let kind, let control) where test.isNative:
+            let name = test.givenCount > 0 ? MacroTest.givenNames[test.givenCount - 1] : "nothing given"
+            log("   LEARNED: \(kind) \(control + 1) took \"\(name)\"")
+        case .controlMapped(let mapping) where test.isNative && mapping.parameterIndex >= MacroTest.firstGiven:
+            let number = mapping.parameterIndex - MacroTest.firstGiven
+            guard MacroTest.givenNames.indices.contains(number) else { break }
+            log("   \(mapping.kind) \(mapping.control + 1) KEPT \"\(MacroTest.givenNames[number])\"")
+            send([.learnParameter(MacroTest.given(number))])
         case .learnMode(let on) where test.isAssigning != nil:
             // In the device's own learn mode a turned knob sends nothing, so it is brought out of it again;
             // the "off" that follows is then not a press.
@@ -512,6 +529,35 @@ final class RotoSession: @unchecked Sendable {
             if !test.wait { sendMacroParameters() }
         default:
             break
+        }
+    }
+
+    /// Gives the device in learn mode the next control every 8 s, until LEARN is pressed again.
+    private func giveControl(_ press: Int) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard press == self.learnEnder, var test = self.macro, test.isNative, MacroTest.givenNames.indices.contains(test.givenCount) else { return }
+            let number = test.givenCount
+            test.givenCount += 1
+            self.macro = test
+            self.log("   GIVING \"\(MacroTest.givenNames[number])\"\(number % 2 == 0 ? ", with the macro flag" : "")")
+            self.send([.learnParameter(MacroTest.given(number))])
+            self.giveControl(press)
+        }
+    }
+
+    /// Names knobs 7 and 8 in two colors, orange and red, 3 s after learn mode ends.
+    private func colorKnobs(_ press: Int) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard press == self.learnEnder, self.macro?.isNative == true else { return }
+            self.log("   COLORING knobs 7 and 8")
+            self.send([.controlDetails(.knob, control: 6, name: "Learning...", colorScheme: 15),
+                       .controlDetails(.knob, control: 7, name: "Learning...", colorScheme: 71)])
         }
     }
 
@@ -740,6 +786,13 @@ final class RotoSession: @unchecked Sendable {
                 sendMacroPlugin()
                 break
             }
+            if words.count == 2, words[1].lowercased() == "native" {
+                macro = .native
+                mappings.removeAll()
+                pendingLearn = nil
+                sendMacroPlugin()
+                break
+            }
             if words.count > 1, words[1].lowercased() == "learn" {
                 macro = .learn(ownHash: words.contains("own"))
                 if words.contains("on") { macro?.isAssigning = true }
@@ -825,6 +878,11 @@ final class RotoSession: @unchecked Sendable {
         case "ctl", "ctlsw":
             guard words.count > 2, let number = Int(words[1]), (1...64).contains(number) else { log("\(command) K NAME: K from 1 to 64"); break }
             send([.controlDetails(command == "ctl" ? .knob : .switch, control: number - 1, name: rest(from: 2), colorScheme: 21)])
+        case "color":
+            guard words.count > 3, let number = Int(words[1]), (1...64).contains(number), let scheme = UInt8(words[2]), scheme <= 82 else {
+                log("color K SCHEME NAME: K from 1 to 64, SCHEME from 0 to 82"); break
+            }
+            send([.controlDetails(.knob, control: number - 1, name: rest(from: 3), colorScheme: scheme)])
         case "unmap", "unmapsw":
             guard let control = index(1) else { log("\(command) K: K from 1 to 8"); break }
             let kind: RotoControlKind = command == "unmap" ? .knob : .switch
