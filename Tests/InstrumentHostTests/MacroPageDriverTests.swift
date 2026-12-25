@@ -85,6 +85,32 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.setValues([1, 0, 0, 0], texts: noTexts, now: 2.3), [.knob(0, position: 16383)])
     }
 
+    func testAValueThatIsNotANumberIsTakenAsZero() {
+        var driver = ready()
+        _ = driver.setValues([.nan, .infinity, -.infinity, 0.5], texts: noTexts, now: 0)
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [.message(.learnParameter(.macro(1, name: "Macro 1", position: 0)))])
+        XCTAssertEqual(RotoFeedback.position(.nan), 0)
+        XCTAssertEqual(RotoFeedback.position(.infinity), 16383)
+    }
+
+    func testAKnobCountsOnlyOnceTheDeviceHasAskedForIt() {
+        var driver = MacroPageDriver()
+        _ = driver.setInstrument(name: "Synth", layout: .macros(4))
+        _ = driver.enterPluginMode()
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 13388)), now: 0).turn, "where MIX mode left it")
+        _ = driver.fromDevice(mapped(1), now: 0.1)
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 9000)), now: 1).turn?.knob, 0)
+    }
+
+    func testATouchedKnobIsNotMoved() {
+        var driver = ready()
+        _ = driver.fromDevice(.control(.touch(0, touched: true)), now: 1)
+        XCTAssertEqual(driver.setValues([0.5, 0, 0, 0], texts: noTexts, now: 3), [])
+        _ = driver.fromDevice(.control(.touch(0, touched: false)), now: 4)
+        XCTAssertEqual(driver.setValues([0.5, 0, 0, 0], texts: noTexts, now: 4.1), [.knob(0, position: 8192)])
+        _ = driver.fromDevice(.control(.touch(9, touched: true)), now: 5)
+    }
+
     func testAPluginEchoDoesNotMoveTheKnob() {
         var driver = ready()
         let value = driver.fromDevice(.control(.knob(0, position: 4001)), now: 2).turn?.value ?? 0
@@ -177,6 +203,29 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 100)), now: 9).chosen, 0, "a macro's knob too")
         XCTAssertEqual(driver.setPreset(name: "Glass", labels: []), [], "the preset's name waits")
         XCTAssertEqual(driver.setAssigning(false), [.message(.currentTrackName("Glass"))])
+    }
+
+    func testAnEmptyKnobIsChosenOnlyOnceTheDeviceHasAskedForIt() {
+        var driver = MacroPageDriver()
+        _ = driver.setInstrument(name: "Synth", layout: .macros(4))
+        _ = driver.enterPluginMode()
+        _ = driver.setAssigning(true)
+        XCTAssertNil(driver.fromDevice(.control(.knob(5, position: 3000)), now: 0).chosen, "where MIX mode left it")
+        XCTAssertEqual(driver.fromDevice(mapped(6), now: 0.1).messages, [blank(6)])
+        XCTAssertNil(driver.fromDevice(.control(.touch(5, touched: true)), now: 1).chosen, "a touch alone chooses nothing")
+        XCTAssertEqual(driver.fromDevice(.control(.knob(5, position: 3000)), now: 1).chosen, 5)
+    }
+
+    func testAnAssignedKnobWaitsUntilItIsLetGo() {
+        var driver = choosing()
+        _ = driver.fromDevice(.control(.touch(5, touched: true)), now: 9)
+        _ = driver.setLayout(withCutoff, labels: [nil, nil, nil, nil, nil, "Cutoff"])
+        _ = driver.setAssigning(false)
+        let values = [0, 0, 0, 0, 0, 1.0], texts = [String](repeating: "", count: 6)
+        XCTAssertEqual(driver.setValues(values, texts: texts, revision: 1, now: 20), [], "touched")
+        _ = driver.fromDevice(.control(.touch(5, touched: false)), now: 21)
+        XCTAssertEqual(driver.setValues(values, texts: texts, revision: 1, now: 21.1),
+                       [.message(.learnParameter(.macro(6, name: "Cutoff", position: 16383)))])
     }
 
     func testAnAssignedKnobGoesToItsControlsValueAndNeverTheOtherWay() {

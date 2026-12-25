@@ -341,6 +341,10 @@ final class RotoSessionTests: XCTestCase {
             rig.totalMix(rename)
             rig.wait(3)
             XCTAssertEqual(rig.device, [], "the driver holds its output, and nothing is answered late")
+            // A knob counts only once the device has asked for it (CONTROL MAPPED).
+            rig.fromDevice([0xBF, 12, 0x20, 0xBF, 44, 0x00])
+            XCTAssertEqual(rig.turns.map(\.knob), [])
+            rig.fromDevice([0xF0, 0x00, 0x22, 0x03, 0x02, 0x0B, 0x0B, 0, 1, 1, 2, 3, 4, 5, 6, 0, 0, 1, 0xF7])
             rig.fromDevice([0xBF, 12, 0x40, 0xBF, 44, 0x00])
             XCTAssertEqual(rig.turns.map(\.knob), [0])
             XCTAssertEqual(rig.core.messages, [], "TotalMix FX hears nothing of it")
@@ -366,6 +370,8 @@ final class RotoSessionTests: XCTestCase {
         rig.clear()
         rig.take(rig.session.setInstrumentAssigning(true))
         XCTAssertEqual(rig.device, RotoOutgoing.currentTrackName("Assign Knobs").bytes)
+        // The device asks for all eight knobs, the empty ones too (docs/ROTO-CONTROL.md, test 23).
+        rig.fromDevice([0xF0, 0x00, 0x22, 0x03, 0x02, 0x0B, 0x0B, 0, 6, 1, 2, 3, 4, 5, 6, 0, 5, 1, 0xF7])
         let step = rig.session.fromDevice([0xBF, 17, 0x40, 0xBF, 49, 0x00], hub: &rig.hub, now: rig.now)
         XCTAssertEqual(step.chosenKnob, 5)
         XCTAssertEqual(step.turns, [])

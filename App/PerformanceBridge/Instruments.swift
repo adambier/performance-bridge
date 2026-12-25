@@ -16,8 +16,8 @@ import InstrumentHost
 /// connection settings are applied.
 @MainActor
 final class InstrumentController: ObservableObject {
-    /// Whether the user has turned the feature on.
-    nonisolated static var isOn: Bool { UserDefaults.standard.bool(forKey: "showsInstruments") }
+    /// Whether the user has turned the feature on, as it was when the app opened.
+    nonisolated static let isOn = UserDefaults.standard.bool(forKey: "showsInstruments")
 
     nonisolated private static let ownerKey = "pluginModeOwner"
     nonisolated private static let recentsKey = "recentInstruments"
@@ -513,7 +513,7 @@ struct InstrumentsView: View {
     private var pluginMode: some View {
         Toggle("Host instruments", isOn: instruments.hostsInstruments)
         if instruments.owner == .program {
-            note("While this is off, a DAW can use the Roto-Control’s PLUGIN mode. In the DAW, choose “\(BridgeSettings.defaultRotoHostPortName)” as the Roto-Control’s MIDI input and output.")
+            note("While this is off, Bitwig Studio can use the Roto-Control’s PLUGIN mode. In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
         }
     }
 

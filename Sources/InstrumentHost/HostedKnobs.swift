@@ -24,6 +24,9 @@ final class HostedKnobs: @unchecked Sendable {
     private var isFast = false
     private var ticks = 0
     private var lastNames: Names?
+    /// The values and texts last read, so that a text is asked for again only when it may have changed, with
+    /// the revision they belong to and the tick at which every text was last asked for.
+    private var lastValues: [Double] = [], lastTexts: [String] = [], lastRevision: Int?, lastAllTexts = 0
     /// What each knob controls, `nil` for nothing, with its readings; both under the lock.
     private var parameters: [AUParameter?] = []
     private var readings = MacroReadings(count: 0)
@@ -64,7 +67,7 @@ final class HostedKnobs: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.ticks += 1
-            if self.fast || self.ticks % 12 == 1, let read = self.read() { onValues(read.values, read.texts, read.revision) }
+            if self.fast || self.ticks % 12 == 1, let read = self.read(), !self.closed { onValues(read.values, read.texts, read.revision) }
             if self.ticks % 25 == 1, let names = self.names(), names != self.lastNames {
                 self.lastNames = names
                 onNames(names)
@@ -78,6 +81,12 @@ final class HostedKnobs: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return isFast
+    }
+
+    private var closed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isClosed
     }
 
     /// Whether the values are on the Roto-Control's knobs now and must follow at once.
@@ -123,6 +132,8 @@ final class HostedKnobs: @unchecked Sendable {
         let (parameters, revision) = (self.parameters, self.revision)
         lock.unlock()
         var values: [Double] = [], texts: [String] = []
+        // Twice a second all the texts, since a new preset may show the same value differently.
+        let asksAll = revision != lastRevision || ticks - lastAllTexts >= 24
         for (knob, parameter) in parameters.enumerated() {
             guard let parameter else {
                 values.append(0)
@@ -132,7 +143,9 @@ final class HostedKnobs: @unchecked Sendable {
             var value = isVersion3 ? parameter.value : 0
             guard isVersion3 || AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
             let span = parameter.maxValue - parameter.minValue
-            let reported = span > 0 ? Double((value - parameter.minValue) / span) : 0
+            // A plugin may give a value or a range that isn't a number.
+            let share = Double((value - parameter.minValue) / span)
+            let reported = span > 0 && share.isFinite ? min(max(share, 0), 1) : 0
             lock.lock()
             guard revision == self.revision else {
                 lock.unlock()
@@ -142,8 +155,10 @@ final class HostedKnobs: @unchecked Sendable {
             lock.unlock()
             if fraction != reported { value = parameter.minValue + AUValue(fraction) * span }
             values.append(fraction)
-            texts.append(parameter.string(fromValue: &value))
+            texts.append(asksAll || fraction != lastValues[knob] ? parameter.string(fromValue: &value) : lastTexts[knob])
         }
+        if asksAll { lastAllTexts = ticks }
+        (lastValues, lastTexts, lastRevision) = (values, texts, revision)
         return (values, texts, revision)
     }
 

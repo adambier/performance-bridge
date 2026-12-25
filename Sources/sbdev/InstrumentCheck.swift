@@ -177,6 +177,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer, forMode: .common)
         beat = timer
         hang()
+        // The audio engine waits for the instrument, so a restart must not begin while it hangs.
+        after(1) { [self] in player.restartAudio() }
         after(16) { [self] in
             expect(longestWait < 0.5, String(format: "this program went on (longest wait %.3f s)", longestWait))
             expect(player.status.phase == .notResponding, "it is said not to respond")
@@ -201,6 +203,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         player.unload()
         say("quitting")
+        if !problems.isEmpty { exit(1) }
     }
 }
 

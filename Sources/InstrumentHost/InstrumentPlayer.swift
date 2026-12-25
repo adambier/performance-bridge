@@ -95,6 +95,17 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var stuckEnded: Double?
     /// Instruments that don't answer and whose process isn't known: letting one go could make the app wait.
     private static var abandoned: [AVAudioUnit] = []
+    /// The audio of those that were playing: stopping it could make the app wait too.
+    private static var abandonedAudio: [InstrumentAudio] = []
+    /// Whether the instrument is a version 3 Audio Unit, as macOS lists it. The loaded copy's own flags don't
+    /// say: Pigments, a version 2 one, has been observed to be marked as version 3 once in a separate process.
+    private var isVersion3 = false
+    /// Whether the saved state is being restored.
+    private var isRestoring = false
+    /// Whether the audio is to be started once the instrument has answered.
+    private var wantsAudio = false
+    /// The plugin's notices that a parameter has changed.
+    private var changes = ChangeNotes()
     /// How often the state is looked at for a preset that came without a notice.
     private static let lookSeconds = 1.0
     /// How long an instrument may take to answer before the user is told.
@@ -151,6 +162,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         guard let component = AVAudioUnitComponentManager.shared().components(matching: code).first else {
             return fail("\(instrument.name) isn’t installed on this Mac.")
         }
+        isVersion3 = component.audioComponentDescription.componentFlags & AudioComponentFlags.isV3AudioUnit.rawValue != 0
         log("loading \(component.manufacturerName) \(component.name) \(component.versionString)")
         // A menu-bar app is otherwise slowed down by macOS while it is in the background.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Playing an instrument")
@@ -222,17 +234,56 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         controlsByNumber = Dictionary(controls.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         self.parameters = Dictionary(parameters.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
         macroParameters = found
-        if let state = setup.state {
-            if let dictionary = try? PropertyListSerialization.propertyList(from: state, format: nil) as? [String: Any] {
-                plugin.fullState = dictionary
-                log("restored its state (\(state.count) bytes)")
-            } else {
-                log("its saved state could not be read")
+        let count = parameters.count
+        guard let state = setup.state else { return start(unit, found, parameterCount: count) }
+        // Away from the main thread, as when it is asked for its state: a plugin that is busy or stuck may
+        // not answer. In the app's own process (only for comparing) it is restored where a host usually does.
+        let load = generation, box = RestoreBox(unit: unit, parameters: found)
+        isRestoring = true
+        (plugin.isLoadedInProcess ? .main : stateQueue).async { [weak self] in
+            let restored = box.restore(state)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, load == self.generation else { return }
+                    self.isRestoring = false
+                    self.log(restored ? "restored its state (\(state.count) bytes)" : "its saved state could not be read")
+                    self.start(box.unit, box.parameters, parameterCount: count)
+                }
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerSeconds) {
+            MainActor.assumeIsolated {
+                guard load == self.generation, self.isRestoring else { return }
+                self.log("NOT RESPONDING: its state isn’t restored after \(Int(Self.answerSeconds)) s")
+                self.status.phase = .notResponding
+            }
+        }
+    }
+
+    /// What restoring the state needs away from the main thread.
+    private final class RestoreBox: @unchecked Sendable {
+        let unit: AVAudioUnit
+        let parameters: [AUParameter]
+
+        init(unit: AVAudioUnit, parameters: [AUParameter]) {
+            self.unit = unit
+            self.parameters = parameters
+        }
+
+        /// Restores the state, and says whether it could be read.
+        func restore(_ state: Data) -> Bool {
+            guard let dictionary = try? PropertyListSerialization.propertyList(from: state, format: nil) as? [String: Any] else { return false }
+            unit.auAudioUnit.fullState = dictionary
+            return true
+        }
+    }
+
+    /// Starts the audio, the keyboards, and the macros of an instrument whose state has been restored.
+    private func start(_ unit: AVAudioUnit, _ found: [AUParameter], parameterCount: Int) {
+        let plugin = unit.auAudioUnit
         watchChanges(unit)
         let knobs = HostedKnobs(unit: unit.audioUnit, macros: found,
-                                isVersion3: plugin.componentDescription.componentFlags & AudioComponentFlags.isV3AudioUnit.rawValue != 0,
+                                isVersion3: isVersion3,
                                 schedule: plugin.scheduleParameterBlock)
         knobs.setFast(isFast)
         self.knobs = knobs
@@ -241,10 +292,12 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         next.phase = .loaded
         next.macroCount = found.count
         next.isSeparate = !plugin.isLoadedInProcess
+        // Asked for before the audio starts, as Apple's header for it says to.
+        let send = plugin.scheduleMIDIEventBlock
         startAudio()
         next.audioProblem = status.audioProblem
-        startKeyboards(plugin)
-        log("loaded in \(next.isSeparate ? "a process of its own" : "the app’s own process"); \(parameters.count) parameters, \(found.count) macros")
+        startKeyboards(send)
+        log("loaded in \(next.isSeparate ? "a process of its own" : "the app’s own process"); \(parameterCount) parameters, \(found.count) macros")
         status = next
         let load = generation, onValues = onValues
         knobs.start(onValues: { values, texts, revision in onValues?(values, texts, revision) }, onNames: { [weak self] names in
@@ -266,7 +319,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
 
     /// Stops the sound and lets the instrument go. Unsaved changes are lost: call `settle()` first.
     public func unload() {
-        if status.phase == .notResponding { endStuckProcess() }
+        if status.phase == .notResponding || isRestoring { endStuckProcess() }
         generation += 1
         timer?.invalidate()
         timer = nil
@@ -281,12 +334,19 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         detector = MoveDetector()
         layout = KnobLayout(revision: layout.revision + 1)
         (controls, controlsByNumber, parameters, macroParameters) = ([], [:], [:], [])
-        stopAudio()
+        if abandonsUnit, let audio {
+            audio.silence()
+            Self.abandonedAudio.append(audio)
+            self.audio = nil
+        } else {
+            stopAudio()
+        }
         (overloadsLogged, overloadsBefore) = (0, 0)
         if let unit, let listener, !abandonsUnit {
             AudioUnitRemovePropertyListenerWithUserData(unit.audioUnit, kAudioUnitProperty_PresentPreset, presetChanged, listener.toOpaque())
         }
-        if let listener {
+        // One left as it is may still send a notice, so its listener stays too.
+        if let listener, !abandonsUnit {
             // A notice may still be on its way out.
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { listener.release() }
         }
@@ -313,6 +373,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         shownPreset = nil
         stateQueue = DispatchQueue(label: "Performance Bridge instrument state", qos: .userInitiated)
         (askedAt, waiting, endCause, stateHasPreset, looksForPresets, abandonsUnit) = (nil, nil, nil, false, false, false)
+        (isRestoring, wantsAudio, changes) = (false, false, ChangeNotes())
         status = InstrumentStatus()
     }
 
@@ -351,8 +412,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// Another program's Audio Units run in processes of the same kind, so the instrument is asked: one
     /// whose process has ended has been observed to give no state.
     private func checkEnded(_ cause: String) {
-        guard isLoaded else { return }
         endCause = cause
+        // While it is still loading, the first question after that finds out.
+        guard isLoaded, !isRestoring else { return }
         read(Reading(cause: cause))
     }
 
@@ -392,7 +454,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         self.setup.bufferSize = setup.bufferSize
         self.setup.excludedKeyboards = setup.excludedKeyboards
         guard status.phase == .loaded else { return }
-        if old.outputUID != setup.outputUID || old.firstOutput != setup.firstOutput || old.bufferSize != setup.bufferSize { startAudio() }
+        if old.outputUID != setup.outputUID || old.firstOutput != setup.firstOutput || old.bufferSize != setup.bufferSize { startAudioOnceAnswered("new output settings") }
         if old.excludedKeyboards != setup.excludedKeyboards { keyboards?.setPlays(plays) }
     }
 
@@ -409,8 +471,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         return { KeyboardMessages.isOffered($0.name, ownPortName: own) && !taken.contains($0.uniqueID) && !setup.excludes($0) }
     }
 
-    private func startKeyboards(_ plugin: AUAudioUnit) {
-        guard let send = plugin.scheduleMIDIEventBlock else { return log("it takes no MIDI") }
+    private func startKeyboards(_ send: AUScheduleMIDIEventBlock?) {
+        guard let send else { return log("it takes no MIDI") }
         keyboards = KeyboardInput(plays: plays, send: { bytes, count in send(AUEventSampleTimeImmediate, 0, count, bytes) },
                                   log: { [weak self] line in MainActor.assumeIsolated { self?.log(line) } })
     }
@@ -419,7 +481,15 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     public func restartAudio() {
         guard status.phase == .loaded else { return }
         log("restarting the audio")
-        startAudio()
+        startAudioOnceAnswered("restarting the audio")
+    }
+
+    /// Starts the audio again once the instrument has answered a question: the audio engine waits for the
+    /// instrument when it stops and starts, and one that is stuck would make the app wait too. One that
+    /// doesn't answer is said not to respond.
+    private func startAudioOnceAnswered(_ cause: String) {
+        wantsAudio = true
+        read(Reading(cause: cause, isNameOnly: true, isCheck: true))
     }
 
     private func startAudio() {
@@ -435,7 +505,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             self.audio = audio
             status.audioProblem = nil
             log("audio started: \"\(audio.device.name)\", outputs \(setup.firstOutput)-\(setup.firstOutput + 1) of \(audio.device.channels), "
-                + "\(Int(audio.sampleRate)) Hz, buffer \(setup.bufferSize)")
+                + "\(Int(audio.sampleRate)) Hz, buffer \(setup.bufferSize)" + (audio.hasBufferSize ? "" : " (not accepted by the device)"))
         } catch {
             let text = (error as? InstrumentAudioError)?.text ?? error.localizedDescription
             if status.audioProblem != text { log("no audio: \(text)") }
@@ -453,8 +523,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     }
 
     private func checkAudio() {
-        guard status.phase == .loaded, audio?.isSound != true else { return }
-        startAudio()
+        guard status.phase == .loaded, !wantsAudio, audio?.isSound != true else { return }
+        startAudioOnceAnswered("the audio isn’t running")
     }
 
     private func tick() {
@@ -472,6 +542,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             log("NOT RESPONDING: no answer for \(Int(Self.answerSeconds)) s")
             status.phase = .notResponding
         }
+        takeChanges()
         if schedule.isDue(now: now, lastPlayed: keyboards?.lastNote) { read(Reading(cause: "settled", saves: true)) }
         if looksForPresets, askedAt == nil, now - lastLook >= Self.lookSeconds, window?.isVisible == true {
             lastLook = now
@@ -481,6 +552,15 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             log("MOVED: \(number) \"\(control.name)\"")
             onMoved?(control)
         }
+    }
+
+    /// Takes up what the plugin has said changed since the last time: the state is to be saved, and one of the
+    /// controls may be the one the user moved.
+    private func takeChanges() {
+        let changed = changes.take()
+        guard !changed.isEmpty else { return }
+        schedule.changed(now: Self.now())
+        for (number, time) in changed where controlsByNumber[number] != nil { detector.value(number, now: time) }
     }
 
     // MARK: Knobs
@@ -560,7 +640,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     }
 
     /// Waits for the user to move one control in the window, and then calls `onMoved` once.
-    public func waitForMove() { detector.start(now: Self.now()) }
+    public func waitForMove() {
+        // What moved before now isn't the control waited for.
+        takeChanges()
+        detector.start(now: Self.now())
+    }
 
     /// Waits no longer.
     public func stopWaitingForMove() { detector.stop() }
@@ -577,15 +661,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         // Pigments and Serum 2 have been observed to send this notice at each preset change made in
         // their windows (docs/INSTRUMENT-HOST.md).
         AudioUnitAddPropertyListener(unit.audioUnit, kAudioUnitProperty_PresentPreset, presetChanged, box.toOpaque())
-        parameterObserver = unit.auAudioUnit.parameterTree?.token(byAddingParameterObserver: { [weak self] number, _ in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, load == self.generation else { return }
-                    self.schedule.changed(now: Self.now())
-                    if self.controlsByNumber[number] != nil { self.detector.value(number, now: Self.now()) }
-                }
-            }
-        })
+        // Only noted, since some instruments may report changes all the time; `takeChanges()` takes them up.
+        let changes = changes
+        parameterObserver = unit.auAudioUnit.parameterTree?.token(byAddingParameterObserver: { number, _ in changes.note(number, at: Self.now()) })
     }
 
     /// The instrument says that its preset has changed: reads it once the notices stop, and again 1 s
@@ -627,6 +705,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         var isNameOnly = false
         /// Whether this only looks for a new preset, and so says nothing where there is none.
         var isLook = false
+        /// Whether this only finds out that the instrument answers.
+        var isCheck = false
     }
 
     private struct Answer: @unchecked Sendable {
@@ -645,6 +725,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             next.saves = reading.saves || waiting?.saves ?? false
             next.isNameOnly = reading.isNameOnly && waiting?.isNameOnly ?? true
             next.isLook = false
+            next.isCheck = reading.isCheck && waiting?.isCheck ?? true
             waiting = next
             return
         }
@@ -674,7 +755,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             log("\(endCause); the instrument still answers")
             self.endCause = nil
         }
-        take(reading, answer)
+        if !reading.isCheck { take(reading, answer) }
+        if wantsAudio {
+            wantsAudio = false
+            startAudio()
+        }
         if let next = waiting {
             waiting = nil
             read(next)
@@ -691,7 +776,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         guard let state = answer.state else { return log("state (\(reading.cause)): none given") }
         let found = PresetReaders.read(state), preset = found?.preset
         stateHasPreset = preset != nil
-        looksForPresets = found?.missesNotices ?? false
+        // One state that isn't recognized doesn't end the looking.
+        looksForPresets = looksForPresets || found?.missesNotices ?? false
         if reading.isLook {
             guard let preset, preset != statePreset else { return }
             schedule.changed(now: Self.now())
@@ -850,6 +936,27 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
 
     /// The processes the instrument runs in, as far as they were found.
     public var processIDs: [Int32] { watched.keys.sorted() }
+}
+
+/// The parameters that have changed and when each last did, noted on any thread and taken on the main one.
+private final class ChangeNotes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var times: [UInt64: Double] = [:]
+
+    func note(_ number: UInt64, at time: Double) {
+        lock.lock()
+        times[number] = time
+        lock.unlock()
+    }
+
+    /// What was noted since the last time, the earliest first.
+    func take() -> [(number: UInt64, time: Double)] {
+        lock.lock()
+        let taken = times
+        times.removeAll(keepingCapacity: true)
+        lock.unlock()
+        return taken.map { (number: $0.key, time: $0.value) }.sorted { $0.time < $1.time }
+    }
 }
 
 /// What the C callback for the preset notice holds on to.
