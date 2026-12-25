@@ -114,8 +114,13 @@ new one is told of the mode the device is in, as if the device had said it again
   whole. It also takes off "Macros: ".
 - **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
   hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
-  app reads them there (`AirteqState`). What it reads matched for five presets.[^airteq] If the state
+  app reads them there (`AirteqPresetReader`). What it reads matched for five presets.[^airteq] If the state
   doesn't fit what was seen, the knobs keep "Macro 1" and "Macro 2".
+- **Adding an instrument whose names are only in its state.** Each such maker has a reader: a type that conforms to
+  `PresetReader`, listed in `PresetReaders.all`. It takes the state and gives the preset's name and its
+  macros' names, or nothing if it doesn't recognize the state. It also says whether presets can change without
+  a notice. There are two, for Arturia's instruments and for Airteq. An instrument that gives its names to
+  a host needs none.
 - **A preset change without a notice.** In one run Airteq, loaded with a saved state, sent no notice for any of
   its preset changes. In two runs in which it was loaded without one, it did.[^airteq] Whether the saved state makes the
   difference is not known. So while Airteq's window is open, the app looks at its state once a second.
@@ -235,6 +240,9 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
 - MPE;
+- letting the user assign a plugin's controls to the knobs and name them, remembered for each plugin. That
+  would serve instruments whose macros aren't recognized;
+- looking for missed preset changes in every instrument, by asking only for the preset's name;
 - why Ctrl-E stops answering after a preset change, and whether it does so without being asked for its state;
 - the second page of an instrument with 9 to 15 macros;
 - for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among

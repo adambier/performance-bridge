@@ -7,12 +7,16 @@ import Foundation
 ///
 /// The layout is an inference from the states of five presets. Anything that doesn't fit it exactly
 /// is left alone, so that a changed format gives no names rather than wrong ones.
-enum AirteqState {
+enum AirteqPresetReader: PresetReader {
+    /// In one run it sent no notice for any preset change (docs/INSTRUMENT-HOST.md).
+    static let missesNotices = true
+
     /// No name this long has been seen. A greater length means that the bytes are something else.
     private static let longestName = 64
 
     /// The loaded preset's name and its macros' names, or `nil` where the bytes aren't such a state.
-    static func preset(in state: Data) -> InstrumentStatePreset? {
+    static func preset(in state: [String: Any]) -> InstrumentStatePreset? {
+        guard let state = state["jucePluginState"] as? Data else { return nil }
         // The loaded preset comes first. The records after it are not looked at.
         guard let start = state.prefix(256).range(of: Data("XFTP".utf8))?.upperBound,
               state.distance(from: start, to: state.endIndex) >= 4 else { return nil }

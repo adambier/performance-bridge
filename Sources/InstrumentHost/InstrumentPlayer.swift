@@ -585,9 +585,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             return showPreset(cause: reading.cause, notice: reading.notice)
         }
         guard let state = answer.state else { return log("state (\(reading.cause)): none given") }
-        let preset = InstrumentStatePreset(state: state)
+        let found = PresetReaders.read(state), preset = found?.preset
         stateHasPreset = preset != nil
-        looksForPresets = preset != nil && state["jucePluginState"] != nil
+        looksForPresets = found?.missesNotices ?? false
         if reading.isLook {
             guard let preset, preset != statePreset else { return }
             schedule.changed(now: Self.now())

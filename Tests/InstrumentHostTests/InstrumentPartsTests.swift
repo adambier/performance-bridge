@@ -15,12 +15,24 @@ final class InstrumentPartsTests: XCTestCase {
     func testAPresetIsReadFromAState() {
         let expected = InstrumentStatePreset(name: "Test Tone", macroLabels: ["Shine", nil, nil, nil])
         let text = archive("Test Tone", macro1: "Shine")
-        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": Data(text.utf8)]), expected)
-        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": text]), expected)
-        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "")])?.macroLabels, [nil, nil, nil, nil])
-        XCTAssertNil(InstrumentStatePreset(state: ["Controller State": Data([1, 2, 3])]))
-        XCTAssertNil(InstrumentStatePreset(state: ["data": Data(text.utf8)]))
-        XCTAssertNil(InstrumentStatePreset(state: [:]))
+        XCTAssertEqual(preset(in: ["Controller State": Data(text.utf8)]), expected)
+        XCTAssertEqual(preset(in: ["Controller State": text]), expected)
+        XCTAssertEqual(preset(in: ["Controller State": archive("Test Tone", macro1: "")])?.macroLabels, [nil, nil, nil, nil])
+        XCTAssertNil(preset(in: ["Controller State": Data([1, 2, 3])]))
+        XCTAssertNil(preset(in: ["data": Data(text.utf8)]))
+        XCTAssertNil(preset(in: [:]))
+    }
+
+    private func preset(in state: [String: Any]) -> InstrumentStatePreset? { PresetReaders.read(state)?.preset }
+
+    func testEachReaderKnowsOnlyItsOwnStates() {
+        let arturia: [String: Any] = ["Controller State": archive("Test Tone", macro1: "Shine")]
+        for (state, owner) in [(arturia, 0), (airteqState([["Shine", "Grit"]]), 1)] {
+            XCTAssertEqual(PresetReaders.all.indices.filter { PresetReaders.all[$0].preset(in: state) != nil }, [owner])
+        }
+        XCTAssertEqual(PresetReaders.read(arturia)?.missesNotices, false)
+        XCTAssertEqual(PresetReaders.read(airteqState([["Shine", "Grit"]]))?.missesNotices, true)
+        XCTAssertNil(PresetReaders.read(["data": Data([1, 2, 3])]))
     }
 
     /// A state laid out as Airteq's has been observed to be, with made-up contents.
@@ -40,8 +52,8 @@ final class InstrumentPartsTests: XCTestCase {
     }
 
     func testAirteqsNamesAreReadFromItsState() {
-        func labels(_ macros: [[String]]) -> [String?]? { InstrumentStatePreset(state: airteqState(macros))?.macroLabels }
-        XCTAssertEqual(InstrumentStatePreset(state: airteqState([["Shine", "Grit"]])),
+        func labels(_ macros: [[String]]) -> [String?]? { preset(in: airteqState(macros))?.macroLabels }
+        XCTAssertEqual(preset(in: airteqState([["Shine", "Grit"]])),
                        InstrumentStatePreset(name: "Test Tone", macroLabels: ["Shine", "Grit"]))
         XCTAssertEqual(labels([["Shine", ""]]), ["Shine", nil])
         XCTAssertEqual(labels([["", "Größe"]]), [nil, "Größe"])
@@ -52,13 +64,13 @@ final class InstrumentPartsTests: XCTestCase {
     }
 
     func testAStateThatIsNotAirteqsGivesNothing() {
-        XCTAssertNil(InstrumentStatePreset(state: airteqState([["Shine", "Grit"]], maker: "Another 1.0")))
-        XCTAssertNil(InstrumentStatePreset(state: ["jucePluginState": Data()]))
-        XCTAssertNil(InstrumentStatePreset(state: ["jucePluginState": Data("XFTP".utf8)]))
+        XCTAssertNil(preset(in: airteqState([["Shine", "Grit"]], maker: "Another 1.0")))
+        XCTAssertNil(preset(in: ["jucePluginState": Data()]))
+        XCTAssertNil(preset(in: ["jucePluginState": Data("XFTP".utf8)]))
         // Cut short anywhere, it gives the names or nothing, and never crashes.
         let whole = (airteqState([["Shine", "Grit"]])["jucePluginState"] as? Data)?.count ?? 0
         for cut in 0...whole {
-            let preset = InstrumentStatePreset(state: airteqState([["Shine", "Grit"]], cut: cut))
+            let preset = self.preset(in: airteqState([["Shine", "Grit"]], cut: cut))
             if let preset { XCTAssertEqual(preset.macroLabels, ["Shine", "Grit"]) }
         }
     }
@@ -125,8 +137,8 @@ final class InstrumentPartsTests: XCTestCase {
     }
 
     func testALabelFilledUpWithSpacesIsTrimmed() {
-        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "Shine     ")])?.macroLabels.first, "Shine")
-        XCTAssertEqual(InstrumentStatePreset(state: ["Controller State": archive("Test Tone", macro1: "    ")])?.macroLabels.first, .some(nil))
+        XCTAssertEqual(preset(in: ["Controller State": archive("Test Tone", macro1: "Shine     ")])?.macroLabels.first, "Shine")
+        XCTAssertEqual(preset(in: ["Controller State": archive("Test Tone", macro1: "    ")])?.macroLabels.first, .some(nil))
     }
 
     func testTheMacrosOwnNumbersAreTakenOffTheirNames() {

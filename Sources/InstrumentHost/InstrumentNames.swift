@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(ArturiaControl)
-import ArturiaControl
-#endif
 
 // Finding an instrument's macros among its parameters, and naming them. No Apple code.
 
@@ -16,29 +13,6 @@ public struct InstrumentStatePreset: Equatable, Sendable {
     public init(name: String?, macroLabels: [String?]) {
         self.name = name
         self.macroLabels = macroLabels
-    }
-
-    /// Reads the state an instrument gives its host. `nil` unless it holds a preset in the text form
-    /// that Arturia's instruments have been observed to give under the key "Controller State", or in
-    /// Airteq's (docs/INSTRUMENT-HOST.md).
-    public init?(state: [String: Any]) {
-        if let data = state["jucePluginState"] as? Data, let preset = AirteqState.preset(in: data) {
-            self = preset
-            return
-        }
-        let preset: ArturiaPresetFile?
-        switch state["Controller State"] {
-        case let data as Data: preset = ArturiaPresetFile(bytes: Array(data))
-        case let text as String: preset = ArturiaPresetFile(bytes: Array(text.utf8))
-        default: preset = nil
-        }
-        guard let preset else { return nil }
-        self.init(name: preset.name.isEmpty ? nil : preset.name,
-                  // Some instruments have been observed to fill a label up with spaces.
-                  macroLabels: preset.macroLabels.map {
-                      let label = $0?.trimmingCharacters(in: .whitespaces) ?? ""
-                      return label.isEmpty ? nil : label
-                  })
     }
 }
 
