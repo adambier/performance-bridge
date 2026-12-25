@@ -386,6 +386,23 @@ app lists its page under one of its own.
 Pigments' window, with the mode since removed (Adam's report and the log). Knob 6's assignment was there
 again after the app was quit and reopened. With LEARN, knob 7 then took "Sample 1 Grain Size", and the names came back when LEARN was
 pressed again (Adam's report and the log of build 756).
+Knob 8 took "F2 Cutoff" from the list in Settings. Turning the knob moved the control, and moving the control in Pigments'
+window turned the knob (Adam's report, build 757).
+
+**Left to do** (2026-12-25):
+
+- LEARN with two pages. Fill the first page, choose a control for page 2 in Settings, go to page 2 with the arrow buttons, and see
+  whether LEARN stays on;
+- renaming a knob, clearing one, replacing a macro, and Put Macros Back, on the devices;
+- changing presets while LEARN is on, and afterward: nothing may be assigned by itself, and the assigned knobs follow the new
+  preset's values;
+- an instrument with no recognized macros;
+- changing the instrument and coming back;
+- Pigments' settings panel, which should open in full and close again;
+- where the keyboard focus goes once a control is chosen from the list. It has been seen to go to a name box, which the code
+  doesn't ask for;
+- a macOS warning about a "reentrant operation" in a table (`NSTableView`), logged five times in the runs of builds 756 and 757. The
+  list for choosing a control is the likely cause (an inference).
 
 **How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
 observer (touch, value, and release), and Audio Unit events.[^assign]
