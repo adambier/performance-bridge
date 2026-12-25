@@ -16,9 +16,10 @@ Inferences are called inferences.
 **The review's changes on a Mac (2026-12-25).** They compiled as they were. With `sbdev instrument Pigments --stop-process`, a
 restart of the audio while the process was stopped was reported as "NOT RESPONDING" 10.0 s later, and the audio was
 neither stopped nor started in between. On the devices, with build 748 of the app, Pigments' sound, a preset change, and
-MIX and PLUGIN mode back and forth worked, and Airteq's macro names followed its presets (Adam's report). Not run on the
-devices yet: letting go of notes when a keyboard is turned off, and a knob turned right after another instrument is loaded
-in PLUGIN mode. Leaving a stuck instrument whose process isn't known as it is has not been run at all.
+MIX and PLUGIN mode back and forth worked, and Airteq's macro names followed its presets (Adam's report). A note
+held on a keyboard stopped when that keyboard was turned off in Settings, and a knob turned as soon as another instrument
+(Pigments, after Airteq) had loaded in PLUGIN mode moved its macro without a jump (Adam's report). Leaving a stuck
+instrument whose process isn't known as it is has not been run at all.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
