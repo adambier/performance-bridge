@@ -21,6 +21,11 @@ held on a keyboard stopped when that keyboard was turned off in Settings, and a 
 (Pigments, after Airteq) had loaded in PLUGIN mode moved its macro without a jump (Adam's report). Leaving a stuck
 instrument whose process isn't known as it is has not been run at all.
 
+**Not yet run on a Mac (2026-12-26).** The changes from the review of LEARN (section 9): answers for the second page of
+knobs, setting a version 3 instrument away from the main thread, a control offered more than once, LEARN kept while an
+instrument is loaded in place of another, a copy of an assignments file that holds more than the app can use, and the list for
+choosing a control.
+
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
 back late (section 3) have been checked with `sbdev instrument`, not on the devices. Assigning controls to the
@@ -129,7 +134,8 @@ new one is told of the mode the device is in, as if the device had said it again
   Which version an instrument has is taken from macOS's list of installed plugins. The loaded copy doesn't say: Pigments,
   a version 2 one, has been observed to be marked as version 3 once loaded in a separate process. Taken for version 3,
   its restored macro read 0, and setting a knob while its process was stopped held up the program (`sbdev instrument`,
-  2026-12-25, before this was corrected).
+  before this was corrected). So a version 3 instrument is now set from a queue of the app's own, and the main thread
+  doesn't wait for one that is stuck.
 - **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
   the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
   macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
@@ -242,6 +248,11 @@ The one overload came at 15:08:48, 58.6 s after the audio started and 0.4 s afte
 changes made within 1.5 s. The longest cycle took 3.7 ms of the 1.3 ms it had. The next 15 minutes at 64 samples had
 none.
 
+2026-12-25 and 26, at 128 samples, from the app's log: Pigments had 1 overload in 131,313 cycles and 4 in 11,588,301 (about
+8.6 hours, most of it without a preset change), and Serum 2 had 5 in a run that was still open when the log was read. Of the 10, 6 came within 0.6 s
+after a notice of a preset change. The other 4 had nothing logged near them. Their cause is not known. The last came at 04:15, hours
+after the last preset change.
+
 **The KeyLab's controls reach Pigments once.** What the KeyLab sent on its two ports was recorded
 while the app listened to neither and then to both.[^keylab]
 
@@ -277,7 +288,7 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
   hand (section 9);
 - looking for missed preset changes in every instrument, by asking only for the preset's name;
 - why Ctrl-E 1.1.5 has been observed to stop answering after a preset change, and whether it does so without being asked for its state;
-- the second page of an instrument with 9 to 15 macros;
+- the second page of knobs, for 9 or more macros or assigned controls, under the app's own hash (section 9);
 - for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
   the settings and should be apart from them (Adam, 2026-12-23);
 - AAS Player's macros: it gives a host separate macros for each of three engines ("Chromaphone 3: Timbre",
@@ -361,14 +372,20 @@ changed (Adam).
   first knobs. Assigning over one replaces it, and clearing the knob brings it back.
 - Assignments belong to the instrument, not to the preset, and are in "Knob Assignments.plist". The Roto-Control stores
   only what it learns with LEARN, which the app doesn't use again. A file that can't be read is kept under another name, never over an earlier one.
+  One with assignments this version can't use (e.g., for a knob past the last page) is copied before anything is saved.
 - A control is saved with its number and the name the plugin gave it as it opened, before a preset was
   restored. Both must match. Where they don't, the knob is blank and the list says "not found", so that another
-  control is never moved.
+  control isn't moved. This can't catch an update that swaps the numbers of two controls with the same name. None of the
+  lists in `docs/arturia-parameters/` has two such controls.
 - The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
 - There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
   one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
-- A knob with a new control goes to the control's value. Its turns count only once it has been there, and a
-  value or turn from before the change is dropped, so the control doesn't jump.
+- Under the project's own hashes the device has been observed to number the second page's knobs 9 to 16, and under Bitwig's
+  1 to 8 (`docs/ROTO-CONTROL.md`, test 22). The app answers with the number it is asked for. Until 2026-12-26 it
+  answered only 1 to 8, so a second page would have stayed blank.
+- A knob with a new control goes to the control's value. A value or turn from before the change is dropped. Its turns
+  count from the first one within 1,024 of 16,383 of the control's value, so the control moves by about 6% of its range
+  at most when the knob is first turned.
 
 **How LEARN works** (`docs/ROTO-CONTROL.md`, tests 23 and 24). Under the hash Bitwig's integration uses, pressing LEARN sent nothing, so the
 app lists its page under one of its own.
@@ -379,6 +396,8 @@ app lists its page under one of its own.
   LEARN is off. The number in the hash is kept in the app's preferences (`instrumentPageRound`). If it is lost, the app
   recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
 - The assignment itself is the app's.
+- If the instrument is changed or loaded again while LEARN is on, LEARN stays on at the device, and the new instrument's page
+  comes once it is off.
 - Not known: how many old hashes the device has room for. LEARN with an instrument of more than one page has not been
   tried. A stand-in with three pages had LEARN go off by itself (`docs/ROTO-CONTROL.md`, test 22).
 
@@ -391,18 +410,24 @@ window turned the knob (Adam's report, build 757).
 
 **Left to do** (2026-12-25):
 
+- the second page: an instrument with more than eight macros (e.g., Ctrl-E), names and turns on page 2;
+- two knobs in one press of LEARN. Each time so far took one (three with `sbdev`, one with the app), and three controls
+  offered after a knob was learned drew no answer (`docs/ROTO-CONTROL.md`, test 24);
 - LEARN with two pages. Fill the first page, choose a control for page 2 in Settings, go to page 2 with the arrow buttons, and see
   whether LEARN stays on;
 - renaming a knob, clearing one, replacing a macro, and Put Macros Back, on the devices;
 - changing presets while LEARN is on, and afterward: nothing may be assigned by itself, and the assigned knobs follow the new
   preset's values;
 - an instrument with no recognized macros;
-- changing the instrument and coming back;
+- changing to another instrument and coming back. Closing Pigments and loading it again kept its three assignments (the log of build 757);
 - Pigments' settings panel, which should open in full and close again;
 - where the keyboard focus goes once a control is chosen from the list. It has been seen to go to a name box, which the code
-  doesn't ask for;
-- a macOS warning about a "reentrant operation" in a table (`NSTableView`), logged five times in the runs of builds 756 and 757. The
-  list for choosing a control is the likely cause (an inference).
+  doesn't ask for. The box may have had it since the window opened, as its first text box (an inference): look before choosing;
+- a macOS warning about a "reentrant operation" in a table (`NSTableView`), logged eight times: three in the run of build 748, three in
+  that of build 756, and two in that of build 757. The list for choosing a control is the only table on the tab. It now closes only after it has
+  dealt with the click, which may end the warning (an inference);
+- how many learned hashes the device holds, and what it does past that;
+- MODE, the tape button, and unplugging while LEARN is on.
 
 **How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
 observer (touch, value, and release), and Audio Unit events.[^assign]
@@ -411,11 +436,13 @@ observer (touch, value, and release), and Audio Unit events.[^assign]
 |---|---|---|---|
 | Pigments 7.0.1 | Reported alone, with no touch | Three controls, each reported alone in all three ways, with a touch and a release | Nothing reported as moved |
 | Serum 2 2.1.5 | Reported alone, with no touch | Not tried | Not tried |
-| Model D 1.6.0 | Not tried | Not tried | Made by the host, a factory preset: 68 of 70 parameters at once, each with a touch, a value, and a release |
+| Model D 1.6.0 | Not tried | Not tried | Made by the host, a factory preset: 68 of 70 parameters at once, twice; the six listed each time had a touch, a value, and a release |
 
 So a touch alone proves nothing. `MoveDetector` waits 0.25 s after the first value and takes a control only if it is the only one that
 moved, or the only one touched among four at most. It takes nothing for 1 s after many have moved or after a preset
-notice, and it ignores what the app has set itself. The app uses the two observers. The Audio Unit events told no more in
+notice, and it ignores what the app has set itself. A preset that
+reported its first control more than 0.25 s before the rest, with no notice, would have that control offered, and so would a control that a plugin moves
+by itself. None has been seen, and the device takes an offer only for a knob turned in learn mode. The app uses the two observers. The Audio Unit events told no more in
 these runs, and Model D refused one registration for each of its parameters.
 
 Parameters that the plugin marks as not writable, such as Pigments' "Next Preset", can't be assigned.

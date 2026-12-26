@@ -71,7 +71,7 @@ words ("inference", "untested").
 [^test-22]: [Test 22](#test-22-2026-12-24-midi-mode-and-buttons-for-stepping-presets) (2026-12-24), section 9;
     firmware 4.0.0.
 [^test-23]: [Test 23](#test-23-2026-12-24-learn-and-blank-knobs-on-a-macro-page) (2026-12-24), section 9;
-    firmware not read again.
+    firmware 4.0.0.
 [^test-24]: [Test 24](#test-24-2026-12-25-the-devices-own-learn-mode-on-a-macro-page) (2026-12-25), section 9;
     firmware 4.0.0.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
@@ -80,7 +80,7 @@ words ("inference", "untested").
 [^totalmix-meters]: [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#3-addresses-this-project-uses),
     section 3, "Meter colors".
 
-**Status.** Twenty-four tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21, 22, and 24. Section 8 lists what is still
+**Status.** Twenty-four tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21 to 24. Section 8 lists what is still
 open.
 
 ## 1. Two interfaces
@@ -278,8 +278,8 @@ and track paging are MIX-mode features.[^sysex-1.6]
 
 **Arrows and buttons on a macro page.**[^test-22] With a macro plugin of one page, the arrow buttons sent nothing.
 With one that gave three pages, each press sent ROTO PAGE LEFT or RIGHT and the new page's index, and DAW SELECT PLUGIN
-with the force byte on put the device back on the middle page. LEARN didn't stay on for a macro plugin, and a button
-that wasn't learned sent nothing.
+with the force byte on put the device back on the middle page. With that plugin LEARN went on and off again
+by itself within 0.16 s (once), and a button that wasn't learned sent nothing.
 
 **LEARN and blank knobs on a macro page.**[^test-23] Whether LEARN sends anything has been observed to depend on the plugin's hash:
 nothing under Bitwig's, and SET DEVICE LEARN under one of the project's own. In that second case the device stayed in
@@ -1389,14 +1389,15 @@ taken from the logs by a script, and what the screens showed is Adam's report. T
 
 - **The screen.** In run 2 it switched to a learn display. In run 3 it named the knob turned ("Knob 6", then "Knob 2"; seen). In both, the
   device sent the host nothing between the two presses.
-- **Ending learn mode from the host** (run 3). DAW SELECT PLUGIN with the force byte on, the plugin list sent again, and an empty list followed
-  by the full one, 0.7 s apart: none ended it.
+- **Ending learn mode from the host** (run 3). Three things were tried, about 0.8 s apart: DAW SELECT PLUGIN with the force byte on, the
+  plugin list sent again, and an empty list with the full one right after it. None ended it.
 - **Test 22 differs.** There, with a macro plugin of three pages, LEARN went off by itself within 0.16 s. Whether the number of pages makes the
   difference is not known.
 - **The MENU window's bottom line** took "Assign Knobs", "Knob 6: move", and so on, 12 characters, as SET CURRENT TRACK NAME (seen, run 4).
 
-**Consequence.** LEARN can't start assigning in the app, whose macro page uses Bitwig's hash. A menu command does (`docs/INSTRUMENT-HOST.md`,
-section 9). Under that hash an accidental press has been observed to change nothing.
+**Consequence.** Under Bitwig's hash, which the app's macro page then used, LEARN could not start assigning, and an accidental
+press has been observed to change nothing. The app's page has since moved to a hash of its own, under which LEARN assigns
+(test 24; `docs/INSTRUMENT-HOST.md`, section 9).
 
 ### Test 24 (2026-12-25): the device's own learn mode on a macro page
 
@@ -1419,11 +1420,15 @@ can find out which knob is being learned. What the screens showed is Adam's repo
 **Runs 2 and 3: a new hash after a knob is learned.** Once LEARN was off and a knob had been learned, the program listed the same
 page under a hash it had not used before.
 
-- **All eight knobs were asked for again,** and knobs 1 to 4 had their names (seen, both runs).
-- **Knob 6 kept the learned name** in run 3 (seen). In run 2 it lost it: an earlier copy of the program was still
-  connected, and its log shows that it answered for knob 6 with a blank name.
-- **A late answer for the old hash.** In run 3, CONTROL MAPPED for the learned control came once more 25 ms after the new list, before the
-  eight.
+- **All eight knobs were asked for again** in run 3, 161 ms after the new list, and knobs 1 to 4 had their names (seen, both runs).
+  Run 2 doesn't show it cleanly: an earlier copy of the program was still connected, sent its own plugin list three
+  times during learn mode, and answered every CONTROL MAPPED.
+- **Knob 6 kept the learned name** in run 3 (seen). In run 2 it lost it: the earlier copy's log shows that
+  it answered for knob 6 with a blank name.
+- **The device's answer to LEARN off is for the old hash.** After each of the 11 times LEARN went off in tests 22 to 24, CONTROL
+  MAPPED followed 37 to 46 ms later for the plugin the device then had. In run 3 that was the learned control alone, 25 ms after
+  the new list had been sent, and the eight for the new hash came after it. A host that lists at once must not take it for an
+  answer to the new list.
 - **CONTROL LEARNED** came 19 ms (run 2) and 27 ms (run 3) after LEARN PARAM.
 
 **Consequence.** Under one hash, the first knob learned costs the page its macros. With a new hash after each time knobs were
