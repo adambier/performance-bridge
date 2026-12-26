@@ -355,6 +355,19 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertNotEqual(first.index, second.index, "another number for the next knob")
     }
 
+    func testLearnShowsTheNameTheControlHasNow() {
+        var driver = ready()
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        func shown(_ name: String) -> String? {
+            guard case .message(.learnParameter(let details))? = driver.offer(cutoff, name: name, value: 0).first else { return nil }
+            return details.name
+        }
+        XCTAssertEqual(shown("Timbre"), "Timbre")
+        XCTAssertEqual(shown(" "), cutoff.name, "a plugin that gives no name")
+        _ = driver.offer(cutoff, name: "Timbre", value: 0)
+        XCTAssertEqual(driver.fromDevice(learned(5), now: 2).learned, LearnedKnob(knob: 5, control: cutoff), "kept by its own name")
+    }
+
     func testNothingElseIsSentInLearnMode() {
         var driver = ready()
         _ = driver.fromDevice(.message(.learnMode(true)), now: 1)

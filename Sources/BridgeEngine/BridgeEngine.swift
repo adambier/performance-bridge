@@ -1050,10 +1050,11 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
-    /// Offers a control the user has moved, with its value (0–1), to the knob the Roto-Control is learning.
-    public func offerInstrumentControl(_ control: PluginControl, value: Double) {
+    /// Offers a control the user has moved, with the name the plugin gives it now and its value (0–1), to the knob
+    /// the Roto-Control is learning.
+    public func offerInstrumentControl(_ control: PluginControl, name: String, value: Double) {
         lock.lock()
-        carryOut(roto.offerInstrumentControl(control, value: value))
+        carryOut(roto.offerInstrumentControl(control, name: name, value: value))
         lock.unlock()
     }
 

@@ -58,6 +58,8 @@ an Instruments tab. Every setting there takes effect at once:
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
   turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
   Adam's report). Turning hosting on was not tried.
+- **The Dock and Command-Tab.** While the instrument's window is open, the app is in both, with its own icon (Adam,
+  2026-12-26). At other times it is only in the menu bar.
 - **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
   (section 9).
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
@@ -405,8 +407,8 @@ app lists its page under one of its own.
   recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
 - The device counts a learned knob from the first page's first, so the second page's third knob is the eleventh
   (`docs/ROTO-CONTROL.md`, test 25).
-- While LEARN is on, the knob's screen shows the name the plugin gave the control as it opened. For Ctrl-E's macros that was "01 empty" and
-  so on, not the preset's names, which show once LEARN is off.
+- While LEARN is on, the knob's screen shows the name the plugin gives the control now (since 2026-12-26). Until build 772 it was the
+  name from when the plugin opened: "01 empty" for a macro of Ctrl-E's that the preset called "Timbre". The assignment still keeps that one.
 - The assignment itself is the app's.
 - If the instrument is changed or loaded again while LEARN is on, LEARN stays on at the device, and the new instrument's page
   comes once it is off.
@@ -455,7 +457,6 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
   and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. A scroll view with a
   lazy stack gave none, but has no choosing with the arrow keys of its own. macOS says that the warning will become an assertion;
 - a second page whose macros the preset names;
-- the name shown while LEARN is on (above): the preset's name for a macro would be clearer;
 - a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
 - controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;

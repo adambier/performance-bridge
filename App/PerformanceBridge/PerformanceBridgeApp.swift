@@ -65,6 +65,18 @@ struct PerformanceBridgeApp: App {
                     .accessibilityLabel("Performance Bridge, not connected")
             }
         }
+        // The menu bar's own app menu, which shows while an instrument's window has the app in the Dock.
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Performance Bridge") {
+                    Windows.show("about", title: "About Performance Bridge") { AboutView() }
+                }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.showSettings() }
+                    .keyboardShortcut(",")
+            }
+        }
     }
 }
 

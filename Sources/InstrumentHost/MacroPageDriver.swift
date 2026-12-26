@@ -210,13 +210,15 @@ public struct MacroPageDriver: Sendable {
 
     /// Offers a control the user has moved to the knob the device is learning: LEARN PARAM. If there is
     /// one, the device answers with it, and `fromDevice` returns it as `learned`; otherwise it says nothing.
-    public mutating func offer(_ control: PluginControl, value: Double) -> [MacroPageMessage] {
+    /// The device shows `name`, the one the plugin gives the control now, or the control's own if that is blank.
+    public mutating func offer(_ control: PluginControl, name: String = "", value: Double) -> [MacroPageMessage] {
         guard isInPluginMode, isLearning, instrumentName != nil else { return [] }
         offered = control
         let number = Self.firstOffered + round % Self.offeredRounds * Self.offeredPerRound + learnedCount % Self.offeredPerRound
-        let name = RotoNameFit.fit([control.name], to: [RotoSysEx.nameFieldLength - 1]).first ?? ""
+        let name = name.trimmingCharacters(in: .whitespaces)
+        let fitted = RotoNameFit.fit([name.isEmpty ? control.name : name], to: [RotoSysEx.nameFieldLength - 1]).first ?? ""
         return [.message(.learnParameter(RotoParameterDetails(
-            index: number, hash: .of("performance-bridge control \(number)", length: 6), name: name,
+            index: number, hash: .of("performance-bridge control \(number)", length: 6), name: fitted,
             position: RotoFeedback.position(value.isNaN ? 0 : min(max(value, 0), 1)), isMacro: true)))]
     }
 

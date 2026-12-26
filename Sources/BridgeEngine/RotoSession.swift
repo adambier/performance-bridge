@@ -234,8 +234,8 @@ struct RotoSession {
     }
 
     /// Offers a control to the knob the device is learning (`MacroPageDriver.offer`).
-    mutating func offerInstrumentControl(_ control: PluginControl, value: Double) -> RotoSessionStep {
-        fromInstrument(page.offer(control, value: value))
+    mutating func offerInstrumentControl(_ control: PluginControl, name: String = "", value: Double) -> RotoSessionStep {
+        fromInstrument(page.offer(control, name: name, value: value))
     }
 
     /// Takes the page's round kept from the last launch.

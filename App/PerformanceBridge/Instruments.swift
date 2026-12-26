@@ -114,12 +114,13 @@ final class InstrumentController: ObservableObject {
         player.onMoved = { [weak self] control in
             guard let self, self.isLearning else { return }
             // The Roto-Control says which knob takes it, or nothing if none is being learned.
-            self.player.readValue(of: control) { [weak self] value in
+            self.player.readValueAndName(of: control) { [weak self] value, name in
                 guard let self, self.isLearning else { return }
-                self.link.engine?.offerInstrumentControl(control, value: value)
+                self.link.engine?.offerInstrumentControl(control, name: name, value: value)
             }
             self.player.waitForMove()
         }
+        player.onWindow = { [weak self] in self?.windowChanged() }
         player.onState = { [weak self] state in
             self?.setup.state = state
             self?.save()
@@ -389,6 +390,24 @@ final class InstrumentController: ObservableObject {
     }
 
     func showWindow() { player.showWindow() }
+
+    /// Puts the app in the Dock and in Command-Tab while the instrument's window is open (Adam, 2026-12-26), with
+    /// the app's own icon: Apple's HIG (App icons) wants one icon by which people find an app. With no such
+    /// window it is a menu-bar app only. macOS offers no Command-Tab without the Dock.
+    private func windowChanged() {
+        if player.hasWindow, NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        // Once a closing window has closed, and another instrument's may have been asked for.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.player.hasWindow, NSApp.activationPolicy() == .regular else { return }
+            let front = NSApp.isActive ? NSApp.windows.first { $0.isVisible && $0.canBecomeMain } : nil
+            NSApp.setActivationPolicy(.accessory)
+            // Leaving the Dock can put the app's other windows (e.g., Settings) behind another app's.
+            if let front {
+                NSApp.activate(ignoringOtherApps: true)
+                front.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
 
     func restartAudio() { player.restartAudio() }
 

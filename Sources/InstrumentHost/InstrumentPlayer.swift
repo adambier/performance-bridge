@@ -30,6 +30,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// Called with the knobs' values (0–1) and texts and the layout's revision, on a queue of the knobs' own.
     /// Set it before `load`.
     public var onValues: (@Sendable ([Double], [String], Int) -> Void)?
+    /// Called when the instrument's window is about to show, is closing, or goes away with its instrument.
+    public var onWindow: (() -> Void)?
+    /// Whether the instrument's window is open, also in the Dock, or will be once the instrument has loaded.
+    public var hasWindow: Bool { wantsWindow || window.map { $0.isVisible || $0.isMiniaturized } ?? false }
     /// Called with a line for a log.
     public var onLog: ((String) -> Void)?
     /// The port the app publishes, which never plays the instrument.
@@ -365,6 +369,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         window?.contentViewController = nil
         window = nil
         wantsWindow = false
+        onWindow?()
         unit = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
@@ -577,12 +582,12 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
 
     /// Reads a control's value, from 0 to 1, away from the main thread, and hands it over on it, unless the
     /// instrument has been let go meanwhile.
-    public func readValue(of control: PluginControl, then: @escaping @MainActor @Sendable (Double) -> Void) {
+    public func readValueAndName(of control: PluginControl, then: @escaping @MainActor @Sendable (Double, String) -> Void) {
         guard let parameter = parameters[control.number], let knobs else { return }
         let load = generation
-        knobs.readFraction(of: parameter) { [weak self] value in
+        knobs.readFractionAndName(of: parameter) { [weak self] value, name in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { if let self, load == self.generation { then(value) } }
+                MainActor.assumeIsolated { if let self, load == self.generation { then(value, name) } }
             }
         }
     }
@@ -920,6 +925,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private struct ViewResult: @unchecked Sendable { var controller: NSViewController? }
 
     private func bringForward(_ window: NSWindow) {
+        wantsWindow = true
+        onWindow?()
+        wantsWindow = false
         NSApplication.shared.activate(ignoringOtherApps: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -929,7 +937,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// another one takes the keyboard.
     public func windowDidResignKey(_ notification: Notification) { schedule.changed(now: Self.now()) }
     /// See `windowDidResignKey(_:)`.
-    public func windowWillClose(_ notification: Notification) { schedule.changed(now: Self.now()) }
+    public func windowWillClose(_ notification: Notification) {
+        schedule.changed(now: Self.now())
+        onWindow?()
+    }
 
     // MARK: Checks without anyone at the controls (`sbdev instrument`)
 

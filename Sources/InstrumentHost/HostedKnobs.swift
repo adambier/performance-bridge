@@ -124,15 +124,17 @@ final class HostedKnobs: @unchecked Sendable {
     private struct ParameterBox: @unchecked Sendable { let parameter: AUParameter }
 
     /// Reads the value of a parameter that may not be on a knob, as a fraction of its range (0 if it can't be
-    /// read), and hands it over, both on the knobs' own queue: an instrument that is stuck may not answer.
-    func readFraction(of parameter: AUParameter, then: @escaping @Sendable (Double) -> Void) {
+    /// read), and the name the plugin gives it now, and hands them over, all on the knobs' own queue: an
+    /// instrument that is stuck may not answer.
+    func readFractionAndName(of parameter: AUParameter, then: @escaping @Sendable (Double, String) -> Void) {
         let box = ParameterBox(parameter: parameter)
         queue.async { [weak self] in
             guard let self, !self.closed else { return }
             let parameter = box.parameter
-            guard let value = self.value(of: parameter) else { return then(0) }
+            let name = self.names(of: [parameter])?.first ?? ""
+            guard let value = self.value(of: parameter) else { return then(0, name) }
             let span = parameter.maxValue - parameter.minValue, share = Double((value - parameter.minValue) / span)
-            then(span > 0 && share.isFinite ? min(max(share, 0), 1) : 0)
+            then(span > 0 && share.isFinite ? min(max(share, 0), 1) : 0, name)
         }
     }
 
