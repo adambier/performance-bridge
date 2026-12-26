@@ -66,6 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         // Another app can be in front when Quit is chosen in the Dock or in the menu-bar icon's menu.
         sender.activate(ignoringOtherApps: true)
+        // When another program asks the app to quit, macOS can leave the other app in front. The question then had no keyboard,
+        // also once the app came to the front, so it takes it then.
+        let front = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { alert.window.makeKeyAndOrderFront(nil) }
+        }
+        defer { NotificationCenter.default.removeObserver(front) }
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 }
@@ -121,6 +127,9 @@ struct PerformanceBridgeApp: App {
                 Button("Settings…") { model.showSettings() }
                     .keyboardShortcut(",")
             }
+            CommandGroup(replacing: .appTermination) {
+                if let instruments = model.instruments { QuitItem(instruments: instruments) } else { QuitItem.button(asks: false) }
+            }
             CommandGroup(after: .windowArrangement) {
                 if let instruments = model.instruments { InstrumentWindowItem(instruments: instruments) }
             }
@@ -148,6 +157,18 @@ extension BridgeModel {
         if status.rotoConnected { return "Roto-Control" }
         if status.launchControlConnected { return status.launchControlName }
         return status.e16Connected ? "OXI E16" : nil
+    }
+}
+
+/// Quit, with an ellipsis while it asks first, as macOS's own Restart…, Shut Down…, and Log Out… have (Adam, 2026-12-26).
+struct QuitItem: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View { Self.button(asks: instruments.isActive) }
+
+    static func button(asks: Bool) -> some View {
+        Button("Quit Performance Bridge" + (asks ? "…" : "")) { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
     }
 }
 
@@ -803,8 +824,7 @@ struct MenuContent: View {
             .keyboardShortcut(",")
         Divider()
         // The engine is stopped once the app does quit (`willTerminateNotification`), not here: the question can be canceled.
-        Button("Quit Performance Bridge") { NSApplication.shared.terminate(nil) }
-        .keyboardShortcut("q")
+        if let instruments = model.instruments { QuitItem(instruments: instruments) } else { QuitItem.button(asks: false) }
     }
 }
 

@@ -72,7 +72,9 @@ an Instruments tab. Every setting there takes effect at once:
 - **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
   hardware controller stops controlling TotalMix FX too, and Command-W, beside it, only closes the window. It asks wherever Quit is
   chosen, but not when the user logs out, restarts, or shuts down, or when an update opens the app again. Apple's HIG (Alerts) advises
-  using alerts sparingly, and not for common actions that can be undone. This one is for a slip during a performance.
+  using alerts sparingly, and not for common actions that can be undone. This one is for a slip during a performance. The item is
+  "Quit Performance Bridge…" while it asks and has no ellipsis otherwise. An older edition of the HIG gives the ellipsis to a command that always
+  asks for confirmation (Restart, Shut Down, and Log Out) and not to one that sometimes does.[^ellipsis]
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
   turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
@@ -575,6 +577,7 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
     by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
     windows is Adam's report.
+[^ellipsis]: Apple Human Interface Guidelines, 2008 edition, "Using the Ellipsis Character", read in a [copy](https://leopard-adc.pepas.com/documentation/UserExperience/Conceptual/AppleHIGuidelines/XHIGText/XHIGText.html) on 2026-12-26. The current HIG (Menus) asks for an ellipsis where more information or a further choice is needed, and doesn't mention confirmations.
 [^activate]: Bitwig Studio's user guide, [Intro to Tracks](https://www.bitwig.com/userguide/latest/intro_to_tracks/) (Activate and Deactivate) and [Plug-in Handling and Options](https://www.bitwig.com/userguide/latest/vst_plug-in_handling_and_options) (Reload Plug-in); Apple, [About dynamic plug-in loading in Logic Pro for Mac](https://support.apple.com/en-us/101962); Ableton, [Working with Instruments and Effects](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) (Activator toggles). Read 2026-12-26, the first through a search summary.
 [^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.
