@@ -60,10 +60,14 @@ an Instruments tab. Every setting there takes effect at once:
   Adam's report). Turning hosting on was not tried.
 - **The Dock and Command-Tab.** While an instrument is loaded, the app is in both, with its own icon, whether the
   instrument's window is open or not (Adam, 2026-12-26). A click on the icon in the Dock shows that window when no
-  window of the app is open. With no instrument loaded the app is only in the menu bar. In build 775 the icon was there only with the window, and left when
+  window of the app is open, and the icon stays when the window is closed again (build 777, Adam's report). With no
+  instrument loaded the app is only in the menu bar. In build 775 the icon was there only with the window, and left when
   Pigments' window was closed (Adam's report). That could look as if the app had quit, though the instrument played on.
   Apple's HIG says nothing about that for macOS, but advises against relying on the menu-bar icon (The menu bar),
   which macOS hides when room is short.
+- **The Window menu** has an item with the instrument's name, which shows its window whether it is open, closed, or
+  minimized (Adam, 2026-12-26). It is dimmed until the instrument has loaded. Apple's HIG (The menu bar) keeps
+  commands for particular windows out of the View menu and puts them in the Window menu.
 - **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
   (section 9).
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.

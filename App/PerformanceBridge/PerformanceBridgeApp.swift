@@ -90,6 +90,9 @@ struct PerformanceBridgeApp: App {
                 Button("Settings…") { model.showSettings() }
                     .keyboardShortcut(",")
             }
+            CommandGroup(after: .windowArrangement) {
+                if let instruments = model.instruments { InstrumentWindowItem(instruments: instruments) }
+            }
         }
     }
 }

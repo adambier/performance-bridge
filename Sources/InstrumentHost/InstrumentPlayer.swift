@@ -888,6 +888,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                     let window = NSWindow(contentViewController: content)
                     window.title = name
                     window.isReleasedWhenClosed = false
+                    // The app's Window menu has an item of its own for it, also while it is closed.
+                    window.isExcludedFromWindowsMenu = true
                     window.delegate = self
                     self.follow(content, in: window)
                     window.center()

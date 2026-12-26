@@ -458,6 +458,19 @@ struct InstrumentStatusLine: View {
     }
 }
 
+/// The Window menu's item for the instrument's window, titled with its name and there whether the window is open or
+/// not. Apple's HIG (The menu bar) has windows in the Window menu, not in View (Adam, 2026-12-26).
+struct InstrumentWindowItem: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View {
+        if instruments.owner == .instruments, instruments.setup.instrument != nil {
+            Button(instruments.name) { instruments.showWindow() }
+                .disabled(instruments.status.phase != .loaded)
+        }
+    }
+}
+
 /// The menu's items for the instrument, after the status lines.
 struct InstrumentMenuItems: View {
     @ObservedObject var instruments: InstrumentController
