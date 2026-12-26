@@ -408,6 +408,8 @@ again after the app was quit and reopened. With LEARN, knob 7 then took "Sample 
 pressed again (Adam's report and the log of build 756).
 Knob 8 took "F2 Cutoff" from the list in Settings. Turning the knob moved the control, and moving the control in Pigments'
 window turned the knob (Adam's report, build 757).
+In the same run knob 5 took another control and knob 6 was cleared, with LEARN not used (the log). Adam probably did this in Settings, but
+he doesn't clearly remember it. The app now logs each change of an assignment.
 
 **Left to do** (2026-12-25):
 

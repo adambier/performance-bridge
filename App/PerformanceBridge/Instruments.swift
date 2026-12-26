@@ -249,6 +249,10 @@ final class InstrumentController: ObservableObject {
         if isLearning { player.waitForMove() }
         if changed != assignments {
             savedAssignments[instrument] = changed
+            // So that a log shows when an assignment changed, also from Settings.
+            let list = changed.all.map { "\($0.knob + 1) \($0.control.name)" }.joined(separator: " | ")
+            print("Instrument: knobs assigned: \(list.isEmpty ? "none" : list) (LEARN \(isLearning ? "on" : "off"))")
+            fflush(stdout)
             saveKnobs()
         }
         player.setAssignments(changed)
