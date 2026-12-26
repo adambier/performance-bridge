@@ -219,7 +219,7 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
         case "v2pulse":
             set(argument, 1, older: true)
             after(0.1) { [self] in set(argument, 0, older: true) }
-        case "pc": play([0xC0, UInt8(argument) ?? 0])
+        case "pc": play([0xC0, min(UInt8(argument) ?? 0, 127)])
         case "note":
             let note = UInt8(argument) ?? 60
             say("loudest sample before the note: \(peak)")
@@ -231,7 +231,7 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
             }
         case "cc":
             let (number, value) = pair()
-            play([0xB0, UInt8(number) ?? 0, UInt8(value)])
+            play([0xB0, min(UInt8(number) ?? 0, 127), UInt8(value.isNaN ? 0 : min(max(value, 0), 127))])
         case "factory", "user":
             let presets = parts[0] == "user" ? plugin.userPresets : plugin.factoryPresets ?? []
             guard let index = Int(argument), presets.indices.contains(index) else { return say("no \(parts[0]) preset \(argument)") }

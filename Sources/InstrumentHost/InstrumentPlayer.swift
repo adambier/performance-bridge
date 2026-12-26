@@ -573,9 +573,16 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         schedule.changed(now: Self.now())
     }
 
-    /// A control's value now, from 0 to 1.
-    public func value(of control: PluginControl) -> Double {
-        parameters[control.number].flatMap { knobs?.fraction(of: $0) } ?? 0
+    /// Reads a control's value, from 0 to 1, away from the main thread, and hands it over on it, unless the
+    /// instrument has been let go meanwhile.
+    public func readValue(of control: PluginControl, then: @escaping @MainActor @Sendable (Double) -> Void) {
+        guard let parameter = parameters[control.number], let knobs else { return }
+        let load = generation
+        knobs.readFraction(of: parameter) { [weak self] value in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { if let self, load == self.generation { then(value) } }
+            }
+        }
     }
 
     /// Whether the knobs are on the Roto-Control now, so that their values must be read often.
@@ -783,6 +790,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         if reading.isLook {
             guard let preset, preset != statePreset else { return }
             schedule.changed(now: Self.now())
+            // This preset came without a notice, so what moved with it wasn't moved by hand.
+            detector.presetChanged(now: Self.now())
         }
         statePreset = preset ?? InstrumentStatePreset(name: answer.presetName, macroLabels: [])
         showPreset(cause: reading.cause, notice: reading.notice)

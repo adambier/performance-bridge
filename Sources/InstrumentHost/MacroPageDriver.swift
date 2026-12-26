@@ -116,6 +116,10 @@ public struct MacroPageDriver: Sendable {
     private var lastTurn: [TimeInterval?] = []
     private var lastText: [TimeInterval?] = []
     private var shownText: [String?] = []
+    /// The parameter number and hash the device last asked for each knob with (CONTROL MAPPED), which the
+    /// answers carry. Under Bitwig's hash the numbers were 1 to 8 on every page; under one of the project's
+    /// own, the second page's were 9 to 16 (docs/ROTO-CONTROL.md, test 22).
+    private var asked: [RotoControlMapping?] = []
     /// Whether the user has a hand on each knob, as far as the device says.
     private var isTouched: [Bool] = []
     /// The knobs whose content has changed and which the device hasn't been told of: their control's value
@@ -197,8 +201,9 @@ public struct MacroPageDriver: Sendable {
         return listed(force: true)
     }
 
-    /// Takes the round kept from the last launch, before the device is connected.
-    public mutating func setPageRound(_ new: Int) { (round, isSpoiled) = (max(new, 0), false) }
+    /// Takes the round kept from the last launch, before the device is connected. A number from a damaged
+    /// file is cut to one that can still be counted on from.
+    public mutating func setPageRound(_ new: Int) { (round, isSpoiled) = (min(max(new, 0), 1_000_000_000), false) }
 
     /// Offers a control the user has moved to the knob the device is learning: LEARN PARAM. If there is
     /// one, the device answers with it, and `fromDevice` returns it as `learned`; otherwise it says nothing.
@@ -228,9 +233,17 @@ public struct MacroPageDriver: Sendable {
         let before = names
         names = Self.fitted(labels, layout)
         return shown.filter { layout[$0].isUsed && !untold.contains($0) && (!before.indices.contains($0) || names[$0] != before[$0]) }.map { knob in
-            let number = knob - shown.lowerBound + 1
-            return .message(.mappedControlName(parameterIndex: number, hash: .macroParameter(number), name: names[knob]))
+            let (number, hash) = parameter(of: knob)
+            return .message(.mappedControlName(parameterIndex: number, hash: hash, name: names[knob]))
         }
+    }
+
+    /// The parameter number and hash a knob on the page shown goes by: those the device asked with, or, until
+    /// it has, its number on the page and Bitwig's hash for that.
+    private func parameter(of knob: Int) -> (number: Int, hash: RotoHash) {
+        if let mapping = asked[knob] { return (mapping.parameterIndex, mapping.parameterHash) }
+        let number = knob - shown.lowerBound + 1
+        return (number, .macroParameter(number))
     }
 
     /// Takes the knobs' values (0–1) and value texts as the instrument has them now, one for each of the
@@ -283,7 +296,8 @@ public struct MacroPageDriver: Sendable {
         knobPosition[knob] = position
         shownText[knob] = texts[knob]
         let name = names.indices.contains(knob) ? names[knob] : ""
-        return .message(.learnParameter(.macro(knob - shown.lowerBound + 1, name: name, position: position)))
+        let (number, hash) = parameter(of: knob)
+        return .message(.learnParameter(RotoParameterDetails(index: number, hash: hash, name: name, position: position, isMacro: true)))
     }
 
     // MARK: From the Roto-Control
@@ -351,12 +365,12 @@ public struct MacroPageDriver: Sendable {
             offered = nil
             return Answer(learned: LearnedKnob(knob: shown.lowerBound + control, control: taken))
         case .message(.macroPage(let index)):
-            // The device then asks for its eight knobs again, with the same numbers on every page.
+            // The device then asks for its eight knobs again (`asked` says with which numbers).
             pageIndex = min(max(index, 0), layout.pageCount - 1)
             forgetKnobs()
             return Answer()
         case .message(.controlMapped(let mapping)):
-            let number = mapping.parameterIndex, knob = shown.lowerBound + number - 1
+            let number = mapping.parameterIndex, knob = shown.lowerBound + mapping.control
             guard instrumentName != nil, !isLearning else { return Answer() }
             if number >= Self.firstOffered, (number - Self.firstOffered) / Self.offeredPerRound == round % Self.offeredRounds {
                 // Learned under this very hash, in a round that was not kept: the other knobs would stay dark.
@@ -364,7 +378,10 @@ public struct MacroPageDriver: Sendable {
                 forgetKnobs()
                 return Answer(messages: listed())
             }
-            guard (1...Self.pageSize).contains(number) else { return Answer() }
+            // Only a knob's own parameter, numbered on its page or on from the pages before; not a button's.
+            guard mapping.kind == .knob, (0..<Self.pageSize).contains(mapping.control),
+                  number == mapping.control + 1 || number == knob + 1 else { return Answer() }
+            asked[knob] = mapping
             if untold.contains(knob), layout[knob].isUsed {
                 // Its value isn't known yet: the next `setValues` answers.
                 knobPosition[knob] = 0
@@ -417,6 +434,7 @@ public struct MacroPageDriver: Sendable {
         fit(&lastTurn, nil)
         fit(&lastText, nil)
         fit(&shownText, nil)
+        fit(&asked, nil)
         fit(&isTouched, false)
         untold.formIntersection(values.indices)
         unsettled.formIntersection(values.indices)
@@ -428,6 +446,7 @@ public struct MacroPageDriver: Sendable {
         lastTurn = [TimeInterval?](repeating: nil, count: values.count)
         lastText = [TimeInterval?](repeating: nil, count: values.count)
         shownText = [String?](repeating: nil, count: values.count)
+        asked = [RotoControlMapping?](repeating: nil, count: values.count)
     }
 
     /// The whole page, the list of plugins and the MENU window's bottom line, in PLUGIN mode. In learn mode it

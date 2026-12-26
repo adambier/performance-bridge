@@ -139,7 +139,7 @@ struct MacroTest {
 
     /// `macro learn`: four macros and four knobs with blank names, to see what LEARN sends and whether a
     /// blank knob reports its turns.
-    /// Under Bitwig's hash, which the app's instruments have too, or under one of its own.
+    /// Under the hash of Bitwig's macro plugins, or under one of its own.
     static func learn(ownHash: Bool) -> MacroTest {
         var test = MacroTest(pages: 1, wait: true)
         test.usesOwnHash = ownHash
@@ -175,8 +175,8 @@ struct MacroTest {
     /// PLUGIN DETAILS for the plugin, at index 0.
     var details: RotoPluginDetails {
         var details = RotoPluginDetails.macro(index: 0, name: Self.pluginName, pages: pages)
-        // A hash of its own, so that buttons learned on `macro steps` are not learned for the app's
-        // instruments or Bitwig's macro plugins, which share one hash.
+        // A hash of its own, so that buttons learned on `macro steps` are not learned for
+        // Bitwig's macro plugins or the app's instruments.
         if preset != nil { details.hash = stepsHash }
         if isNative { details.hash = RotoHash.of("sbdev macro native \(nativeRound)", length: 8) }
         if usesOwnHash { details.hash = RotoHash.of("sbdev macro learn", length: 8) }

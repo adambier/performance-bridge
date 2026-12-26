@@ -156,7 +156,8 @@ public struct KnobAssignments: Codable, Equatable, Sendable {
     public mutating func restoreMacros(_ macroCount: Int) { all.removeAll { $0.knob < macroCount } }
 
     /// What each knob controls, for an instrument with `macroCount` macros and these controls. A control
-    /// counts as there only with its number and its name, so that no other one is ever moved.
+    /// counts as there only with its number and its name, so that an update which numbers the controls anew
+    /// moves no other one. (Two controls with one name couldn't be told apart.)
     public func layout(macroCount: Int, controls: [PluginControl], revision: Int = 0) -> KnobLayout {
         var contents = KnobLayout.macros(macroCount).contents
         contents += [KnobContent](repeating: .empty, count: KnobLayout.maximumKnobs - contents.count)
@@ -191,7 +192,7 @@ public struct KnobAssignmentStore: Sendable {
 
     private struct Entry: Codable {
         var instrument: InstrumentID
-        var knobs: KnobAssignments
+        var knobs: [KnobAssignment]
     }
 
     /// A store in `folder`, which is made when something is first written.
@@ -207,14 +208,28 @@ public struct KnobAssignmentStore: Sendable {
     }
 
     /// The saved assignments, by instrument; none where there is no file. A file that can't be read is kept
-    /// under another name, never over an earlier one, and `Unreadable` is thrown.
+    /// under another name, never over an earlier one, and `Unreadable` is thrown. One with assignments that this
+    /// version of the app can't use is copied, since the next save leaves those out.
     public func load() throws -> [InstrumentID: KnobAssignments] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
         do {
             let entries = try PropertyListDecoder().decode([Entry].self, from: Data(contentsOf: file))
-            return Dictionary(entries.map { ($0.instrument, $0.knobs) }, uniquingKeysWith: { first, _ in first })
+            let read = Dictionary(entries.map { ($0.instrument, KnobAssignments($0.knobs)) }, uniquingKeysWith: { first, _ in first })
+            if read.values.map(\.all.count).reduce(0, +) != entries.map(\.knobs.count).reduce(0, +) { keepCopy() }
+            return read
         } catch {
             throw Unreadable(keptAs: setAside())
+        }
+    }
+
+    /// Copies the file as it is, once: a copy of the same file from an earlier launch will do.
+    private func keepCopy() {
+        for number in 1...1000 {
+            let kept = folder.appendingPathComponent("Knob Assignments (copy\(number == 1 ? "" : " \(number)")).plist")
+            if FileManager.default.contentsEqual(atPath: file.path, andPath: kept.path) { return }
+            if FileManager.default.fileExists(atPath: kept.path) { continue }
+            try? FileManager.default.copyItem(at: file, to: kept)
+            return
         }
     }
 
@@ -233,7 +248,7 @@ public struct KnobAssignmentStore: Sendable {
     /// out.
     public func save(_ assignments: [InstrumentID: KnobAssignments]) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let entries = assignments.filter { !$0.value.all.isEmpty }.map { Entry(instrument: $0.key, knobs: $0.value) }
+        let entries = assignments.filter { !$0.value.all.isEmpty }.map { Entry(instrument: $0.key, knobs: $0.value.all) }
             .sorted { ($0.instrument.maker, $0.instrument.name) < ($1.instrument.maker, $1.instrument.name) }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml

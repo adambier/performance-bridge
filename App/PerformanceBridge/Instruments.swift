@@ -58,6 +58,8 @@ final class InstrumentController: ObservableObject {
     private var savesKnobs = true
     /// Whether LEARN is on at the Roto-Control, which gives the controls the user moves to its knobs.
     private var isLearning = false
+    /// Whether the Roto-Control last said that LEARN is on, also while no instrument is loaded.
+    private var deviceIsLearning = false
     private static let pageRoundKey = "instrumentPageRound"
     private let store: InstrumentSetupStore
     private let link = EngineLink()
@@ -110,7 +112,10 @@ final class InstrumentController: ObservableObject {
         player.onMoved = { [weak self] control in
             guard let self, self.isLearning else { return }
             // The Roto-Control says which knob takes it, or nothing if none is being learned.
-            self.link.engine?.offerInstrumentControl(control, value: self.player.value(of: control))
+            self.player.readValue(of: control) { [weak self] value in
+                guard let self, self.isLearning else { return }
+                self.link.engine?.offerInstrumentControl(control, value: value)
+            }
             self.player.waitForMove()
         }
         player.onState = { [weak self] state in
@@ -168,7 +173,7 @@ final class InstrumentController: ObservableObject {
             }
         }
         engine.onInstrumentLearning = { [weak self] on in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.setLearning(on) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.deviceTurnedLearning(on) } }
         }
         engine.onInstrumentKnobLearned = { [weak self] learned in
             DispatchQueue.main.async {
@@ -180,7 +185,7 @@ final class InstrumentController: ObservableObject {
         // The Roto-Control keeps what it has learned under a number, which must not be used again.
         engine.setInstrumentPageRound(UserDefaults.standard.integer(forKey: Self.pageRoundKey))
         engine.onInstrumentPageRound = { [key = Self.pageRoundKey] in UserDefaults.standard.set($0, forKey: key) }
-        setLearning(false)
+        deviceTurnedLearning(false)
         link.engine = engine
         showOnRotoControl()
     }
@@ -188,7 +193,7 @@ final class InstrumentController: ObservableObject {
     /// Takes the engine's latest status.
     func engineChanged(_ status: BridgeStatus) {
         player.setKnobsShown(owner == .instruments && status.rotoInPluginMode)
-        if !status.rotoInPluginMode { setLearning(false) }
+        if !status.rotoInPluginMode { deviceTurnedLearning(false) }
         guard status.controllerSourceIDs != controllerSourceIDs else { return }
         controllerSourceIDs = status.controllerSourceIDs
         player.setControllerSources(controllerSourceIDs)
@@ -203,6 +208,12 @@ final class InstrumentController: ObservableObject {
     // MARK: Knobs
 
     /// LEARN was turned on or off at the Roto-Control, or can no longer be on.
+    private func deviceTurnedLearning(_ on: Bool) {
+        deviceIsLearning = on
+        setLearning(on)
+    }
+
+    /// Watches for a control moved while LEARN is on and an instrument is loaded.
     private func setLearning(_ on: Bool) {
         guard on != isLearning, !on || status.phase == .loaded else { return }
         isLearning = on
@@ -289,6 +300,8 @@ final class InstrumentController: ObservableObject {
             }
             layout = player.layout
             showOnRotoControl()
+            // LEARN stays on at the Roto-Control while an instrument is loaded in place of another.
+            if new.phase == .loaded { setLearning(deviceIsLearning) }
         }
     }
 

@@ -159,7 +159,11 @@ private struct ControlChooser: View {
             TextField("Search", text: $search, prompt: Text("Search"))
                 .textFieldStyle(.roundedBorder)
                 .focused($isSearching)
-                .onSubmit { if let first = selected ?? (search.isEmpty ? nil : found.first) { choose(first) } }
+                .onSubmit {
+                    // A row that the search has since left out doesn't count as selected.
+                    let row = selected.flatMap { found.contains($0) ? $0 : nil }
+                    if let chosen = row ?? (search.isEmpty ? nil : found.first) { choose(chosen) }
+                }
             if found.isEmpty {
                 Text("No Controls Found")
                     .foregroundStyle(.secondary)
@@ -169,14 +173,14 @@ private struct ControlChooser: View {
                     Text(control.name)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .onTapGesture { choose(control) }
+                        // Once the list has dealt with the click: choosing closes the list.
+                        .onTapGesture { DispatchQueue.main.async { choose(control) } }
                 }
             }
         }
         .padding(12)
         .frame(width: 300, height: 340)
         .onAppear { isSearching = true }
-        .onChange(of: search) { _ in selected = nil }
     }
 
     /// The controls whose names have every word typed.

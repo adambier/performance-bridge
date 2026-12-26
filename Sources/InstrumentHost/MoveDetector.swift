@@ -31,8 +31,8 @@ struct MoveDetector: Sendable {
     private var lastValue: [UInt64: Double] = [:]
     private var restless: Set<UInt64> = []
 
-    /// Waits for a control, from now on. One that was moving by itself until now doesn't count, unless
-    /// the user takes hold of it.
+    /// Waits for a control, from now on. One that was moving until now doesn't count while it goes
+    /// on, unless the user takes hold of it.
     mutating func start(now: Double) {
         forget()
         restless = Set(lastValue.filter { now - $0.value < Self.restlessSeconds }.keys)
@@ -60,9 +60,14 @@ struct MoveDetector: Sendable {
 
     /// A control has a new value.
     mutating func value(_ control: UInt64, now: Double) {
+        let before = lastValue[control]
         lastValue[control] = now
         guard isWaiting, now >= restsUntil else { return }
-        if restless.contains(control), !touched.contains(control), !held.contains(control) { return }
+        if restless.contains(control), !touched.contains(control), !held.contains(control) {
+            // Still moving as it was when the wait began. Once it has been still for a while, it counts again.
+            if let before, now - before < Self.restlessSeconds { return }
+            restless.remove(control)
+        }
         if let own = ownSets[control], now - own < Self.ownSeconds { return }
         moved.insert(control)
         if began == nil { began = now }

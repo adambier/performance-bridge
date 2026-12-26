@@ -76,7 +76,7 @@ let rotoCommandHelp = """
                         can be used to assign controls: each press of LEARN is reported and
                         turns assigning on or off, and the knob turned while it is on is named
       macro learn own   the same under a hash of its own instead of Bitwig's macro plugins'
-      macro learn on    with assigning on from the start, as a menu command would have it
+      macro learn on    with assigning on from the start
       macro native      the same page, on which LEARN is left to the device: while it is on, a control
                         is given every 8 s, to find out whether the device says which knob took it.
                         Once it is off, the page is listed under a new hash if a knob was learned, to

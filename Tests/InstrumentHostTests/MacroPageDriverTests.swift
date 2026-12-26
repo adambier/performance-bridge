@@ -3,9 +3,9 @@ import XCTest
 import RotoControl
 
 final class MacroPageDriverTests: XCTestCase {
-    private func mapped(_ number: Int) -> RotoInput {
+    private func mapped(_ number: Int, on knob: Int? = nil) -> RotoInput {
         .message(.controlMapped(RotoControlMapping(parameterIndex: number, parameterHash: .macroParameter(number),
-                                                   kind: .knob, control: number - 1, isMacro: true)))
+                                                   kind: .knob, control: knob ?? number - 1, isMacro: true)))
     }
 
     /// A driver in PLUGIN mode whose knobs have been asked for, all at 0.
@@ -165,18 +165,41 @@ final class MacroPageDriverTests: XCTestCase {
         for number in 1...8 { _ = driver.fromDevice(mapped(number), now: 0) }
         XCTAssertEqual(driver.fromDevice(.message(.macroPage(1)), now: 1).messages, [])
         XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 0)), now: 1).turn, "a late turn on the first page")
-        XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [.message(.learnParameter(.macro(1, name: "Macro 9", position: 16383)))])
-        XCTAssertEqual(driver.fromDevice(mapped(3), now: 1).messages, [.message(.learnParameter(.macro(3, name: "", position: 0)))])
+        XCTAssertEqual(driver.fromDevice(mapped(9, on: 0), now: 1).messages, [.message(.learnParameter(.macro(9, name: "Macro 9", position: 16383)))])
+        XCTAssertEqual(driver.fromDevice(mapped(11, on: 2), now: 1).messages, [.message(.learnParameter(.macro(11, name: "", position: 0)))])
         XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 0)), now: 2).turn, KnobTurn(knob: 8, value: 0))
         XCTAssertNil(driver.fromDevice(.control(.knob(2, position: 5)), now: 2).turn)
         values = [Double](repeating: 0.5, count: 10)
         XCTAssertEqual(driver.setValues(values, texts: texts, now: 3), [.knob(0, position: 8192)], "only this page's, once asked for")
         XCTAssertEqual(driver.setPreset(name: nil, labels: ["Grit"] + [String?](repeating: nil, count: 7) + ["Air"]),
-                       [.message(.mappedControlName(parameterIndex: 1, hash: .macroParameter(1), name: "Air"))])
+                       [.message(.mappedControlName(parameterIndex: 9, hash: .macroParameter(9), name: "Air"))])
         driver.leavePluginMode()
         XCTAssertTrue(driver.enterPluginMode().contains(.message(.dawSelectPlugin(index: 0, macroPage: 1, force: false))), "back on its page")
         _ = driver.setInstrument(name: "Other", layout: .macros(4))
         XCTAssertEqual(driver.pageIndex, 0)
+    }
+
+    /// Under Bitwig's hash the device numbered every page's knobs 1 to 8 (docs/ROTO-CONTROL.md, test 22).
+    func testAPageNumberedFromOneIsAnsweredAsAsked() {
+        var driver = ready(12)
+        _ = driver.fromDevice(.message(.macroPage(1)), now: 1)
+        XCTAssertEqual(driver.fromDevice(mapped(2), now: 1).messages, [.message(.learnParameter(.macro(2, name: "Macro 10", position: 0)))])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(1, position: 16383)), now: 2).turn, KnobTurn(knob: 9, value: 1))
+        XCTAssertEqual(driver.fromDevice(mapped(3, on: 0), now: 2), .init(), "another knob's number")
+    }
+
+    func testAButtonsMappingIsNotAnswered() {
+        var driver = ready()
+        let button = RotoControlMapping(parameterIndex: 1, parameterHash: .macroParameter(1), kind: .switch, control: 0, isMacro: true)
+        XCTAssertEqual(driver.fromDevice(.message(.controlMapped(button)), now: 1), .init())
+    }
+
+    func testTheLargestSavedRoundCanBeCountedOnFrom() {
+        var driver = ready()
+        driver.setPageRound(.max)
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        _ = driver.fromDevice(learned(0), now: 2)
+        XCTAssertGreaterThan(driver.pageRound, 0)
     }
 
     // MARK: Assigning

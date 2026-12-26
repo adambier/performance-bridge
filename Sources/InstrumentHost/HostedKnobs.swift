@@ -47,7 +47,8 @@ final class HostedKnobs: @unchecked Sendable {
         self.schedule = schedule
     }
 
-    /// Takes what each knob controls, `nil` for nothing, as of `revision` (`KnobLayout.revision`).
+    /// Takes what each knob controls, `nil` for nothing, as of `revision` (`KnobLayout.revision`). A changed
+    /// list needs a new revision: `read()` goes by it to tell whether its last values still belong to the knobs.
     func setParameters(_ new: [AUParameter?], revision: Int) {
         lock.lock()
         defer { lock.unlock() }
@@ -97,25 +98,51 @@ final class HostedKnobs: @unchecked Sendable {
     }
 
     /// Sets what a knob controls, and returns its number; from any thread. Does nothing once closed, for a
-    /// knob that controls nothing, or for a turn made with another revision.
+    /// knob that controls nothing, for a turn made with another revision, or where the plugin gives no usable range.
     @discardableResult
     func set(_ knob: Int, to fraction: Double, revision: Int? = nil) -> UInt64? {
         lock.lock()
         defer { lock.unlock() }
         guard !isClosed, revision ?? self.revision == self.revision,
               parameters.indices.contains(knob), let parameter = parameters[knob] else { return nil }
-        readings.didSet(knob, to: fraction)
-        let value = parameter.minValue + AUValue(fraction) * (parameter.maxValue - parameter.minValue)
-        if isVersion3 { parameter.value = value } else { schedule(AUEventSampleTimeImmediate, 0, parameter.address, value) }
+        // As when reading: a plugin may give a range that isn't a number, or none.
+        let span = parameter.maxValue - parameter.minValue
+        guard fraction.isFinite, span.isFinite, span > 0 else { return nil }
+        let share = min(max(fraction, 0), 1), value = parameter.minValue + AUValue(share) * span
+        readings.didSet(knob, to: share)
+        if isVersion3 {
+            // Not here: setting through `AUParameter` has been observed to wait for a process that is stopped
+            // (docs/INSTRUMENT-HOST.md, section 3), and this is the main thread, with the lock.
+            let box = ParameterBox(parameter: parameter)
+            queue.async { [weak self] in if self?.closed == false { box.parameter.value = value } }
+        } else {
+            schedule(AUEventSampleTimeImmediate, 0, parameter.address, value)
+        }
         return parameter.address
     }
 
-    /// The value of a parameter that may not be on a knob, as a fraction of its range; 0 if it can't be read.
-    func fraction(of parameter: AUParameter) -> Double {
-        var value = isVersion3 ? parameter.value : 0
-        guard isVersion3 || AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return 0 }
-        let span = parameter.maxValue - parameter.minValue, share = Double((value - parameter.minValue) / span)
-        return span > 0 && share.isFinite ? min(max(share, 0), 1) : 0
+    private struct ParameterBox: @unchecked Sendable { let parameter: AUParameter }
+
+    /// Reads the value of a parameter that may not be on a knob, as a fraction of its range (0 if it can't be
+    /// read), and hands it over, both on the knobs' own queue: an instrument that is stuck may not answer.
+    func readFraction(of parameter: AUParameter, then: @escaping @Sendable (Double) -> Void) {
+        let box = ParameterBox(parameter: parameter)
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            let parameter = box.parameter
+            guard let value = self.value(of: parameter) else { return then(0) }
+            let span = parameter.maxValue - parameter.minValue, share = Double((value - parameter.minValue) / span)
+            then(span > 0 && share.isFinite ? min(max(share, 0), 1) : 0)
+        }
+    }
+
+    /// A parameter's value as the plugin gives it now, or `nil` if it gives none.
+    private func value(of parameter: AUParameter) -> AUValue? {
+        if isVersion3 { return parameter.value }
+        // A number too long for a version 2 instrument is none of its own.
+        guard let id = AudioUnitParameterID(exactly: parameter.address) else { return nil }
+        var value: AUValue = 0
+        return AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &value) == noErr ? value : nil
     }
 
     /// Stops reading and setting. Neither touches the instrument once this has returned.
@@ -148,8 +175,7 @@ final class HostedKnobs: @unchecked Sendable {
                 texts.append("")
                 continue
             }
-            var value = isVersion3 ? parameter.value : 0
-            guard isVersion3 || AudioUnitGetParameter(unit, AudioUnitParameterID(parameter.address), kAudioUnitScope_Global, 0, &value) == noErr else { return nil }
+            guard var value = self.value(of: parameter) else { return nil }
             let span = parameter.maxValue - parameter.minValue
             // A plugin may give a value or a range that isn't a number.
             let share = Double((value - parameter.minValue) / span)
@@ -184,8 +210,8 @@ final class HostedKnobs: @unchecked Sendable {
         var names: [String] = []
         for parameter in parameters {
             var info = AudioUnitParameterInfo(), size = UInt32(MemoryLayout<AudioUnitParameterInfo>.size)
-            guard AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global,
-                                       AudioUnitParameterID(parameter.address), &info, &size) == noErr else { return nil }
+            guard let id = AudioUnitParameterID(exactly: parameter.address),
+                  AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global, id, &info, &size) == noErr else { return nil }
             guard info.flags.contains(.flag_HasCFNameString), let name = info.cfNameString else {
                 names.append(parameter.displayName)
                 continue

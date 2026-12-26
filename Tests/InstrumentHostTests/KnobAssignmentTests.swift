@@ -90,6 +90,25 @@ final class KnobAssignmentTests: XCTestCase {
         }
     }
 
+    /// A file from a version of the app with more knobs, say: the next save leaves out what this one can't use.
+    func testAFileWithAssignmentsThatCannotBeUsedIsCopiedOnce() throws {
+        try withStore { store in
+            var knobs = KnobAssignments()
+            knobs.assign(cutoff, to: 5)
+            try store.save([synth: knobs])
+            XCTAssertEqual(try store.load(), [synth: knobs])
+            let copy = store.folder.appendingPathComponent("Knob Assignments (copy).plist")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "nothing was left out")
+            let text = try String(contentsOf: store.file, encoding: .utf8)
+            let later = text.replacingOccurrences(of: "<integer>5</integer>", with: "<integer>40</integer>")
+            XCTAssertNotEqual(text, later)
+            try Data(later.utf8).write(to: store.file)
+            for _ in 1...2 { XCTAssertEqual(try store.load(), [synth: KnobAssignments()]) }
+            XCTAssertEqual(try Data(contentsOf: copy), Data(later.utf8))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).count, 2, "one copy")
+        }
+    }
+
     func testAssignmentsForKnobsThatDoNotExistAreLeftOut() {
         let all = [KnobAssignment(knob: -1, control: cutoff), KnobAssignment(knob: 32, control: cutoff),
                    KnobAssignment(knob: 2, control: cutoff), KnobAssignment(knob: 2, control: decay)]
@@ -102,6 +121,17 @@ final class KnobAssignmentTests: XCTestCase {
         var detector = MoveDetector()
         detector.start(now: 0)
         return detector
+    }
+
+    func testAControlOfferedOnceCanBeOfferedAgain() {
+        var detector = waiting()
+        detector.value(7, now: 1)
+        XCTAssertEqual(detector.result(now: 1.3), 7)
+        detector.start(now: 1.3)
+        detector.value(7, now: 1.4)
+        XCTAssertNil(detector.result(now: 1.7), "still being moved")
+        detector.value(7, now: 11)
+        XCTAssertEqual(detector.result(now: 11.3), 7)
     }
 
     func testOneControlMovedIsTakenOnce() {
