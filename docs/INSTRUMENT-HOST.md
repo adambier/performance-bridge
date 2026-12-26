@@ -42,6 +42,8 @@ not recorded.
 - **Quitting,** with build 782 and Pigments. The question came each time, for Command-Q, for Quit in the Dock, and for Quit in the
   menu-bar icon's menu, and Cancel left everything working (Adam's report). A quit sent as macOS sends one at log-out went through without the question.
   When another program asked the app to quit while a third was in front, the question took no keys, also once the app was in front. In build 783 it did.
+  With build 786, Ctrl-E, and an OXI E16 as the hardware controller, the E16 went back to its own screen when the app was quit
+  from the menu-bar icon's menu (Adam's report). A Launch Control was not tried.
 - **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
   app's own list has "01 empty".
 - **Reload,** with builds 783, 784, and 786 and Ctrl-E (section 1).
