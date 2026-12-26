@@ -29,7 +29,7 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** Each instrument's last state, and loading without it (section 4), and a copy of an assignments
+**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state (section 4), and a copy of an assignments
 file that holds more than the app can use (section 9).
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
@@ -179,6 +179,8 @@ instrument, the output, the keyboards turned off, the buffer size, and the plugi
 
 - Each instrument keeps its last state (Adam, 2026-12-26). When another is chosen, or None, the state of the one before goes to a file of its
   own in the folder "Instrument States", named by the Audio Unit's codes. The instrument opens with it when it is chosen again.
+  With build 768, Pigments came back with an unsaved preset and cutoff after Model D had been chosen (Adam's report, 2026-12-26). The log shows
+  the state restored at the size it was saved with, twice for Pigments and once for Model D.
 - An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
   tab. That deletes the state.
 - A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
