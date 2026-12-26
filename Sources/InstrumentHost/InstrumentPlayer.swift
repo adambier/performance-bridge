@@ -282,6 +282,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private func start(_ unit: AVAudioUnit, _ found: [AUParameter], parameterCount: Int) {
         let plugin = unit.auAudioUnit
         watchChanges(unit)
+        // A load counts as a preset change: what the plugin reports as it settles wasn't moved by hand.
+        detector.presetChanged(now: Self.now())
         let knobs = HostedKnobs(unit: unit.audioUnit, macros: found,
                                 isVersion3: isVersion3,
                                 schedule: plugin.scheduleParameterBlock)

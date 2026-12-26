@@ -188,6 +188,15 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.fromDevice(mapped(3, on: 0), now: 2), .init(), "another knob's number")
     }
 
+    func testANameIsNotSentForAKnobNotYetAskedFor() {
+        var driver = ready(12)
+        _ = driver.fromDevice(.message(.macroPage(1)), now: 1)
+        let labels = [String?](repeating: nil, count: 8) + ["Air", "Grit"]
+        let sent = driver.setPreset(name: nil, labels: labels)
+        XCTAssertEqual(sent, [], "page 1's numbers would be wrong here")
+        XCTAssertEqual(driver.fromDevice(mapped(9, on: 0), now: 1).messages, [.message(.learnParameter(.macro(9, name: "Air", position: 0)))])
+    }
+
     func testAButtonsMappingIsNotAnswered() {
         var driver = ready()
         let button = RotoControlMapping(parameterIndex: 1, parameterHash: .macroParameter(1), kind: .switch, control: 0, isMacro: true)

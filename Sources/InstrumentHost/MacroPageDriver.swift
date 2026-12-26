@@ -228,11 +228,11 @@ public struct MacroPageDriver: Sendable {
     }
 
     /// Takes new names: the messages for those on the page that changed, but for a knob that is still to be
-    /// told of its new control.
+    /// told of its new control or that the device hasn't asked for yet. Such a knob gets its name when it is told.
     private mutating func rename(_ labels: [String?]) -> [MacroPageMessage] {
         let before = names
         names = Self.fitted(labels, layout)
-        return shown.filter { layout[$0].isUsed && !untold.contains($0) && (!before.indices.contains($0) || names[$0] != before[$0]) }.map { knob in
+        return shown.filter { layout[$0].isUsed && !untold.contains($0) && asked[$0] != nil && (!before.indices.contains($0) || names[$0] != before[$0]) }.map { knob in
             let (number, hash) = parameter(of: knob)
             return .message(.mappedControlName(parameterIndex: number, hash: hash, name: names[knob]))
         }

@@ -381,8 +381,9 @@ changed (Adam).
 - There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
   one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
 - Under the project's own hashes the device has been observed to number the second page's knobs 9 to 16, and under Bitwig's
-  1 to 8 (`docs/ROTO-CONTROL.md`, test 22). The app answers with the number it is asked for. Until 2026-12-26 it
-  answered only 1 to 8, so a second page would have stayed blank.
+  1 to 8 (`docs/ROTO-CONTROL.md`, test 22). The app answers with the number it is asked for. From build 756, when
+  the page went to a hash of the project's own, until 2026-12-26 it answered only 1 to 8, so a second page would have stayed blank (an
+  inference: none was tried with those builds). Under Bitwig's hash before that, the second page worked (section 6).
 - A knob with a new control goes to the control's value. A value or turn from before the change is dropped. Its turns
   count from the first one within 1,024 of 16,383 of the control's value, so the control moves by about 6% of its range
   at most when the knob is first turned.

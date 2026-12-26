@@ -329,6 +329,8 @@ final class InstrumentController: ObservableObject {
         guard new != owner else { return }
         owner = new
         UserDefaults.standard.set(new.rawValue, forKey: Self.ownerKey)
+        // The page stops learning when it loses PLUGIN mode, and says nothing of it.
+        deviceTurnedLearning(false)
         link.engine?.setPluginModeOwner(new)
         if new == .instruments { load() } else { close() }
     }
