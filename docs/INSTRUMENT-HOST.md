@@ -30,11 +30,15 @@ thread. `--stop-process` passed with Pigments.
 assigned nothing.
 
 **Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4); a copy of an
-assignments file that holds more than the app can use (section 9); and Unload, the Instrument menu, and quitting from the Dock, the app
-menu, or with Command-Q, which now also tells the hardware controllers (section 1).
+assignments file that holds more than the app can use (section 9); and the question before quitting, with the names Activate, Deactivate,
+and Reload (section 1).
 
-**Run, but nothing reported yet (2026-12-26).** From build 777: leaving the Dock when the instrument is let go. From build 775: the name
-that LEARN shows for a control.
+**Run, but nothing reported yet (2026-12-26).** From build 775: the name that LEARN shows for a control.
+
+**Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
+and from the Instrument menu. The sound stopped, the app left the Dock, and the sound came back as it was (Adam's report). In the log its state was
+restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too; from where the app was quit was
+not recorded.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -50,17 +54,25 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
 tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instrument.
 
-With it on, the menu has an Instrument submenu and Host Instruments, and Settings has
+With it on, the menu has Show, Choose Instrument, Activate or Deactivate Instrument, and Host Instruments, and Settings has
 an Instruments tab. Every setting there takes effect at once:
 
 - **Host instruments** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
   is loaded and the audio device opened only while it is on. While it is off, a program on the virtual
   port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
-  shows its window, or loads it when it isn't loaded.
-- **Unload,** in the menu-bar icon's menu and, while the app is in the Dock, in an Instrument menu at the top of the screen, with
-  Show or Load beside it in both (Adam, 2026-12-26). The instrument stays chosen, so Load brings it back as it was, and the app loads
-  it the next time it opens. Choosing None leaves no instrument chosen. Not yet compiled or tried on a Mac.
+  shows its window, or activates it when it isn't active. None is the last choice in the menu, since it silences the instrument.
+- **Activate Instrument and Deactivate Instrument,** one item whose label changes, in the menu-bar icon's menu and, while the app is in the Dock,
+  in an Instrument menu at the top of the screen (Adam, 2026-12-26). A deactivated instrument isn't loaded. It stays chosen, so that activating
+  it brings it back as it was, and the app activates it the next time it opens. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
+  for tracks and devices that stop running and keep their place and settings, and Logic Pro has inactive tracks.[^activate] "Turn Off" was
+  considered and left out: in Ableton Live a device that is turned off is bypassed and stays in place. The items say "Instrument", since "Deactivate Pigments" could be read as
+  giving up its license.
+- **Reload,** in Settings, in place of Activate for an instrument that isn't responding, has quit unexpectedly, or couldn't be loaded.
+- **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
+  hardware controller stops controlling TotalMix FX too, and Command-W, beside it, only closes the window. It asks wherever Quit is
+  chosen, but not when the user logs out, restarts, or shuts down, or when an update opens the app again. Apple's HIG (Alerts) advises
+  using alerts sparingly, and not for common actions that can be undone. This one is for a slip during a performance.
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
   turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
@@ -466,6 +478,9 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 
 **Left to do** (2026-12-26):
 
+- Host Instruments may not be needed: deactivating the instrument could give PLUGIN mode to the program on the virtual port, and activating it
+  could take it back. To be looked at in the UI review below;
+- a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
 - a fuller UI review of the Knobs section in Settings, once this round of coding is done (Adam, 2026-12-26). He found it hard to
   understand at first, also after the changes of build 772, which looked and worked as meant (his report). To look at: the note on LEARN, what
   "Control" and "Name" mean, which rows can be changed, what the page numbers stand for, and Reset Knobs to Macros…, which is dimmed
@@ -560,5 +575,6 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
     by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
     windows is Adam's report.
+[^activate]: Bitwig Studio's user guide, [Intro to Tracks](https://www.bitwig.com/userguide/latest/intro_to_tracks/) (Activate and Deactivate) and [Plug-in Handling and Options](https://www.bitwig.com/userguide/latest/vst_plug-in_handling_and_options) (Reload Plug-in); Apple, [About dynamic plug-in loading in Logic Pro for Mac](https://support.apple.com/en-us/101962); Ableton, [Working with Instruments and Effects](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) (Activator toggles). Read 2026-12-26, the first through a search summary.
 [^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.

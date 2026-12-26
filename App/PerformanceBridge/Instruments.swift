@@ -166,8 +166,21 @@ final class InstrumentController: ObservableObject {
         return status.phase != .loading && status.phase != .loaded
     }
 
-    /// Whether there is an instrument to let go: one that is loaded, loading, or doesn't respond.
-    var canUnload: Bool { owner == .instruments && isInDock }
+    /// Whether an instrument is active, or about to be: loaded, loading, or not responding.
+    var isActive: Bool {
+        switch status.phase {
+        case .loading, .loaded, .notResponding: return true
+        case .none, .ended, .failed: return false
+        }
+    }
+
+    /// Whether the instrument stopped by itself, doesn't respond, or didn't load, so that it is reloaded, not activated.
+    var needsReload: Bool {
+        switch status.phase {
+        case .ended, .failed, .notResponding: return true
+        case .none, .loading, .loaded: return false
+        }
+    }
 
     /// Whether to offer loading without the saved sound, which may be why the instrument stopped, doesn't
     /// respond, or is held. One that couldn't be loaded at all never got as far as its sound.
@@ -303,10 +316,10 @@ final class InstrumentController: ObservableObject {
         player.load(setup)
     }
 
-    /// Lets the instrument go and keeps it chosen, so that Load brings it back as it was. The app also loads it the
+    /// Lets the instrument go and keeps it chosen, so that activating it brings it back as it was. The app also loads it the
     /// next time it opens. None, among the instruments, is for having no instrument.
     func unload() {
-        guard canUnload else { return }
+        guard owner == .instruments, isActive else { return }
         close()
     }
 
@@ -402,14 +415,6 @@ final class InstrumentController: ObservableObject {
 
     func showWindow() { player.showWindow() }
 
-    /// Whether an instrument is loaded, or about to be.
-    private var isInDock: Bool {
-        switch status.phase {
-        case .loading, .loaded, .notResponding: return true
-        case .none, .ended, .failed: return false
-        }
-    }
-
     /// Puts the app in the Dock and in Command-Tab while an instrument is loaded, with its window open or not (Adam,
     /// 2026-12-26). It plays on with the window closed, and an icon that left then would suggest that the app had
     /// quit. Apple's HIG (The menu bar) advises against relying on the menu-bar icon, which macOS may hide. The
@@ -417,8 +422,8 @@ final class InstrumentController: ObservableObject {
     private func updateDock() {
         // Later, since one instrument's going and the next one's loading come one after the other.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isInDock != (NSApp.activationPolicy() == .regular) else { return }
-            if self.isInDock {
+            guard let self, self.isActive != (NSApp.activationPolicy() == .regular) else { return }
+            if self.isActive {
                 NSApp.setActivationPolicy(.regular)
                 return
             }
@@ -458,12 +463,12 @@ struct InstrumentStatusLine: View {
 
     private var state: String {
         switch instruments.status.phase {
-        case .none: return "Not Loaded"
-        case .loading: return "Loading"
-        case .loaded: return instruments.status.audioProblem == nil ? "Loaded" : "No Sound"
+        case .none: return "Inactive"
+        case .loading: return "Activating"
+        case .loaded: return instruments.status.audioProblem == nil ? "Active" : "No Sound"
         case .notResponding: return "Not Responding"
-        case .ended: return "Stopped"
-        case .failed: return "Not Loaded"
+        case .ended: return "Quit Unexpectedly"
+        case .failed: return "Couldn’t Load"
         }
     }
 }
@@ -481,36 +486,35 @@ struct InstrumentWindowItem: View {
     }
 }
 
-/// Load or Show, and Unload, for the chosen instrument: in the menu-bar icon's menu and in the menu bar's Instrument menu.
+/// Choosing an instrument, and activating or deactivating the chosen one: in the menu-bar icon's menu and in the menu
+/// bar's Instrument menu. Activate and Deactivate are Bitwig Studio's words for what stops running and keeps its place and
+/// settings (Adam, 2026-12-26). They say "Instrument", since "Deactivate Pigments" could be read as giving up its license.
 struct InstrumentActions: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
-        if instruments.owner == .instruments, instruments.setup.instrument != nil {
-            if instruments.canLoad {
-                Button("Load \(instruments.name)") { instruments.load() }
-            } else {
-                Button("Show \(instruments.name)") { instruments.showWindow() }
-                    .disabled(instruments.status.phase != .loaded)
-            }
-            Button("Unload \(instruments.name)") { instruments.unload() }
-                .disabled(!instruments.canUnload)
+        // The makers are a second level of submenus, which Apple's HIG (Menus) advises against. Adam
+        // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
+        Menu("Choose Instrument") {
+            InstrumentChoices(instruments: instruments)
         }
+        .disabled(instruments.owner == .program)
+        Button(instruments.isActive ? "Deactivate Instrument" : "Activate Instrument") {
+            if instruments.isActive { instruments.unload() } else { instruments.load() }
+        }
+        .disabled(instruments.owner == .program || instruments.setup.instrument == nil)
     }
 }
 
-/// The menu's items for the instrument, after the status lines.
+/// The menu's items for the instrument, after the status lines. They keep their places, and Deactivate is not next to
+/// Show, so that a slip while playing doesn't silence the instrument.
 struct InstrumentMenuItems: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
+        Button("Show \(instruments.name)") { instruments.showWindow() }
+            .disabled(instruments.status.phase != .loaded)
         InstrumentActions(instruments: instruments)
-        // The makers are a second level of submenus, which Apple's HIG (Menus) advises against. Adam
-        // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
-        Menu("Instrument") {
-            InstrumentChoices(instruments: instruments)
-        }
-        .disabled(instruments.owner == .program)
         Toggle("Host Instruments", isOn: instruments.hostsInstruments)
         Divider()
     }
@@ -522,7 +526,6 @@ private struct InstrumentChoices: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
-        choice("None", nil)
         if !recents.isEmpty {
             Section("Recent") {
                 ForEach(recents, id: \.self) { choice($0.name, $0) }
@@ -535,6 +538,9 @@ private struct InstrumentChoices: View {
                 }
             }
         }
+        // Last, since the pointer enters at the top and None silences the instrument.
+        Divider()
+        choice("None", nil)
     }
 
     private func choice(_ title: String, _ instrument: InstrumentID?) -> some View {
@@ -630,7 +636,7 @@ struct InstrumentsView: View {
                 HStack {
                     instrumentMenu
                     if instruments.canLoad {
-                        Button("Load") { instruments.load() }
+                        Button(instruments.needsReload ? "Reload" : "Activate") { instruments.load() }
                     } else {
                         Button("Show Window") { instruments.showWindow() }
                             .disabled(instruments.status.phase != .loaded)
@@ -669,8 +675,8 @@ struct InstrumentsView: View {
         }
         if let state { note(state.text, isProblem: state.isProblem) }
         if instruments.canLoadWithoutSound {
-            note("If \(instruments.name) doesn’t load with its saved sound, load it without that sound. The saved sound is then set aside.")
-            Button("Load Without Saved Sound") { instruments.loadWithoutSound() }
+            note("If \(instruments.name) doesn’t load with its saved sound, activate it without that sound. The saved sound is then set aside.")
+            Button("Activate Without Saved Sound") { instruments.loadWithoutSound() }
         }
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
         if let problem = instruments.soundProblem { note(problem, isProblem: true) }
@@ -713,14 +719,14 @@ struct InstrumentsView: View {
     private var state: (text: String, isProblem: Bool)? {
         let name = instruments.name
         if instruments.isHeld, instruments.owner == .instruments {
-            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t loaded this time. To try again, click Load.", true)
+            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t activated this time. To try again, click Activate.", true)
         }
         switch instruments.status.phase {
         case .none: return nil
-        case .loading: return ("Loading \(name)…", false)
+        case .loading: return ("Activating \(name)…", false)
         case .loaded: return instruments.status.audioProblem.map { ($0, true) }
-        case .notResponding: return ("\(name) isn’t responding. Wait, or click Load to load it again as it was last saved.", true)
-        case .ended: return ("\(name) stopped. To load it again as it was last saved, click Load.", true)
+        case .notResponding: return ("\(name) isn’t responding. Wait, or click Reload to bring it back as it was last saved.", true)
+        case .ended: return ("\(name) quit unexpectedly. To bring it back as it was last saved, click Reload.", true)
         case .failed(let reason): return (reason, true)
         }
     }

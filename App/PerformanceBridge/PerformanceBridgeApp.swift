@@ -42,6 +42,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Self.showInstrument?() }
         return hasVisibleWindows
     }
+
+    /// What quitting would stop, for a question before it, or `nil` to quit without one.
+    static var quitWarning: (() -> String?)?
+    /// Set when an update is about to open the app again.
+    static var isUpdating = false
+    private var isAsking = false
+
+    /// Asks before quitting while an instrument is active (Adam, 2026-12-26). Command-Q in the instrument's window quits the
+    /// whole app, with the hardware controller, and is next to Command-W. Every way of quitting comes here. Logging out,
+    /// restarting, shutting down, and an update don't ask.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // macOS gives a reason with its request to quit only when the user logs out, restarts, or shuts down.
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        guard reason == nil, !Self.isUpdating, let warning = Self.quitWarning?() else { return .terminateNow }
+        guard !isAsking else { return .terminateCancel }
+        isAsking = true
+        defer { isAsking = false }
+        let alert = NSAlert()
+        alert.messageText = "Quit Performance Bridge?"
+        alert.informativeText = warning
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        // Another app can be in front when Quit is chosen in the Dock or in the menu-bar icon's menu.
+        sender.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
 }
 
 @main
@@ -86,6 +112,11 @@ struct PerformanceBridgeApp: App {
                     Windows.show("about", title: "About Performance Bridge") { AboutView() }
                 }
             }
+            #if canImport(Sparkle)
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { AppUpdates.checkNow() }
+            }
+            #endif
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { model.showSettings() }
                     .keyboardShortcut(",")
@@ -103,13 +134,30 @@ struct PerformanceBridgeApp: App {
     }
 }
 
+extension BridgeModel {
+    /// What quitting would stop while an instrument is active, or `nil` when none is. The hardware controller is named only
+    /// while it and TotalMix FX are connected.
+    var quitWarning: String? {
+        guard let instruments, instruments.isActive else { return nil }
+        let first = instruments.status.phase == .loading ? "\(instruments.name) hasn’t finished loading." : "\(instruments.name) will stop playing."
+        guard status.totalMixAnswering, let controller = connectedController else { return first }
+        return first + " The \(controller) will stop controlling TotalMix FX."
+    }
+
+    private var connectedController: String? {
+        if status.rotoConnected { return "Roto-Control" }
+        if status.launchControlConnected { return status.launchControlName }
+        return status.e16Connected ? "OXI E16" : nil
+    }
+}
+
 /// The two guides: in the menu-bar icon's menu, and in the menu bar's Help menu (Adam, 2026-12-26).
 struct GuideItems: View {
     let model: BridgeModel
 
     var body: some View {
-        Button("Setup Guide…") { model.showSetup() }
-        Button("Controls Guide…") {
+        Button("Setup Guide") { model.showSetup() }
+        Button("Controls Guide") {
             Windows.show("controls", title: "Performance Bridge Controls Guide") { ControlsGuideView(model: model) }
         }
     }
@@ -405,6 +453,7 @@ final class BridgeModel: ObservableObject {
                 self?.instruments?.quit()
             }
         }
+        AppDelegate.quitWarning = { [weak self] in self?.quitWarning }
         if let instruments {
             DispatchQueue.main.async { [weak self] in
                 instruments.openSaved()
@@ -753,10 +802,8 @@ struct MenuContent: View {
         Button("Settings…") { model.showSettings() }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit Performance Bridge") {
-            model.engine.stop()
-            NSApplication.shared.terminate(nil)
-        }
+        // The engine is stopped once the app does quit (`willTerminateNotification`), not here: the question can be canceled.
+        Button("Quit Performance Bridge") { NSApplication.shared.terminate(nil) }
         .keyboardShortcut("q")
     }
 }
@@ -773,6 +820,9 @@ enum AppUpdates {
         if controller == nil {
             controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil,
                                                       userDriverDelegate: nil)
+            NotificationCenter.default.addObserver(forName: .SUUpdaterWillRestart, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AppDelegate.isUpdating = true }
+            }
         }
     }
 

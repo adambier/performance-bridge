@@ -1,7 +1,7 @@
 // The setup window: an assistant with one step of setting up Performance Bridge per page (Adam,
 // 2026-11-02, from the UI review of that date), each step checked live where the app can see it
 // (SetupChecklist in BridgeEngine). It opens by itself the first time the app runs, and at a
-// problem's step when SetupWatch says so; from the menu (Setup Guide…) after that.
+// problem's step when SetupWatch says so; from the menu (Setup Guide) after that.
 
 import AppKit
 import SwiftUI

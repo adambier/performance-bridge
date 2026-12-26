@@ -42,7 +42,7 @@ enum Windows {
     }
 
     /// Brings the window named `id` forward if it is on screen, keeping its content, and says
-    /// whether it was (e.g., Setup Guide… from the menu keeps the page the guide is on).
+    /// whether it was (e.g., Setup Guide from the menu keeps the page the guide is on).
     static func front(_ id: String) -> Bool {
         guard let window = open[id], window.isVisible else { return false }
         NSApplication.shared.activate(ignoringOtherApps: true)
