@@ -54,6 +54,9 @@ an Instruments tab. Every setting there takes effect at once:
   port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or loads it when it isn't loaded.
+- **Unload,** in the menu-bar icon's menu and, while the app is in the Dock, in an Instrument menu at the top of the screen, with
+  Show or Load beside it in both (Adam, 2026-12-26). The instrument stays chosen, so Load brings it back as it was, and the app loads
+  it the next time it opens. Choosing None leaves no instrument chosen. Not yet compiled or tried on a Mac.
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
   opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
   turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,

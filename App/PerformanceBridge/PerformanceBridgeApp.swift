@@ -90,6 +90,10 @@ struct PerformanceBridgeApp: App {
                 Button("Settings…") { model.showSettings() }
                     .keyboardShortcut(",")
             }
+            // With the Instruments feature off the app is never in the Dock, so this menu never shows empty.
+            CommandMenu("Instrument") {
+                if let instruments = model.instruments { InstrumentActions(instruments: instruments) }
+            }
         }
     }
 }

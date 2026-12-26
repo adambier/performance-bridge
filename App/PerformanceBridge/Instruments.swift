@@ -166,6 +166,9 @@ final class InstrumentController: ObservableObject {
         return status.phase != .loading && status.phase != .loaded
     }
 
+    /// Whether there is an instrument to let go: one that is loaded, loading, or doesn't respond.
+    var canUnload: Bool { owner == .instruments && isInDock }
+
     /// Whether to offer loading without the saved sound, which may be why the instrument stopped, doesn't
     /// respond, or is held. One that couldn't be loaded at all never got as far as its sound.
     var canLoadWithoutSound: Bool {
@@ -298,6 +301,13 @@ final class InstrumentController: ObservableObject {
         try? store.beginLoading()
         player.setAssignments(assignments)
         player.load(setup)
+    }
+
+    /// Lets the instrument go and keeps it chosen, so that Load brings it back as it was. The app also loads it the
+    /// next time it opens. None, among the instruments, is for having no instrument.
+    func unload() {
+        guard canUnload else { return }
+        close()
     }
 
     /// Loads the setup's instrument as it opens the first time, and forgets its saved sound.
@@ -458,17 +468,30 @@ struct InstrumentStatusLine: View {
     }
 }
 
+/// Load or Show, and Unload, for the chosen instrument: in the menu-bar icon's menu and in the menu bar's Instrument menu.
+struct InstrumentActions: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View {
+        if instruments.owner == .instruments, instruments.setup.instrument != nil {
+            if instruments.canLoad {
+                Button("Load \(instruments.name)") { instruments.load() }
+            } else {
+                Button("Show \(instruments.name)") { instruments.showWindow() }
+                    .disabled(instruments.status.phase != .loaded)
+            }
+            Button("Unload \(instruments.name)") { instruments.unload() }
+                .disabled(!instruments.canUnload)
+        }
+    }
+}
+
 /// The menu's items for the instrument, after the status lines.
 struct InstrumentMenuItems: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
-        if instruments.canLoad {
-            Button("Load \(instruments.name)") { instruments.load() }
-        } else if instruments.owner == .instruments, instruments.setup.instrument != nil {
-            Button("Show \(instruments.name)") { instruments.showWindow() }
-                .disabled(instruments.status.phase != .loaded)
-        }
+        InstrumentActions(instruments: instruments)
         // The makers are a second level of submenus, which Apple's HIG (Menus) advises against. Adam
         // chose it (2026-12-23): opening Settings to change instruments while playing is slower.
         Menu("Instrument") {
