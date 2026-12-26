@@ -172,8 +172,8 @@ new one is told of the mode the device is in, as if the device had said it again
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
   early only where the state holds the preset's name and labels, and otherwise only for the name.
-- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has four times been observed not to answer when asked for its
-  state after a preset change, 0.1 s, 20 s, about 10 s, and 2 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
+- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has six times been observed not to answer when asked for its
+  state after a preset change, 0.1 s to 20 s after it. What sets it off is described below. The first time the app waited for it and froze.[^hang] The app now asks away
   from its main thread. It restores a saved state there too, and it stops or restarts the audio of a loaded instrument only
   once the instrument has answered, since the audio engine waits for it. After 10 s without an answer it says that the instrument isn't responding, and
   Reload loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
@@ -182,6 +182,11 @@ new one is told of the mode the device is in, as if the device had said it again
   that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
   without anyone at the controls, so the second try was checked with failures made on purpose. It came twice more on
   2026-12-26 (builds 783 and 784, Ctrl-E), and the second try worked.
+- **How the state is asked for.** `AUAudioUnit.fullState` is bridged to `kAudioUnitProperty_ClassInfo` for a version 2 instrument, but the two
+  have been observed to reach a plugin in a process of its own on different threads: the property on its main thread and `fullState` on
+  another. Asked for `fullState` with a sound of its maestro brass restored, Ctrl-E 1.1.5 stopped answering in 7 of 7 runs, and for `fullStateForDocument` in 2 of 2.
+  Asked for the property, it answered in 7 of 7.[^classinfo] So the app asks a version 2 instrument for the property (from build 789) and a version 3 one for
+  `fullState`. The saved state is the same: with Ctrl-E as it opens, Pigments, and Serum 2 the two were equal, in one comparison each.
 - **Version 3 Audio Units.** Model D 1.6.0 is one. `AudioUnitGetParameter` has been observed to refuse its
   parameters' addresses (error −10878), so the app reads and sets a version 3 instrument through
   `AUParameter` alone.[^assign]
@@ -341,7 +346,7 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 - MPE;
 - whether Model D reports a touch for a control moved by hand (section 9);
 - looking for missed preset changes in every instrument, by asking only for the preset's name;
-- why Ctrl-E 1.1.5 has been observed to stop answering after a preset change, and whether it does so without being asked for its state;
+- whether Ctrl-E 1.1.5 ever stops answering without being asked for `fullState` (section 3);
 - for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
   the settings and should be apart from them (Adam, 2026-12-23);
 - AAS Player's macros: it gives a host separate macros for each of three engines ("Chromaphone 3: Timbre",
@@ -585,6 +590,10 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     request for the state waiting inside UVI Player, which Ctrl-E had loaded. That the two wait for each
     other, and that the request sets it off, are inferences. The fourth time, with build 783 on 2026-12-26, a sample showed the same picture. Also checked with
     `sbdev instrument Pigments --stop-process`, which stops the plugin's process.
+[^classinfo]: 2026-12-26, on macOS 27.2.1, with a test program that loads Ctrl-E in a process of its own, restores a state that Logic Pro 13.0.1
+    had saved, and asks for it back, and with samples of the plugin's process. In Logic Pro, presets saved about 2 s after they were loaded did
+    not stop it (five tries, Adam's report). Neither the property nor `AudioUnitGetProperty` is marked as deprecated in the macOS SDK 27.3, whose
+    `AUAudioUnit.h` names the property as what `fullState` is bridged to.
 [^bare]: 2026-12-23, on macOS 27.2.1. As a bare executable with its window
     open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app
     bundle confirmed to be in front, one load worked with a bundle identifier and one without. With no

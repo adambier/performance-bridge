@@ -759,7 +759,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         }
         askedAt = Self.now()
         if reading.saves { schedule.saved() }
-        let load = generation, source = StateSource(unit: unit)
+        let load = generation, source = StateSource(unit: unit, isVersion3: isVersion3)
         // In the app's own process (only for comparing) it is asked where a host usually does.
         (status.isSeparate ? stateQueue : .main).async { [weak self] in
             let answer = source.answer(isNameOnly: reading.isNameOnly)
@@ -829,7 +829,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// doesn't answer: that one is ended, and what was last saved stays.
     public func settle() {
         guard status.phase == .loaded, let unit else { return }
-        let source = StateSource(unit: unit)
+        let source = StateSource(unit: unit, isVersion3: isVersion3)
         guard status.isSeparate else { return take(Reading(cause: "closing", saves: true), source.answer(isNameOnly: false)) }
         let box = AnswerBox(), done = DispatchSemaphore(value: 0)
         stateQueue.async {
@@ -847,10 +847,21 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// Reads an instrument's state and preset name, on the queue for that.
     private struct StateSource: @unchecked Sendable {
         let unit: AVAudioUnit
+        let isVersion3: Bool
+
+        /// The whole state. A version 2 instrument is asked through the property that `fullState` is bridged to: macOS has been observed
+        /// to pass that request on to the plugin on its main thread and `fullState` on another, where Ctrl-E 1.1.5 stopped answering
+        /// (docs/INSTRUMENT-HOST.md, section 3). Neither is deprecated (macOS SDK 27.3).
+        private var state: [String: Any]? {
+            guard !isVersion3 else { return unit.auAudioUnit.fullState }
+            var list: Unmanaged<CFPropertyList>?, size = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
+            guard AudioUnitGetProperty(unit.audioUnit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &list, &size) == noErr else { return nil }
+            return list?.takeRetainedValue() as? [String: Any]
+        }
 
         func answer(isNameOnly: Bool) -> Answer {
             let began = InstrumentPlayer.now()
-            let state = isNameOnly ? nil : unit.auAudioUnit.fullState
+            let state = isNameOnly ? nil : self.state
             // An instrument that gave no state may be gone: it isn't asked again.
             let name = isNameOnly || state != nil ? InstrumentPlayer.presentPreset(unit.audioUnit) : nil
             return Answer(state: state, presetName: name, seconds: InstrumentPlayer.now() - began)
