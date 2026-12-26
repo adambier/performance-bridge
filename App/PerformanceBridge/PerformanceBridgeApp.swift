@@ -31,8 +31,22 @@ import MIDITransport
 import Sparkle
 #endif
 
+/// What only an app delegate is told.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Shows the instrument's window, if one is loaded.
+    static var showInstrument: (() -> Void)?
+
+    /// A click on the app's icon in the Dock, where it is while an instrument is loaded, with no window open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { Self.showInstrument?() }
+        return hasVisibleWindows
+    }
+}
+
 @main
 struct PerformanceBridgeApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = BridgeModel()
 
     init() {
@@ -65,7 +79,7 @@ struct PerformanceBridgeApp: App {
                     .accessibilityLabel("Performance Bridge, not connected")
             }
         }
-        // The menu bar's own app menu, which shows while an instrument's window has the app in the Dock.
+        // The menu bar's own app menu, which shows while an instrument has the app in the Dock.
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Performance Bridge") {

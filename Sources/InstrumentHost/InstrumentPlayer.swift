@@ -30,10 +30,6 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// Called with the knobs' values (0–1) and texts and the layout's revision, on a queue of the knobs' own.
     /// Set it before `load`.
     public var onValues: (@Sendable ([Double], [String], Int) -> Void)?
-    /// Called when the instrument's window is about to show, is closing, or goes away with its instrument.
-    public var onWindow: (() -> Void)?
-    /// Whether the instrument's window is open, also in the Dock, or will be once the instrument has loaded.
-    public var hasWindow: Bool { wantsWindow || window.map { $0.isVisible || $0.isMiniaturized } ?? false }
     /// Called with a line for a log.
     public var onLog: ((String) -> Void)?
     /// The port the app publishes, which never plays the instrument.
@@ -369,7 +365,6 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         window?.contentViewController = nil
         window = nil
         wantsWindow = false
-        onWindow?()
         unit = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
@@ -925,9 +920,6 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private struct ViewResult: @unchecked Sendable { var controller: NSViewController? }
 
     private func bringForward(_ window: NSWindow) {
-        wantsWindow = true
-        onWindow?()
-        wantsWindow = false
         NSApplication.shared.activate(ignoringOtherApps: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -937,10 +929,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// another one takes the keyboard.
     public func windowDidResignKey(_ notification: Notification) { schedule.changed(now: Self.now()) }
     /// See `windowDidResignKey(_:)`.
-    public func windowWillClose(_ notification: Notification) {
-        schedule.changed(now: Self.now())
-        onWindow?()
-    }
+    public func windowWillClose(_ notification: Notification) { schedule.changed(now: Self.now()) }
 
     // MARK: Checks without anyone at the controls (`sbdev instrument`)
 

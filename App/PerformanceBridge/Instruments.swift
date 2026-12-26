@@ -120,7 +120,7 @@ final class InstrumentController: ObservableObject {
             }
             self.player.waitForMove()
         }
-        player.onWindow = { [weak self] in self?.windowChanged() }
+        AppDelegate.showInstrument = { [weak self] in self?.showWindow() }
         player.onState = { [weak self] state in
             self?.setup.state = state
             self?.save()
@@ -321,6 +321,7 @@ final class InstrumentController: ObservableObject {
             }
             layout = player.layout
             showOnRotoControl()
+            updateDock()
             // LEARN stays on at the Roto-Control while an instrument is loaded in place of another.
             if new.phase == .loaded { setLearning(deviceIsLearning) }
         }
@@ -391,14 +392,26 @@ final class InstrumentController: ObservableObject {
 
     func showWindow() { player.showWindow() }
 
-    /// Puts the app in the Dock and in Command-Tab while the instrument's window is open (Adam, 2026-12-26), with
-    /// the app's own icon: Apple's HIG (App icons) wants one icon by which people find an app. With no such
-    /// window it is a menu-bar app only. macOS offers no Command-Tab without the Dock.
-    private func windowChanged() {
-        if player.hasWindow, NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-        // Once a closing window has closed, and another instrument's may have been asked for.
+    /// Whether an instrument is loaded, or about to be.
+    private var isInDock: Bool {
+        switch status.phase {
+        case .loading, .loaded, .notResponding: return true
+        case .none, .ended, .failed: return false
+        }
+    }
+
+    /// Puts the app in the Dock and in Command-Tab while an instrument is loaded, with its window open or not (Adam,
+    /// 2026-12-26). It plays on with the window closed, and an icon that left then would suggest that the app had
+    /// quit. Apple's HIG (The menu bar) advises against relying on the menu-bar icon, which macOS may hide. The
+    /// icon is the app's own. With no instrument it is a menu-bar app only. macOS has no Command-Tab without the Dock.
+    private func updateDock() {
+        // Later, since one instrument's going and the next one's loading come one after the other.
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.player.hasWindow, NSApp.activationPolicy() == .regular else { return }
+            guard let self, self.isInDock != (NSApp.activationPolicy() == .regular) else { return }
+            if self.isInDock {
+                NSApp.setActivationPolicy(.regular)
+                return
+            }
             let front = NSApp.isActive ? NSApp.windows.first { $0.isVisible && $0.canBecomeMain } : nil
             NSApp.setActivationPolicy(.accessory)
             // Leaving the Dock can put the app's other windows (e.g., Settings) behind another app's.
