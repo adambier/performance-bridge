@@ -50,6 +50,9 @@ enum Windows {
         return true
     }
 
+    /// Selects no text box in the window named `id`.
+    static func selectNothing(_ id: String) { open[id]?.makeFirstResponder(nil) }
+
     /// Sets the title of the window named `id`, if it is open.
     static func setTitle(_ id: String, _ title: String) {
         open[id]?.title = title

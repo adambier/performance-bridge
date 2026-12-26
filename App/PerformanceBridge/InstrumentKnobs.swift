@@ -11,6 +11,7 @@ import InstrumentHost
 struct InstrumentKnobsView: View {
     @ObservedObject var instruments: InstrumentController
     @State private var chosenPage = 0
+    @State private var isAsking = false
 
     var body: some View {
         HStack {
@@ -24,9 +25,18 @@ struct InstrumentKnobsView: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
             }
-            Button("Put Macros Back") { instruments.restoreMacros() }
+            Button("Reset Knobs to Macros…") { isAsking = true }
                 .disabled(!instruments.canRestoreMacros)
+                .alert("Reset knobs to macros?", isPresented: $isAsking) {
+                    Button("Reset", role: .destructive) { instruments.restoreMacros() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("\(instruments.name)’s macros go back on their knobs. The controls assigned to those knobs, and any names you gave them, are removed.")
+                }
         }
+        // No name box is selected as Settings opens (Adam, 2026-12-26): a key pressed by mistake would rename a
+        // knob. Once the window is up, since macOS selects its first text box.
+        .onAppear { DispatchQueue.main.async { Windows.selectNothing("settings") } }
         Text("To assign knobs, put the Roto-Control in PLUGIN mode and press LEARN. Turn a knob, then move a control in the instrument’s window to assign that control to the knob. Repeat for other knobs, then press LEARN again. You can also choose controls here.")
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -73,7 +83,8 @@ private struct KnobRow: View {
     @ObservedObject var instruments: InstrumentController
     let knob: Int
     @State private var isChoosing = false
-    @State private var typed = ""
+    /// What is in the name box while it differs from the knob's name.
+    @State private var typed: String?
     @FocusState private var isTyping: Bool
 
     var body: some View {
@@ -82,10 +93,17 @@ private struct KnobRow: View {
                 .monospacedDigit()
                 .gridColumnAlignment(.trailing)
             Button { isChoosing = true } label: {
-                Text(control)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(width: 160, alignment: .leading)
+                HStack(spacing: 4) {
+                    Text(control)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    // As on the Instrument menu: a list opens (Adam, 2026-12-26).
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
+                .frame(width: 160)
             }
             .help(control)
             .accessibilityLabel("Control for knob \(spokenNumber)")
@@ -124,14 +142,15 @@ private struct KnobRow: View {
     private var name: some View {
         switch instruments.layout[knob] {
         case .control:
-            TextField("Name", text: $typed, prompt: Text(instruments.label(knob) ?? ""))
+            // The name the knob has now, also one the user didn't type, so that the box doesn't look empty
+            // (Adam, 2026-12-26). Left as it is, that name goes on following the plugin's.
+            TextField("Name", text: Binding(get: { typed ?? shown }, set: { typed = $0 == shown ? nil : $0 }))
                 .labelsHidden()
                 .accessibilityLabel("Name of knob \(spokenNumber)")
                 .focused($isTyping)
                 .onSubmit(rename)
                 .onChange(of: isTyping) { if !$0 { rename() } }
-                .onChange(of: instruments.assignments[knob]) { typed = $0?.label ?? "" }
-                .onAppear { typed = instruments.assignments[knob]?.label ?? "" }
+                .onChange(of: instruments.assignments[knob]) { _ in typed = nil }
         case .macro:
             Text(instruments.label(knob) ?? control)
                 .foregroundStyle(.secondary)
@@ -141,8 +160,14 @@ private struct KnobRow: View {
         }
     }
 
+    /// The name the knob has: the one the user typed, or else the plugin's.
+    private var shown: String { instruments.label(knob) ?? "" }
+
+    /// Gives the knob the name typed, or the plugin's again if the box was emptied.
     private func rename() {
-        if typed != instruments.assignments[knob]?.label ?? "" { instruments.rename(knob, to: typed) }
+        guard let name = typed else { return }
+        typed = nil
+        instruments.rename(knob, to: name)
     }
 }
 

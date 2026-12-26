@@ -365,7 +365,8 @@ Any knob can be given a control of the loaded instrument, with a name of the use
 4. Press LEARN again to finish. The other names come back, and each new knob goes to its control's position.
 
 In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on LEARN. There a control can be chosen from a searchable list, renamed, or
-cleared, and Put Macros Back clears what is assigned over a macro.
+cleared, and Reset Knobs to Macros… clears what is assigned over a macro, after asking (Adam, 2026-12-26; it was "Put Macros Back" until
+build 771). A name box shows the name the knob has, typed or not. No name box is selected as Settings opens.
 
 The app had an assigning mode of its own as well, Assign Knobs, with "Learning..." on the knob's screen. It was removed on
 2026-12-25: two ways to do one thing, which looked different on the device, were confusing next to a list that can always be
@@ -448,9 +449,6 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 
 - a second page whose macros the preset names;
 - the name shown while LEARN is on (above): the preset's name for a macro would be clearer;
-- the Knobs list (Adam, 2026-12-26). A name the user hasn't typed shows as gray text in its box, which looks like an empty box. The
-  buttons in the Control column don't look like buttons. "Put Macros Back" doesn't say what is put back, or where;
-- which name box, if any, has the insertion point as Settings opens and after a control is chosen. Adam has not decided;
 - a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
 - controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;
