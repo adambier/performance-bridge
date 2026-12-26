@@ -29,7 +29,8 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** A copy of an assignments file that holds more than the app can use (section 9).
+**Not yet run on a Mac (2026-12-26).** Each instrument's last state, and loading without it (section 4), and a copy of an assignments
+file that holds more than the app can use (section 9).
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -174,9 +175,12 @@ Use the bundle from `make-app.sh` to work on this feature.
 ## 4. The saved setup
 
 `~/Library/Application Support/Performance Bridge/Instrument Setup.plist` holds one setup: the
-instrument, the output, the keyboards turned off, the buffer size, and the plugin's state. Choosing
-another instrument drops the state of the one before.
+instrument, the output, the keyboards turned off, the buffer size, and the plugin's state.
 
+- Each instrument keeps its last state (Adam, 2026-12-26). When another is chosen, or None, the state of the one before goes to a file of its
+  own in the folder "Instrument States", named by the Audio Unit's codes. The instrument opens with it when it is chosen again.
+- An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
+  tab. That deletes the state.
 - A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
   note has been played for 2 s, or after 60 s of steady change, and when the instrument is closed.
 - A file named "Instrument Setup Loading" is there while a setup loads. If the app finds it when it
@@ -449,8 +453,6 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 - controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;
 - MODE, the tape button, and unplugging while LEARN is on;
-- not part of LEARN: keeping each instrument's last state. Choosing another instrument, or None, drops the state of the one before
-  (section 4), so an unsaved sound is lost and the instrument opens with its starting preset when it is chosen again (Adam, 2026-12-25);
 - not part of LEARN: saying so when "Send status" is off for the OSC controller in TotalMix FX (`docs/SETUP.md` says where it is). The app then
   counts a quiet mixer as not answering. One log had 33 such silences, and none came after Adam turned the setting on. The app switched
   between connected and not connected without naming the cause;

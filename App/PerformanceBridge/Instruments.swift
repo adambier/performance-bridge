@@ -35,6 +35,8 @@ final class InstrumentController: ObservableObject {
     @Published private(set) var isHeld = false
     /// What went wrong with the setup's file, if anything did.
     @Published private(set) var fileProblem: String?
+    /// What went wrong with keeping the last instrument's sound, if anything did.
+    @Published private(set) var soundProblem: String?
     /// The MIDI sources the engine uses for its hardware controller, which play nothing.
     @Published private(set) var controllerSourceIDs: Set<Int32> = []
     /// The instruments chosen last, newest first.
@@ -161,6 +163,13 @@ final class InstrumentController: ObservableObject {
     var canLoad: Bool {
         guard owner == .instruments, setup.instrument != nil else { return false }
         return status.phase != .loading && status.phase != .loaded
+    }
+
+    /// Whether to offer loading without the saved sound, which may be why the instrument stopped, doesn't
+    /// respond, or is held. One that couldn't be loaded at all never got as far as its sound.
+    var canLoadWithoutSound: Bool {
+        guard canLoad, setup.state != nil else { return false }
+        return isHeld || status.phase == .ended || status.phase == .notResponding
     }
 
     // MARK: The engine
@@ -290,6 +299,13 @@ final class InstrumentController: ObservableObject {
         player.load(setup)
     }
 
+    /// Loads the setup's instrument as it opens the first time, and forgets its saved sound.
+    func loadWithoutSound() {
+        store.discardState(in: &setup)
+        save()
+        load()
+    }
+
     private func statusChanged(_ new: InstrumentStatus) {
         let old = status
         status = new
@@ -343,7 +359,13 @@ final class InstrumentController: ObservableObject {
         guard instrument != setup.instrument else { return }
         close()
         isHeld = false
-        setup.choose(instrument)
+        let last = name
+        do {
+            try store.choose(instrument, in: &setup)
+            soundProblem = nil
+        } catch {
+            soundProblem = "The last sound of \(last) couldn’t be saved: \(error.localizedDescription)"
+        }
         remember(instrument)
         save()
         load()
@@ -495,6 +517,7 @@ struct InstrumentsView: View {
         .onChange(of: instruments.owner) { _ in fit() }
         .onChange(of: instruments.isHeld) { _ in fit() }
         .onChange(of: instruments.fileProblem) { _ in fit() }
+        .onChange(of: instruments.soundProblem) { _ in fit() }
         .onChange(of: instruments.knobFileProblem) { _ in fit() }
         .onChange(of: instruments.layout) { _ in fit() }
         .onChange(of: shownKeyboards) { _ in fit() }
@@ -577,7 +600,12 @@ struct InstrumentsView: View {
             }
         }
         if let state { note(state.text, isProblem: state.isProblem) }
+        if instruments.canLoadWithoutSound {
+            note("If \(instruments.name) doesn’t load with its saved sound, load it without that sound. The saved sound is then deleted.")
+            Button("Load Without Saved Sound") { instruments.loadWithoutSound() }
+        }
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
+        if let problem = instruments.soundProblem { note(problem, isProblem: true) }
         if let problem = instruments.knobFileProblem { note(problem, isProblem: true) }
     }
 

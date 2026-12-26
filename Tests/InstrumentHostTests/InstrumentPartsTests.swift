@@ -244,6 +244,74 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertNil(setup.state)
     }
 
+    func testEachInstrumentGetsItsLastStateBack() throws {
+        let other = InstrumentID(type: 1, subtype: 9, manufacturer: 3, name: "Other", maker: "Maker")
+        try inTemporaryFolder { store in
+            var setup = InstrumentSetup()
+            setup.bufferSize = 256
+            try store.choose(synth, in: &setup)
+            XCTAssertNil(setup.state, "nothing saved yet")
+            setup.state = Data([1])
+            try store.choose(other, in: &setup)
+            XCTAssertEqual(setup.instrument, other)
+            XCTAssertNil(setup.state, "not the state of the one before")
+            setup.state = Data([2])
+            var renamed = synth
+            renamed.name = "Synth 2"
+            try store.choose(renamed, in: &setup)
+            XCTAssertEqual(setup.state, Data([1]), "also under a new name")
+            setup.state = Data([3])
+            try store.choose(nil, in: &setup)
+            XCTAssertNil(setup.state)
+            try store.choose(other, in: &setup)
+            XCTAssertEqual(setup.state, Data([2]))
+            try store.choose(synth, in: &setup)
+            XCTAssertEqual(setup.state, Data([3]), "the last one, also after None")
+            XCTAssertEqual(setup.bufferSize, 256, "the rest is kept")
+        }
+    }
+
+    func testChoosingTheSameInstrumentKeepsItsState() throws {
+        try inTemporaryFolder { store in
+            var setup = InstrumentSetup()
+            try store.choose(synth, in: &setup)
+            setup.state = Data([1])
+            try store.choose(synth, in: &setup)
+            XCTAssertEqual(setup.state, Data([1]))
+        }
+    }
+
+    func testADiscardedStateDoesNotComeBack() throws {
+        try inTemporaryFolder { store in
+            var setup = InstrumentSetup()
+            try store.choose(synth, in: &setup)
+            setup.state = Data([1])
+            try store.choose(nil, in: &setup)
+            try store.choose(synth, in: &setup)
+            store.discardState(in: &setup)
+            XCTAssertNil(setup.state)
+            XCTAssertEqual(setup.instrument, synth)
+            try store.choose(nil, in: &setup)
+            try store.choose(synth, in: &setup)
+            XCTAssertNil(setup.state)
+        }
+    }
+
+    func testAStateThatCannotBeSavedDoesNotStopTheChoice() throws {
+        let other = InstrumentID(type: 1, subtype: 9, manufacturer: 3, name: "Other", maker: "Maker")
+        try inTemporaryFolder { store in
+            var setup = InstrumentSetup()
+            setup.choose(synth)
+            setup.state = Data([1])
+            try store.save(setup)
+            // A file where the folder should be.
+            try Data().write(to: store.statesFolder)
+            XCTAssertThrowsError(try store.choose(other, in: &setup))
+            XCTAssertEqual(setup.instrument, other)
+            XCTAssertNil(setup.state)
+        }
+    }
+
     func testKeyboardsPlayUnlessTurnedOff() {
         var setup = InstrumentSetup()
         let keys = KeyboardID(uniqueID: 1, name: "Keys")

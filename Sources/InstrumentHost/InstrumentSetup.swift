@@ -111,7 +111,8 @@ public struct InstrumentSetup: Codable, Equatable, Sendable {
     }
 }
 
-/// The setup's file, and the mark beside it that says a setup is being loaded.
+/// The setup's file, the mark beside it that says a setup is being loaded, and the states of the instruments
+/// not in use.
 public struct InstrumentSetupStore: Sendable {
     /// The folder both are in.
     public let folder: URL
@@ -160,6 +161,35 @@ public struct InstrumentSetupStore: Sendable {
     /// Takes the mark away: the setup has loaded, or has failed to with the app still running.
     public func endLoading() {
         try? FileManager.default.removeItem(at: loadingMark)
+    }
+
+    // MARK: Each instrument's last state
+
+    /// The folder with each instrument's last state, one file for each.
+    public var statesFolder: URL { folder.appendingPathComponent("Instrument States", isDirectory: true) }
+
+    /// The file for an instrument's last state, named by its codes, since an update may change its name.
+    public func stateFile(of instrument: InstrumentID) -> URL {
+        let name = [instrument.type, instrument.subtype, instrument.manufacturer].map { String($0, radix: 16) }.joined(separator: "-")
+        return statesFolder.appendingPathComponent(name + ".plist")
+    }
+
+    /// Chooses an instrument, which gets the state it had when another was last chosen. The state of the one
+    /// before is saved first. If that fails, the instrument is chosen all the same, and the error is thrown.
+    public func choose(_ instrument: InstrumentID?, in setup: inout InstrumentSetup) throws {
+        guard instrument != setup.instrument else { return setup.choose(instrument) }
+        let before = setup
+        setup.choose(instrument)
+        setup.state = instrument.flatMap { try? Data(contentsOf: stateFile(of: $0)) }
+        guard let old = before.instrument, let state = before.state else { return }
+        try FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
+        try state.write(to: stateFile(of: old), options: .atomic)
+    }
+
+    /// Forgets the state of the setup's instrument, which then opens as it does the first time.
+    public func discardState(in setup: inout InstrumentSetup) {
+        if let instrument = setup.instrument { try? FileManager.default.removeItem(at: stateFile(of: instrument)) }
+        setup.state = nil
     }
 
     private func makeFolder() throws {
