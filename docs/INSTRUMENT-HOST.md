@@ -184,9 +184,11 @@ new one is told of the mode the device is in, as if the device had said it again
   2026-12-26 (builds 783 and 784, Ctrl-E), and the second try worked.
 - **How the state is asked for.** `AUAudioUnit.fullState` is bridged to `kAudioUnitProperty_ClassInfo` for a version 2 instrument, but the two
   have been observed to reach a plugin in a process of its own on different threads: the property on its main thread and `fullState` on
-  another. Asked for `fullState` with a sound of its maestro brass restored, Ctrl-E 1.1.5 stopped answering in 7 of 7 runs, and for `fullStateForDocument` in 2 of 2.
-  Asked for the property, it answered in 7 of 7.[^classinfo] So the app asks a version 2 instrument for the property (from build 789) and a version 3 one for
+  another. Asked for `fullState` with a sound of its maestro brass restored, Ctrl-E 1.1.5 stopped answering in 8 of 8 runs, and for `fullStateForDocument` in 2 of 2.
+  Asked for the property, it answered in 8 of 8.[^classinfo] So the app asks a version 2 instrument for the property (from build 789) and a version 3 one for
   `fullState`. The saved state is the same: with Ctrl-E as it opens, Pigments, and Serum 2 the two were equal, in one comparison each.
+  With build 789, three maestro brass presets, "70_s horns" among them, were loaded and Ctrl-E went on working (Adam's report). It gave its state each time, in
+  about 0.1 s (the log).
 - **Version 3 Audio Units.** Model D 1.6.0 is one. `AudioUnitGetParameter` has been observed to refuse its
   parameters' addresses (error −10878), so the app reads and sets a version 3 instrument through
   `AUParameter` alone.[^assign]
@@ -500,6 +502,8 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 
 **Left to do** (2026-12-26):
 
+- Swift's `auAudioUnit` and `audioUnit`, by which the app reaches a loaded plugin, are deprecated from macOS 27.0 in favor of `withAUAudioUnit` and
+  `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26.
 - Host Instruments may not be needed: deactivating the instrument could give PLUGIN mode to the program on the virtual port, and activating it
   could take it back. To be looked at in the UI review below;
 - a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
