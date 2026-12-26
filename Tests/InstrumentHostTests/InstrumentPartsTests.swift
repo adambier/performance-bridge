@@ -290,6 +290,7 @@ final class InstrumentPartsTests: XCTestCase {
             try store.choose(synth, in: &setup)
             store.discardState(in: &setup)
             XCTAssertNil(setup.state)
+            XCTAssertEqual(try Data(contentsOf: store.discardedStateFile(of: synth)), Data([1]), "set aside, not lost")
             XCTAssertEqual(setup.instrument, synth)
             try store.choose(nil, in: &setup)
             try store.choose(synth, in: &setup)

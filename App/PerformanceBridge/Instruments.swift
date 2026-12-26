@@ -310,7 +310,7 @@ final class InstrumentController: ObservableObject {
         close()
     }
 
-    /// Loads the setup's instrument as it opens the first time, and forgets its saved sound.
+    /// Loads the setup's instrument as it opens the first time, and sets its saved sound aside.
     func loadWithoutSound() {
         store.discardState(in: &setup)
         save()
@@ -422,7 +422,7 @@ final class InstrumentController: ObservableObject {
                 NSApp.setActivationPolicy(.regular)
                 return
             }
-            let front = NSApp.isActive ? NSApp.windows.first { $0.isVisible && $0.canBecomeMain } : nil
+            let front = NSApp.isActive ? NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain } : nil
             NSApp.setActivationPolicy(.accessory)
             // Leaving the Dock can put the app's other windows (e.g., Settings) behind another app's.
             if let front {
@@ -656,7 +656,7 @@ struct InstrumentsView: View {
         }
         if let state { note(state.text, isProblem: state.isProblem) }
         if instruments.canLoadWithoutSound {
-            note("If \(instruments.name) doesn’t load with its saved sound, load it without that sound. The saved sound is then deleted.")
+            note("If \(instruments.name) doesn’t load with its saved sound, load it without that sound. The saved sound is then set aside.")
             Button("Load Without Saved Sound") { instruments.loadWithoutSound() }
         }
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }

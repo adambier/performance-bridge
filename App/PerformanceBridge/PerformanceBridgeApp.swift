@@ -379,12 +379,16 @@ final class BridgeModel: ObservableObject {
         engine = BridgeEngine(settings: Self.settings(SavedSettings.load(), overrides: portOverrides))
         watch = makeWatch()
         start()
-        if let instruments {
-            // Every way of quitting comes through here (the menu, logging out, an update), and the
-            // instrument must be let go before the process ends.
-            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { instruments.quit() }
+        // Every way of quitting that macOS announces comes through here (the menu-bar icon's menu, the app menu and the
+        // Dock while an instrument is loaded, logging out, an update). The hardware controllers must be told, or an
+        // E16 stays blank, and the instrument must be let go before the process ends.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.engine.stop()
+                self?.instruments?.quit()
             }
+        }
+        if let instruments {
             DispatchQueue.main.async { [weak self] in
                 instruments.openSaved()
                 if instruments.isHeld, instruments.owner == .instruments { self?.showSettings(.instruments) }

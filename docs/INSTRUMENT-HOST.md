@@ -29,8 +29,12 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state (section 4), and a copy of an assignments
-file that holds more than the app can use (section 9).
+**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4); a copy of an
+assignments file that holds more than the app can use (section 9); and Unload, the Instrument menu, and quitting from the Dock, the app
+menu, or with Command-Q, which now also tells the hardware controllers (section 1).
+
+**Run, but nothing reported yet (2026-12-26).** From build 777: the app staying in the Dock with the instrument's window closed, a
+click on its icon there, and leaving the Dock when the instrument is let go. From build 775: the name that LEARN shows for a control.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -191,7 +195,7 @@ instrument, the output, the keyboards turned off, the buffer size, and the plugi
   With build 768, Pigments came back with an unsaved preset and cutoff after Model D had been chosen (Adam's report, 2026-12-26). The log shows
   the state restored at the size it was saved with, twice for Pigments and once for Model D.
 - An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
-  tab. That deletes the state.
+  tab. That sets the state aside in a file beside the others ("… .discarded.plist"), which the app doesn't read back.
 - A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
   note has been played for 2 s, or after 60 s of steady change, and when the instrument is closed.
 - A file named "Instrument Setup Loading" is there while a setup loads. If the app finds it when it
@@ -414,7 +418,7 @@ app lists its page under one of its own.
   recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
 - The device counts a learned knob from the first page's first, so the second page's third knob is the eleventh
   (`docs/ROTO-CONTROL.md`, test 25).
-- While LEARN is on, the knob's screen shows the name the plugin gives the control now (since 2026-12-26). Until build 772 it was the
+- While LEARN is on, the knob's screen shows the name the plugin gives the control now (since 2026-12-26). Until build 774 it was the
   name from when the plugin opened: "01 empty" for a macro of Ctrl-E's that the preset called "Timbre". The assignment still keeps that one.
 - The assignment itself is the app's.
 - If the instrument is changed or loaded again while LEARN is on, LEARN stays on at the device, and the new instrument's page
@@ -464,6 +468,10 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
   and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. A scroll view with a
   lazy stack gave none, but has no choosing with the arrow keys of its own. macOS says that the warning will become an assertion;
 - a second page whose macros the preset names;
+- whether an assigned knob goes to its control's value after a preset change. The names were seen to follow (2026-12-26);
+- CONTROL LEARNED on a third page, and for a knob other than the third on the second. The count from the first page is an inference there;
+- LEARN on a later page while an instrument with fewer pages loads. By a probe of the code, the app assigns nothing to a knob learned
+  there. What the device shows then has not been looked at;
 - a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
 - controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;
@@ -479,7 +487,7 @@ observer (touch, value, and release), and Audio Unit events.[^assign]
 |---|---|---|---|
 | Pigments 7.0.1 | Reported alone, with no touch | Three controls, each reported alone in all three ways, with a touch and a release | Nothing reported as moved |
 | Serum 2 2.1.5 | Reported alone, with no touch | Filter 1 Freq, reported in all three ways, with a touch and a release. Filter 1 Drive was moved in the same burst once | Not tried |
-| Model D 1.6.0 | Not tried | Not tried | Made by the host, a factory preset: 68 of 70 parameters at once, twice; the six listed each time had a touch, a value, and a release |
+| Model D 1.6.0 | Not tried | Cutoff Frequency was taken with LEARN on (build 766). In which of the ways it was reported was not recorded | Made by the host, a factory preset: 68 of 70 parameters at once, twice; the six listed each time had a touch, a value, and a release |
 
 So a touch alone proves nothing. `MoveDetector` waits 0.25 s after the first value and takes a control only if it is the only one that
 moved, or the only one touched among four at most. It takes nothing for 1 s after many have moved or after a preset
