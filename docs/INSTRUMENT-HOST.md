@@ -71,7 +71,9 @@ an Instruments tab. Every setting there takes effect at once:
 - **Reload,** for an instrument that isn't responding, has quit unexpectedly, or couldn't be loaded. It is in Settings, in place of Activate,
   and in the menus as Reload Instrument (Adam, 2026-12-26): in the menu-bar icon's menu it takes the place of the item that shows the
   window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
-  stopped answering, in 1.4 s, and the second try after error −10875 (section 3) was needed and worked (the log). The menu items haven't been tried.
+  stopped answering, in 1.4 s, and in build 784 Reload Instrument in the menu-bar icon's menu did, in 1.3 s. Both times the second try after
+  error −10875 (section 3) was needed and worked (the logs). The window stayed closed, so Reload now opens it again where it was, if it
+  was open. That hasn't been tried.
 - **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
   hardware controller stops controlling TotalMix FX too, and Command-W, beside it, only closes the window. It asks wherever Quit is
   chosen, but not when the user logs out, restarts, or shuts down, or when an update opens the app again. Apple's HIG (Alerts) advises
@@ -169,8 +171,8 @@ new one is told of the mode the device is in, as if the device had said it again
   an instrument that doesn't answer before letting it go, if it knows which process that is. The next
   load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
   that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
-  without anyone at the controls, so the second try was checked with failures made on purpose. It came once more on
-  2026-12-26 (build 783, Ctrl-E), and the second try worked.
+  without anyone at the controls, so the second try was checked with failures made on purpose. It came twice more on
+  2026-12-26 (builds 783 and 784, Ctrl-E), and the second try worked.
 - **Version 3 Audio Units.** Model D 1.6.0 is one. `AudioUnitGetParameter` has been observed to refuse its
   parameters' addresses (error −10878), so the app reads and sets a version 3 instrument through
   `AUParameter` alone.[^assign]

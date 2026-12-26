@@ -313,7 +313,7 @@ final class InstrumentController: ObservableObject {
         // Without the mark there is only no protection the next time.
         try? store.beginLoading()
         player.setAssignments(assignments)
-        player.load(setup)
+        if needsReload { player.reload(setup) } else { player.load(setup) }
     }
 
     /// Lets the instrument go and keeps it chosen, so that activating it brings it back as it was. The app also loads it the

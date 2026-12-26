@@ -59,6 +59,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var isFast = false
     private var window: NSWindow?
     private var wantsWindow = false
+    /// Where the top left corner of the window was if it was open when the last instrument was let go, for `reload(_:)`.
+    private var lastCorner: NSPoint?
+    /// Where the next window opens; in the middle of the screen if `nil`.
+    private var opensAt: NSPoint?
     /// Counts loads, so that what arrives late for an earlier one is dropped.
     private var generation = 0
     private var listener: Unmanaged<PresetListener>?
@@ -167,6 +171,14 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         // A menu-bar app is otherwise slowed down by macOS while it is in the background.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Playing an instrument")
         instantiate(instrument, code)
+    }
+
+    /// Loads the setup's instrument again after it stopped by itself, stopped answering, or didn't load, and opens its
+    /// window where it was if it was open then.
+    public func reload(_ setup: InstrumentSetup) {
+        load(setup)
+        guard status.phase == .loading, let lastCorner else { return }
+        (wantsWindow, opensAt) = (true, lastCorner)
     }
 
     private func instantiate(_ instrument: InstrumentID, _ code: AudioComponentDescription) {
@@ -360,6 +372,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         watched.values.forEach { $0.cancel() }
         // The process IDs are kept, since macOS may use the same process for the next instrument.
         sizeObserver = nil
+        // Kept through a load that fails, so that the next try opens the window too.
+        if isLoaded {
+            lastCorner = window.flatMap { $0.isVisible || $0.isMiniaturized ? NSPoint(x: $0.frame.minX, y: $0.frame.maxY) : nil }
+        }
+        opensAt = nil
         window?.delegate = nil
         window?.orderOut(nil)
         window?.contentViewController = nil
@@ -892,7 +909,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                     window.isExcludedFromWindowsMenu = true
                     window.delegate = self
                     self.follow(content, in: window)
-                    window.center()
+                    if let corner = self.opensAt { window.setFrameTopLeftPoint(corner) } else { window.center() }
+                    self.opensAt = nil
                     self.window = window
                     self.bringForward(window)
                 }
@@ -1011,5 +1029,7 @@ public final class InstrumentPlayer {
 
     /// Forgets the instrument.
     public func unload() { status = InstrumentStatus() }
+    /// Does the same as `load(_:)`.
+    public func reload(_ setup: InstrumentSetup) { load(setup) }
 }
 #endif
