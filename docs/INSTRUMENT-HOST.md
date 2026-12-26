@@ -30,15 +30,21 @@ thread. `--stop-process` passed with Pigments.
 assigned nothing.
 
 **Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4); a copy of an
-assignments file that holds more than the app can use (section 9); and the question before quitting, with the names Activate, Deactivate,
-and Reload (section 1).
+assignments file that holds more than the app can use (section 9); and the window that opens again on Reload (section 1).
 
-**Run, but nothing reported yet (2026-12-26).** From build 775: the name that LEARN shows for a control.
+**Run, but nothing reported yet (2026-12-26).** Nothing.
 
 **Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
 and from the Instrument menu. The sound stopped, the app left the Dock, and the sound came back as it was (Adam's report). In the log its state was
 restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too; from where the app was quit was
 not recorded.
+
+- **Quitting,** with build 782 and Pigments. The question came each time, for Command-Q, for Quit in the Dock, and for Quit in the
+  menu-bar icon's menu, and Cancel left everything working (Adam's report). A quit sent as macOS sends one at log-out went through without the question.
+  When another program asked the app to quit while a third was in front, the question took no keys, also once the app was in front. In build 783 it did.
+- **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
+  app's own list has "01 empty".
+- **Reload,** with builds 783 and 784 and Ctrl-E (section 1).
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
