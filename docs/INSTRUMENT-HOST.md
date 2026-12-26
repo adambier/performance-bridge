@@ -21,8 +21,12 @@ held on a keyboard stopped when that keyboard was turned off in Settings, and a 
 (Pigments, after Airteq) had loaded in PLUGIN mode moved its macro without a jump (Adam's report). Leaving a stuck
 instrument whose process isn't known as it is has not been run at all.
 
-**Not yet run on a Mac (2026-12-26).** The changes from the review of LEARN (section 9): answers for the second page of
-knobs, setting a version 3 instrument away from the main thread, a control offered more than once, LEARN kept while an
+**The changes from the review of LEARN on a Mac (2026-12-26).** They compiled as they were, and the tests pass. `sbdev instrument --assign`
+passed with Pigments ("F1 Cutoff") and with Model D ("Cutoff Frequency"), a version 3 instrument that is now set away from the main
+thread. `--stop-process` passed with Pigments.
+
+**Not yet run on a Mac (2026-12-26).** The rest of those changes (section 9): answers for the second page of
+knobs, a control offered more than once, LEARN kept while an
 instrument is loaded in place of another, a copy of an assignments file that holds more than the app can use, and the list for
 choosing a control.
 
@@ -430,7 +434,12 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
   that of build 756, and two in that of build 757. The list for choosing a control is the only table on the tab. It now closes only after it has
   dealt with the click, which may end the warning (an inference);
 - how many learned hashes the device holds, and what it does past that;
-- MODE, the tape button, and unplugging while LEARN is on.
+- MODE, the tape button, and unplugging while LEARN is on;
+- not part of LEARN: keeping each instrument's last state. Choosing another instrument, or None, drops the state of the one before
+  (section 4), so an unsaved sound is lost and the instrument opens with its starting preset when it is chosen again (Adam, 2026-12-25);
+- not part of LEARN: saying so when "Send status" is off for the OSC controller in TotalMix FX (`docs/SETUP.md` says where it is). The app then
+  counts a quiet mixer as not answering. One log had 33 such silences, and none came after Adam turned the setting on. The app switched
+  between connected and not connected without naming the cause.
 
 **How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
 observer (touch, value, and release), and Audio Unit events.[^assign]
