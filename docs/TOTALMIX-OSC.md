@@ -96,6 +96,7 @@ controllers copy.
   - The inference is that this is the setting the document means. Test 1 ran with it on, and Global OSC sent everything it was asked for; no run with it off has been compared.
 - "Lock Remote to Submix", on the OSC tab of Options → Mixer Settings…[^adam-screenshots][^lock-remote-manual], lets a remote "only modify the submix selected from the drop-down list".[^rme-manual] It is left off: Performance Bridge chooses submixes itself.
 - The document says status is sent at about one parameter per second.[^rme-doc] It does not define "status"; the inference here is that it means the `/status/…` messages.
+  - With "Send status" off, TotalMix FX has been observed to send nothing for more than 5 s while nothing changed: one log of the app has 33 such silences (2026-12-25), and none came after Adam turned the option on. So the app doesn't take silence alone for a lost connection. After 5 s it asks for the whole state (`/sendall`), and TotalMix FX counts as gone if nothing comes within 2 s (`TotalMixWatch`).
 
 ## 2. Numbering and values
 

@@ -205,7 +205,7 @@ public struct LayoutItem: Equatable, Sendable {
 public struct BridgeStatus: Equatable, Sendable {
     /// Whether the engine is running.
     public var running = false
-    /// Whether something has come from TotalMix FX in the last `BridgeEngine.totalMixTimeout` seconds.
+    /// Whether TotalMix FX has been heard and, after a silence, answers when asked (`TotalMixWatch`).
     public var totalMixAnswering = false
     /// Whether the engine uses a Roto-Control (`BridgeSettings.rotoEnabled`).
     public var rotoEnabled = true
@@ -304,11 +304,6 @@ public struct BridgeStatus: Equatable, Sendable {
 /// released, on whatever thread caused them. MIDI ports are opened and closed with the lock
 /// released, since CoreMIDI may wait for a delivery in progress, and a delivery waits for the lock.
 public final class BridgeEngine: @unchecked Sendable {
-    /// How long TotalMix FX may stay silent before `BridgeStatus.totalMixAnswering` turns false, in
-    /// seconds. TotalMix FX sends its status about once a second when "Send status" is on
-    /// (docs/TOTALMIX-OSC.md); without it, a quiet mixer also looks silent.
-    public static let totalMixTimeout: Double = 5
-
     /// The settings the engine was made with.
     public let settings: BridgeSettings
     /// Called with a line of text for a log.
@@ -366,9 +361,8 @@ public final class BridgeEngine: @unchecked Sendable {
     private var midi: MIDIConnection?
     private var ticker: Thread?
     private var running = false
-    private var lastFromTotalMix: Double?
+    private var totalMix = TotalMixWatch()
     private var levelsSeen = false
-    private var totalMixWasAnswering = false
     private var lastStatus = BridgeStatus()
     private var socketError: String?
     private var midiError: String?
@@ -1092,7 +1086,7 @@ public final class BridgeEngine: @unchecked Sendable {
     private func fromTotalMix(_ bytes: [UInt8]) {
         lock.lock()
         guard let packet = try? OSCPacket(decoding: bytes) else { lock.unlock(); return }
-        lastFromTotalMix = now
+        totalMix.heard(now: now)
         for message in packet.messages {
             guard let event = TotalMixEvent(message) else { continue }
             if case .level = event { levelsSeen = true }
@@ -1180,15 +1174,17 @@ public final class BridgeEngine: @unchecked Sendable {
         checkE16IfDue()
         openE16IfDue()
         lock.lock()
-        // TotalMix FX has gone quiet (quit, restarted, or OSC turned off): refresh the channels, asking
-        // until it answers, so the mirror is whole and current again when it comes back.
-        let answering = lastFromTotalMix.map { now - $0 < Self.totalMixTimeout } ?? false
-        if totalMixWasAnswering, !answering { dispatch(hub.refreshChannels(now: now)) }
-        totalMixWasAnswering = answering
+        // TotalMix FX has gone quiet (nothing changes and "Send status" is off, or it quit, restarted, or had
+        // OSC turned off): refresh the channels, asking until it answers, so the mirror is whole and
+        // current again when it comes back.
+        if totalMix.shouldAsk(now: now, lastInput: lastSurfaceInput) {
+            lastAutoRefresh = now
+            dispatch(hub.refreshChannels(now: now))
+        }
         // Channels hidden or shown in TotalMix FX, which it doesn't announce: refreshed now and
         // then, while no control has moved for a while, so an answer never lands mid-gesture
         // (Adam, 2026-11-07, for 1.2.0; names and colors TotalMix FX announces itself).
-        if answering, !hub.isRefreshing, now - lastAutoRefresh >= Self.autoRefreshInterval,
+        if totalMix.isAnswering(now: now), !hub.isRefreshing, now - lastAutoRefresh >= Self.autoRefreshInterval,
            now - lastSurfaceInput >= Self.autoRefreshQuiet {
             lastAutoRefresh = now
             dispatch(hub.refreshChannels(now: now))
@@ -1265,7 +1261,7 @@ public final class BridgeEngine: @unchecked Sendable {
     private func makeStatus() -> BridgeStatus {
         var status = BridgeStatus()
         status.running = running
-        status.totalMixAnswering = lastFromTotalMix.map { now - $0 < Self.totalMixTimeout } ?? false
+        status.totalMixAnswering = totalMix.isAnswering(now: now)
         status.rotoEnabled = settings.rotoEnabled
         status.rotoConnected = roto.driver.isConnected
         status.rotoHostPortOpen = hostPort != nil
@@ -1355,7 +1351,7 @@ public final class BridgeEngine: @unchecked Sendable {
         logs.forEach(log)
         guard changed else { return }
         if status.totalMixAnswering != previous.totalMixAnswering {
-            log(status.totalMixAnswering ? "TotalMix FX is answering" : "No answer from TotalMix FX for \(Int(Self.totalMixTimeout)) s")
+            log(status.totalMixAnswering ? "TotalMix FX is answering" : "No answer from TotalMix FX")
         }
         if status.rotoConnected != previous.rotoConnected {
             log(status.rotoConnected ? "Roto-Control connected" : "Roto-Control disconnected")

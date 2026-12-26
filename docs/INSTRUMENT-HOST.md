@@ -455,9 +455,6 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 - controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;
 - MODE, the tape button, and unplugging while LEARN is on;
-- not part of LEARN: saying so when "Send status" is off for the OSC controller in TotalMix FX (`docs/SETUP.md` says where it is). The app then
-  counts a quiet mixer as not answering. One log had 33 such silences, and none came after Adam turned the setting on. The app switched
-  between connected and not connected without naming the cause;
 - not part of LEARN: names in capitals that are too wide for a knob's screen. "GRANULARSOLO" (Serum 2's "GRANULAR SOLO", fitted to 12
   characters) was cut off at both ends (Adam's photo, build 764, 2026-12-26). The fitting counts characters (`docs/NAME-FIT.md`), but the
   screen's letters differ in width, and capitals are wide.
