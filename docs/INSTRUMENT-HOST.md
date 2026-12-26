@@ -68,7 +68,10 @@ an Instruments tab. Every setting there takes effect at once:
   for tracks and devices that stop running and keep their place and settings, and Logic Pro has inactive tracks.[^activate] "Turn Off" was
   considered and left out: in Ableton Live a device that is turned off is bypassed and stays in place. The items say "Instrument", since "Deactivate Pigments" could be read as
   giving up its license.
-- **Reload,** in Settings, in place of Activate for an instrument that isn't responding, has quit unexpectedly, or couldn't be loaded.
+- **Reload,** for an instrument that isn't responding, has quit unexpectedly, or couldn't be loaded. It is in Settings, in place of Activate,
+  and in the menus as Reload Instrument (Adam, 2026-12-26): in the menu-bar icon's menu it takes the place of the item that shows the
+  window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
+  stopped answering, in 1.4 s, and the second try after error −10875 (section 3) was needed and worked (the log). The menu items haven't been tried.
 - **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
   hardware controller stops controlling TotalMix FX too, and Command-W, beside it, only closes the window. It asks wherever Quit is
   chosen, but not when the user logs out, restarts, or shuts down, or when an update opens the app again. Apple's HIG (Alerts) advises
@@ -158,15 +161,16 @@ new one is told of the mode the device is in, as if the device had said it again
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
   early only where the state holds the preset's name and labels, and otherwise only for the name.
-- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has three times been observed not to answer when asked for its
-  state after a preset change, 0.1 s, 20 s, and about 10 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
+- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has four times been observed not to answer when asked for its
+  state after a preset change, 0.1 s, 20 s, about 10 s, and 2 s after it. The first time the app waited for it and froze.[^hang] The app now asks away
   from its main thread. It restores a saved state there too, and it stops or restarts the audio of a loaded instrument only
   once the instrument has answered, since the audio engine waits for it. After 10 s without an answer it says that the instrument isn't responding, and
-  Load loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
+  Reload loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
   an instrument that doesn't answer before letting it go, if it knows which process that is. The next
   load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
   that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
-  without anyone at the controls, so the second try was checked with failures made on purpose.
+  without anyone at the controls, so the second try was checked with failures made on purpose. It came once more on
+  2026-12-26 (build 783, Ctrl-E), and the second try worked.
 - **Version 3 Audio Units.** Model D 1.6.0 is one. `AudioUnitGetParameter` has been observed to refuse its
   parameters' addresses (error −10878), so the app reads and sets a version 3 instrument through
   `AUParameter` alone.[^assign]
@@ -568,7 +572,7 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     asks away from the main thread, it went on and said that Ctrl-E wasn't responding, and once more later in the same run. Samples of the
     plugin's process showed the same picture both times: its main thread waiting inside Ctrl-E, and the
     request for the state waiting inside UVI Player, which Ctrl-E had loaded. That the two wait for each
-    other, and that the request sets it off, are inferences. Also checked with
+    other, and that the request sets it off, are inferences. The fourth time, with build 783 on 2026-12-26, a sample showed the same picture. Also checked with
     `sbdev instrument Pigments --stop-process`, which stops the plugin's process.
 [^bare]: 2026-12-23, on macOS 27.2.1. As a bare executable with its window
     open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app

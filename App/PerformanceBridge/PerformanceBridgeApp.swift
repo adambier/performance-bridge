@@ -137,7 +137,10 @@ struct PerformanceBridgeApp: App {
             CommandGroup(replacing: .help) { GuideItems(model: model) }
             // With the Instruments feature off the app is never in the Dock, so this menu never shows empty.
             CommandMenu("Instrument") {
-                if let instruments = model.instruments { InstrumentActions(instruments: instruments) }
+                if let instruments = model.instruments {
+                    InstrumentActions(instruments: instruments)
+                    InstrumentReloadItem(instruments: instruments)
+                }
             }
         }
     }

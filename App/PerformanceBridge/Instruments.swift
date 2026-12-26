@@ -502,7 +502,18 @@ struct InstrumentActions: View {
         Button(instruments.isActive ? "Deactivate Instrument" : "Activate Instrument") {
             if instruments.isActive { instruments.unload() } else { instruments.load() }
         }
-        .disabled(instruments.owner == .program || instruments.setup.instrument == nil)
+        // One that stopped by itself or didn't load is brought back by Reload Instrument.
+        .disabled(instruments.owner == .program || instruments.setup.instrument == nil || (instruments.needsReload && !instruments.isActive))
+    }
+}
+
+/// Reload Instrument: for one that stopped by itself, doesn't respond, or didn't load (Adam, 2026-12-26).
+struct InstrumentReloadItem: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View {
+        Button("Reload Instrument") { instruments.load() }
+            .disabled(!instruments.canLoad || !instruments.needsReload)
     }
 }
 
@@ -512,8 +523,13 @@ struct InstrumentMenuItems: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
-        Button("Show \(instruments.name)") { instruments.showWindow() }
-            .disabled(instruments.status.phase != .loaded)
+        // An instrument that needs reloading can't be shown, so Reload takes that place, under the status line that says why.
+        if instruments.needsReload {
+            InstrumentReloadItem(instruments: instruments)
+        } else {
+            Button("Show \(instruments.name)") { instruments.showWindow() }
+                .disabled(instruments.status.phase != .loaded)
+        }
         InstrumentActions(instruments: instruments)
         Toggle("Host Instruments", isOn: instruments.hostsInstruments)
         Divider()
