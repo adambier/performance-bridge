@@ -29,8 +29,8 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4); a copy of an
-assignments file that holds more than the app can use (section 9); and the window that opens again on Reload (section 1).
+**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
+assignments file that holds more than the app can use (section 9).
 
 **Run, but nothing reported yet (2026-12-26).** Nothing.
 
@@ -44,7 +44,7 @@ not recorded.
   When another program asked the app to quit while a third was in front, the question took no keys, also once the app was in front. In build 783 it did.
 - **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
   app's own list has "01 empty".
-- **Reload,** with builds 783 and 784 and Ctrl-E (section 1).
+- **Reload,** with builds 783, 784, and 786 and Ctrl-E (section 1).
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -79,7 +79,8 @@ an Instruments tab. Every setting there takes effect at once:
   window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
   stopped answering, in 1.4 s, and in build 784 Reload Instrument in the menu-bar icon's menu did, in 1.3 s. Both times the second try after
   error −10875 (section 3) was needed and worked (the logs). The window stayed closed, so Reload now opens it again where it was, if it
-  was open. That hasn't been tried.
+  was open. With build 786 and Ctrl-E's process stopped on purpose, Reload Instrument brought back the sound that was saved last and opened the
+  window at the same place on the screen (checked by a script).
 - **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
   hardware controller stops controlling TotalMix FX too, and Command-W, beside it, only closes the window. It asks wherever Quit is
   chosen, but not when the user logs out, restarts, or shuts down, or when an update opens the app again. Apple's HIG (Alerts) advises
