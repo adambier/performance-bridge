@@ -442,14 +442,18 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 - **The insertion point** was in the first name box as Settings opened, before anything was chosen. It was still there after a control was chosen from the list.
 - **Pigments' settings panel** opened in full and closed again. On 2026-12-24 it had been cut off, since the app's window
   didn't follow the size the plugin asked for.[^presets]
-- **The `NSTableView` warning** about a "reentrant operation" did not come, with one control chosen from the list. It had been logged eight
-  times in three earlier runs (builds 748, 756, and 757).
+- **The `NSTableView` warning** about a "reentrant operation" did not come in the run of build 766, with one control chosen from
+  Ctrl-E's short list. It had been logged eight times in three earlier runs (builds 748, 756, and 757), and came four times in the run of build 772, with Pigments.
 
 **Left to do** (2026-12-26):
 
 - a fuller UI review of the Knobs section in Settings, once this round of coding is done (Adam, 2026-12-26). He found it hard to
   understand at first, also after the changes of build 772, which looked and worked as meant (his report). To look at: the note on LEARN, what
-  "Control" and "Name" mean, which rows can be changed, and what the page numbers stand for;
+  "Control" and "Name" mean, which rows can be changed, what the page numbers stand for, and Reset Knobs to Macros…, which is dimmed
+  while nothing is assigned over a macro and doesn't say why. He changed a knob by accident there, and nothing undoes that;
+- the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
+  and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. A scroll view with a
+  lazy stack gave none, but has no choosing with the arrow keys of its own. macOS says that the warning will become an assertion;
 - a second page whose macros the preset names;
 - the name shown while LEARN is on (above): the preset's name for a macro would be clearer;
 - a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
