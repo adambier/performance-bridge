@@ -188,6 +188,23 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.fromDevice(mapped(3, on: 0), now: 2), .init(), "another knob's number")
     }
 
+    /// The device has been observed to send no page index with an arrow button, only its page message and then
+    /// CONTROL MAPPED for knobs 9 to 16 (2026-12-26): the numbers alone say which page it shows.
+    func testThePageIsKnownFromTheNumbersAlone() {
+        var driver = ready(16)
+        _ = driver.fromDevice(.message(.pageRight), now: 1)
+        for number in 9...16 {
+            XCTAssertEqual(driver.fromDevice(mapped(number, on: number - 9), now: 1).messages,
+                           [.message(.learnParameter(.macro(number, name: "Macro \(number)", position: 0)))])
+        }
+        XCTAssertEqual(driver.pageIndex, 1)
+        XCTAssertEqual(driver.fromDevice(.control(.knob(2, position: 16383)), now: 2).turn, KnobTurn(knob: 10, value: 1))
+        _ = driver.fromDevice(.message(.pageLeft), now: 3)
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 3).messages, [.message(.learnParameter(.macro(1, name: "Macro 1", position: 0)))])
+        XCTAssertEqual(driver.pageIndex, 0)
+        XCTAssertEqual(driver.fromDevice(mapped(17, on: 0), now: 4), .init(), "there is no third page")
+    }
+
     func testANameIsNotSentForAKnobNotYetAskedFor() {
         var driver = ready(12)
         _ = driver.fromDevice(.message(.macroPage(1)), now: 1)

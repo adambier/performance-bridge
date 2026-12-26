@@ -120,6 +120,9 @@ public struct MacroPageDriver: Sendable {
     /// answers carry. Under Bitwig's hash the numbers were 1 to 8 on every page; under one of the project's
     /// own, the second page's were 9 to 16 (docs/ROTO-CONTROL.md, test 22).
     private var asked: [RotoControlMapping?] = []
+    /// Whether the device has numbered a second page's knobs from 9. From then on, a knob's number says which
+    /// page the device shows.
+    private var numbersRunOn = false
     /// Whether the user has a hand on each knob, as far as the device says.
     private var isTouched: [Bool] = []
     /// The knobs whose content has changed and which the device hasn't been told of: their control's value
@@ -370,6 +373,7 @@ public struct MacroPageDriver: Sendable {
             forgetKnobs()
             return Answer()
         case .message(.controlMapped(let mapping)):
+            followPage(of: mapping)
             let number = mapping.parameterIndex, knob = shown.lowerBound + mapping.control
             guard instrumentName != nil, !isLearning else { return Answer() }
             if number >= Self.firstOffered, (number - Self.firstOffered) / Self.offeredPerRound == round % Self.offeredRounds {
@@ -400,6 +404,19 @@ public struct MacroPageDriver: Sendable {
         default:
             return Answer()
         }
+    }
+
+    /// Goes to the page the device shows, where a knob's number tells. Under a hash of the project's own, an arrow
+    /// button has been observed to bring no page index (`macroPage`), only ROTO PAGE LEFT or RIGHT and then the
+    /// knobs by number (2026-12-26). Under Bitwig's, the index came and the numbers were 1 to 8 on every page.
+    private mutating func followPage(of mapping: RotoControlMapping) {
+        let number = mapping.parameterIndex - 1, page = number / Self.pageSize
+        guard mapping.kind == .knob, instrumentName != nil, number >= 0,
+              number % Self.pageSize == mapping.control, page < layout.pageCount else { return }
+        if page > 0 { numbersRunOn = true }
+        guard numbersRunOn, page != pageIndex else { return }
+        pageIndex = page
+        forgetKnobs()
     }
 
     private mutating func turned(_ knob: Int, to position: Int, now: TimeInterval) -> Answer {
