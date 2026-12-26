@@ -25,10 +25,11 @@ instrument whose process isn't known as it is has not been run at all.
 passed with Pigments ("F1 Cutoff") and with Model D ("Cutoff Frequency"), a version 3 instrument that is now set away from the main
 thread. `--stop-process` passed with Pigments.
 
-**Not yet run on a Mac (2026-12-26).** The rest of those changes (section 9): answers for the second page of
-knobs, a control offered more than once, LEARN kept while an
-instrument is loaded in place of another, a copy of an assignments file that holds more than the app can use, and the list for
-choosing a control.
+**LEARN on the devices, second session (2026-12-26).** With builds 764 to 766, on two pages of knobs and with four instruments
+(section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
+assigned nothing.
+
+**Not yet run on a Mac (2026-12-26).** A copy of an assignments file that holds more than the app can use (section 9).
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -279,20 +280,14 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
-- Pigments' settings panel, which makes its window wider. The app's window stayed as it was, so the panel was
-  cut off, and its edge couldn't be dragged (seen, 2026-12-24).[^presets] In `sbdev presets`, whose window
-  follows the size the plugin asks for, the panel showed. The app's window now does the same, which has not
-  been tried with the panel yet;
 - whether the Roto-Control ever reports a knob's travel in PLUGIN mode when its motor moves it, as it has been observed to in MIX
   mode. In a recording of its port on 2026-12-24, no knob report came within 1 s of any of the 25 times that it
   asked for its knobs and the app gave their positions;
 - whether an instrument with an audio format that the engine refuses can end the app;
 - MPE;
-- assigning controls to the knobs, on the devices, and whether Serum 2 and Model D say which control was moved by
-  hand (section 9);
+- whether Model D reports a touch for a control moved by hand (section 9);
 - looking for missed preset changes in every instrument, by asking only for the preset's name;
 - why Ctrl-E 1.1.5 has been observed to stop answering after a preset change, and whether it does so without being asked for its state;
-- the second page of knobs, for 9 or more macros or assigned controls, under the app's own hash (section 9);
 - for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
   the settings and should be apart from them (Adam, 2026-12-23);
 - AAS Player's macros: it gives a host separate macros for each of three engines ("Chromaphone 3: Timbre",
@@ -384,8 +379,9 @@ changed (Adam).
 - The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
 - There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
   one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
-- Under the project's own hashes the device has been observed to number the second page's knobs 9 to 16, and under Bitwig's
-  1 to 8 (`docs/ROTO-CONTROL.md`, test 22). The app answers with the number it is asked for. From build 756, when
+- The app knows which page the device shows by the numbers of the knobs it asks for. Under the project's own hashes the device has been
+  observed to number the second page's knobs 9 to 16 and to send no page index with an arrow button. Under Bitwig's it sent
+  the index, and the numbers were 1 to 8 on every page (`docs/ROTO-CONTROL.md`, tests 22 and 25). The app answers with the number it is asked for. From build 756, when
   the page went to a hash of the project's own, until 2026-12-26 it answered only 1 to 8, so a second page would have stayed blank (an
   inference: none was tried with those builds). Under Bitwig's hash before that, the second page worked (section 6).
 - A knob with a new control goes to the control's value. A value or turn from before the change is dropped. Its turns
@@ -400,11 +396,15 @@ app lists its page under one of its own.
 - After a knob was learned, the device asked for that knob alone under that hash. So the app lists the page under a new hash once
   LEARN is off. The number in the hash is kept in the app's preferences (`instrumentPageRound`). If it is lost, the app
   recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
+- The device counts a learned knob from the first page's first, so the second page's third knob is the eleventh
+  (`docs/ROTO-CONTROL.md`, test 25).
+- While LEARN is on, the knob's screen shows the name the plugin gave the control as it opened. For Ctrl-E's macros that was "01 empty" and
+  so on, not the preset's names, which show once LEARN is off.
 - The assignment itself is the app's.
 - If the instrument is changed or loaded again while LEARN is on, LEARN stays on at the device, and the new instrument's page
   comes once it is off.
-- Not known: how many old hashes the device has room for. LEARN with an instrument of more than one page has not been
-  tried. A stand-in with three pages had LEARN go off by itself (`docs/ROTO-CONTROL.md`, test 22).
+- Not known: how many old hashes the device has room for. With Ctrl-E's two pages
+  LEARN stayed on until it was pressed again. A stand-in with three pages had LEARN go off by itself (`docs/ROTO-CONTROL.md`, test 22).
 
 **First use on the devices (2026-12-25).** Knobs 6 and 5 took "Env Amp Sustain" and "Wavetable 1 PM Amount", moved by hand in
 Pigments' window, with the mode since removed (Adam's report and the log). Knob 6's assignment was there
@@ -415,24 +415,38 @@ window turned the knob (Adam's report, build 757).
 In the same run knob 5 took another control and knob 6 was cleared, with LEARN not used (the log). Adam probably did this in Settings, but
 he doesn't clearly remember it. The app now logs each change of an assignment.
 
-**Left to do** (2026-12-25):
+**Second session on the devices (2026-12-26).** Builds 764 to 766, with Ctrl-E 1.1.5, Model D 1.6.0, Serum 2 2.1.5, and Pigments
+7.0.1.[^session2] What the devices and windows showed is Adam's report. The rest is from the logs.
 
-- the second page: an instrument with more than eight macros (e.g., Ctrl-E), names and turns on page 2;
-- two knobs in one press of LEARN. Each time so far took one (three with `sbdev`, one with the app), and three controls
-  offered after a knob was learned drew no answer (`docs/ROTO-CONTROL.md`, test 24);
-- LEARN with two pages. Fill the first page, choose a control for page 2 in Settings, go to page 2 with the arrow buttons, and see
-  whether LEARN stays on;
-- renaming a knob, clearing one, replacing a macro, and Put Macros Back, on the devices;
-- changing presets while LEARN is on, and afterward: nothing may be assigned by itself, and the assigned knobs follow the new
-  preset's values;
-- an instrument with no recognized macros;
-- changing to another instrument and coming back. Closing Pigments and loading it again kept its three assignments (the log of build 757);
-- Pigments' settings panel, which should open in full and close again;
-- where the keyboard focus goes once a control is chosen from the list. It has been seen to go to a name box, which the code
-  doesn't ask for. The box may have had it since the window opened, as its first text box (an inference): look before choosing;
-- a macOS warning about a "reentrant operation" in a table (`NSTableView`), logged eight times: three in the run of build 748, three in
-  that of build 756, and two in that of build 757. The list for choosing a control is the only table on the tab. It now closes only after it has
-  dealt with the click, which may end the warning (an inference);
+- **The second page,** with Ctrl-E's 16 macros. It was blank at first (build 764) and showed "Macro 9" to "Macro 16" once the app followed the knobs' numbers
+  (build 765). A knob turned there moved its macro. A new preset's names were right on both pages. Neither preset named a
+  macro on page 2.
+- **LEARN on the second page.** It stayed on. In build 765 the knob showed LEARNED but the app assigned nothing. In build 766
+  knob 11 took its control.
+- **Two knobs in one press of LEARN:** knobs 3 and 5, over macros 3 and 5.
+- **A control moved before a knob was turned** was offered and drew no answer. Moved again once the knob had been turned, it was taken.
+- **Preset changes,** one with LEARN on and a knob turned, and one afterward: nothing was offered or assigned. The assigned knobs
+  took the new presets' names, apart from the one the user had named.
+- **Another instrument chosen while LEARN was on.** Model D, in which the app finds no macros, loaded in place of Ctrl-E. LEARN stayed on, and knob 2 took
+  "Cutoff Frequency" in the same press. Back in Ctrl-E, its assignments and the typed name were there again.
+- **Serum 2.** Knob 8 took "Filter 1 Freq", over a macro, and moved it.
+- **In Settings,** renaming a knob, clearing one, and Put Macros Back showed on the device. The list for choosing a control closed with Escape, narrowed
+  as letters were typed, and took the row that was clicked.
+- **The insertion point** was in the first name box as Settings opened, before anything was chosen. It was still there after a control was chosen from the list.
+- **Pigments' settings panel** opened in full and closed again. On 2026-12-24 it had been cut off, since the app's window
+  didn't follow the size the plugin asked for.[^presets]
+- **The `NSTableView` warning** about a "reentrant operation" did not come, with one control chosen from the list. It had been logged eight
+  times in three earlier runs (builds 748, 756, and 757).
+
+**Left to do** (2026-12-26):
+
+- a second page whose macros the preset names;
+- the name shown while LEARN is on (above): the preset's name for a macro would be clearer;
+- the Knobs list (Adam, 2026-12-26). A name the user hasn't typed shows as gray text in its box, which looks like an empty box. The
+  buttons in the Control column don't look like buttons. "Put Macros Back" doesn't say what is put back, or where;
+- which name box, if any, has the insertion point as Settings opens and after a control is chosen. Adam has not decided;
+- a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
+- controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;
 - MODE, the tape button, and unplugging while LEARN is on;
 - not part of LEARN: keeping each instrument's last state. Choosing another instrument, or None, drops the state of the one before
@@ -450,7 +464,7 @@ observer (touch, value, and release), and Audio Unit events.[^assign]
 | Instrument | One control set by the host | A control moved by hand | A preset change |
 |---|---|---|---|
 | Pigments 7.0.1 | Reported alone, with no touch | Three controls, each reported alone in all three ways, with a touch and a release | Nothing reported as moved |
-| Serum 2 2.1.5 | Reported alone, with no touch | Not tried | Not tried |
+| Serum 2 2.1.5 | Reported alone, with no touch | Filter 1 Freq, reported in all three ways, with a touch and a release. Filter 1 Drive was moved in the same burst once | Not tried |
 | Model D 1.6.0 | Not tried | Not tried | Made by the host, a factory preset: 68 of 70 parameters at once, twice; the six listed each time had a touch, a value, and a release |
 
 So a touch alone proves nothing. `MoveDetector` waits 0.25 s after the first value and takes a control only if it is the only one that
@@ -469,6 +483,8 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
     2.1.5, Acid V 1.1.5, Kontrast 1.17.0, Mariana 1.2.0, Phase Plant 2.4.6, and Ctrl-E 1.1.5. Counted by a script over the seven logs. What
     was seen on the devices is Adam's report.
+[^session2]: Builds 764 to 766 of the app on macOS 27.2.1, with a recording of what the Roto-Control sent (`sbdev midi`), counted by a
+    script. The touches in Serum 2 are from `sbdev presets --moves`, the same day. The logs are kept outside this repository.
 [^overloads]: Counted by a script over the ten logs of builds 715 to 730 of the app, 2026-12-23. The last
     log overlaps the start of the overnight check by a few minutes. It has no overloads.
 [^longer]: Build 734 of the app, on macOS 27.2.1, with Pigments 7.0.1 and a Digiface AES at 48,000 Hz. Counted by

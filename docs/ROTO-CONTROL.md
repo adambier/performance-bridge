@@ -74,6 +74,7 @@ words ("inference", "untested").
     firmware 4.0.0.
 [^test-24]: [Test 24](#test-24-2026-12-25-the-devices-own-learn-mode-on-a-macro-page) (2026-12-25), section 9;
     firmware 4.0.0.
+[^test-25]: [Test 25](#test-25-2026-12-26-the-second-page-and-learn-on-it) (2026-12-26), section 9; firmware not read again.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
@@ -251,7 +252,8 @@ was shown with eight named, positioned knobs and no learning during the test:
 - The arrow buttons page through the plugin's pages: the Roto-Control sends ROTO PAGE RIGHT or
   LEFT (`0A 15`, `0A 14`), MACRO PLUGIN PAGE INDEX (`0B 10`), and then the eight CONTROL MAPPED
   messages again, with the same indexes and hashes on every page. So the host keeps track of the
-  page and answers with that page's names and positions.
+  page and answers with that page's names and positions. Under a hash of the project's own, no page index came, and the second
+  page's indexes were 9 to 16.[^test-25]
 - A LEARN PARAM sent later for a macro knob moves it to the new position (seen).
 - Sent while the Roto-Control is in MIX mode, the plugin list drew no answer; the CONTROL MAPPED
   messages came once it was in PLUGIN mode and the list was sent again.
@@ -1435,3 +1437,19 @@ page under a hash it had not used before.
 learned, the device's own learn mode can assign knobs, and the app does it that way (`docs/INSTRUMENT-HOST.md`, section 9). The
 device probably keeps the old hashes' mappings (an inference from tests 2 and 3); how many it has room for is not known. Melbourne Instruments' serial interface has commands that clear a plugin's stored mappings
 and set a knob's, a color scheme included.[^serial-1.3] They have not been tried.
+
+### Test 25 (2026-12-26): the second page, and LEARN on it
+
+**Setup.** Adam's Roto-Control with builds 764 to 766 of the app: a macro plugin of two pages (Ctrl-E's 16 macros) under the project's own
+hashes. `sbdev midi` recorded what the device sent, and a script counted it. What the screens showed is Adam's report. The log is
+kept outside this repository.
+
+- **Arrow buttons.** Each of 13 presses, seven right and six left, sent ROTO PAGE RIGHT or LEFT and, 23 to 33 ms later, CONTROL MAPPED for eight
+  knobs, numbered 9 to 16 on the second page and 1 to 8 on the first. No press sent MACRO PLUGIN PAGE INDEX, which had come under Bitwig's
+  hash (tests 15 and 22). Whether the hash makes the difference is an inference.
+- **LEARN** went on and off six times, each time by a press. It stayed on with two pages, for up to 151 s.
+- **CONTROL LEARNED** came six times. On the second page it gave the third knob as 10, counting from 0 on the first page, both times.
+  On the first page it gave 2, 4, 1, and 7 for knobs 3, 5, 2, and 8.
+
+**Consequence.** A host has to take the page from the knobs' numbers where no index comes. The app didn't, so its second page stayed blank and
+LEARN there assigned nothing, until it was changed the same day (`docs/INSTRUMENT-HOST.md`, section 9).
