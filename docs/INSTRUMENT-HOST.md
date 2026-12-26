@@ -59,7 +59,9 @@ an Instruments tab. Every setting there takes effect at once:
   turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
   Adam's report). Turning hosting on was not tried.
 - **The Dock and Command-Tab.** While the instrument's window is open, the app is in both, with its own icon (Adam,
-  2026-12-26). At other times it is only in the menu bar.
+  2026-12-26). At other times it is only in the menu bar. In build 775 the icon came with Pigments' window and left when the
+  window was closed (Adam's report). The instrument plays on with its window closed. Apple's HIG says nothing about that
+  for macOS, but advises against relying on the menu-bar icon (The menu bar), which macOS hides when room is short.
 - **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
   (section 9).
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
