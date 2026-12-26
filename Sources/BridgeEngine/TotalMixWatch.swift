@@ -4,6 +4,8 @@
 /// nothing changes (docs/TOTALMIX-OSC.md), so silence alone doesn't mean it has gone. After a silence it is
 /// asked for its state, and it counts as gone only if it doesn't answer that. The state is asked for while no
 /// control is moving, if possible, so that the answer doesn't come in the middle of a move.
+/// A lost connection shows `silence + answer` (7 s) after the last message, or up to `longestSilence + answer`
+/// (17 s) while controls are being moved.
 ///
 /// Pure; times are in seconds.
 struct TotalMixWatch {

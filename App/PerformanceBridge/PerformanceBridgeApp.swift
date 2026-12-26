@@ -93,6 +93,24 @@ struct PerformanceBridgeApp: App {
             CommandGroup(after: .windowArrangement) {
                 if let instruments = model.instruments { InstrumentWindowItem(instruments: instruments) }
             }
+            // In place of "Performance Bridge Help": the app has no help book, and the guides are its help.
+            CommandGroup(replacing: .help) { GuideItems(model: model) }
+            // With the Instruments feature off the app is never in the Dock, so this menu never shows empty.
+            CommandMenu("Instrument") {
+                if let instruments = model.instruments { InstrumentActions(instruments: instruments) }
+            }
+        }
+    }
+}
+
+/// The two guides: in the menu-bar icon's menu, and in the menu bar's Help menu (Adam, 2026-12-26).
+struct GuideItems: View {
+    let model: BridgeModel
+
+    var body: some View {
+        Button("Setup Guide…") { model.showSetup() }
+        Button("Controls Guide…") {
+            Windows.show("controls", title: "Performance Bridge Controls Guide") { ControlsGuideView(model: model) }
         }
     }
 }
@@ -378,12 +396,16 @@ final class BridgeModel: ObservableObject {
         engine = BridgeEngine(settings: Self.settings(SavedSettings.load(), overrides: portOverrides))
         watch = makeWatch()
         start()
-        if let instruments {
-            // Every way of quitting comes through here (the menu, logging out, an update), and the
-            // instrument must be let go before the process ends.
-            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { instruments.quit() }
+        // Every way of quitting that macOS announces comes through here (the menu-bar icon's menu, the app menu and the
+        // Dock while an instrument is loaded, logging out, an update). The hardware controllers must be told, or an
+        // E16 stays blank, and the instrument must be let go before the process ends.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.engine.stop()
+                self?.instruments?.quit()
             }
+        }
+        if let instruments {
             DispatchQueue.main.async { [weak self] in
                 instruments.openSaved()
                 if instruments.isHeld, instruments.owner == .instruments { self?.showSettings(.instruments) }
@@ -720,10 +742,7 @@ struct MenuContent: View {
         // immediate update (Adam, 2026-11-07: "Refresh Channels from TotalMix FX" was unclear).
         Button("Update Hidden Channels") { model.engine.refresh() }
         Divider()
-        Button("Setup Guide…") { model.showSetup() }
-        Button("Controls Guide…") {
-            Windows.show("controls", title: "Performance Bridge Controls Guide") { ControlsGuideView(model: model) }
-        }
+        GuideItems(model: model)
         Button("About Performance Bridge") {
             Windows.show("about", title: "About Performance Bridge") { AboutView() }
         }

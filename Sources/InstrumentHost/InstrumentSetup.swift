@@ -175,7 +175,8 @@ public struct InstrumentSetupStore: Sendable {
     }
 
     /// Chooses an instrument, which gets the state it had when another was last chosen. The state of the one
-    /// before is saved first. If that fails, the instrument is chosen all the same, and the error is thrown.
+    /// before is then written to its file. If that fails, the instrument stays chosen, the setup no longer holds the
+    /// state of the one before, and the error is thrown.
     public func choose(_ instrument: InstrumentID?, in setup: inout InstrumentSetup) throws {
         guard instrument != setup.instrument else { return setup.choose(instrument) }
         let before = setup
@@ -186,9 +187,21 @@ public struct InstrumentSetupStore: Sendable {
         try state.write(to: stateFile(of: old), options: .atomic)
     }
 
-    /// Forgets the state of the setup's instrument, which then opens as it does the first time.
+    /// Where `discardState` puts an instrument's state, in place of one put there before.
+    public func discardedStateFile(of instrument: InstrumentID) -> URL {
+        stateFile(of: instrument).deletingPathExtension().appendingPathExtension("discarded.plist")
+    }
+
+    /// Takes the state from the setup's instrument, which then opens as it does the first time. The state is kept in
+    /// `discardedStateFile(of:)`, so that a click by mistake loses nothing. The app doesn't read it back.
     public func discardState(in setup: inout InstrumentSetup) {
-        if let instrument = setup.instrument { try? FileManager.default.removeItem(at: stateFile(of: instrument)) }
+        if let instrument = setup.instrument {
+            if let state = setup.state {
+                try? FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
+                try? state.write(to: discardedStateFile(of: instrument), options: .atomic)
+            }
+            try? FileManager.default.removeItem(at: stateFile(of: instrument))
+        }
         setup.state = nil
     }
 
