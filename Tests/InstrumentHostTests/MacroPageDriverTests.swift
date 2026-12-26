@@ -205,6 +205,18 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(driver.fromDevice(mapped(17, on: 0), now: 4), .init(), "there is no third page")
     }
 
+    /// On the second page CONTROL LEARNED has been observed to count on from the first: 10 for its third knob
+    /// (2026-12-26).
+    func testAKnobLearnedOnTheSecondPageIsCountedFromTheFirst() {
+        var driver = ready(16)
+        for number in 9...16 { _ = driver.fromDevice(mapped(number, on: number - 9), now: 1) }
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 2)
+        _ = driver.offer(cutoff, value: 0.5)
+        XCTAssertEqual(driver.fromDevice(learned(10), now: 3).learned, LearnedKnob(knob: 10, control: cutoff))
+        _ = driver.offer(cutoff, value: 0.5)
+        XCTAssertNil(driver.fromDevice(learned(16), now: 4).learned, "there is no third page")
+    }
+
     func testANameIsNotSentForAKnobNotYetAskedFor() {
         var driver = ready(12)
         _ = driver.fromDevice(.message(.macroPage(1)), now: 1)
@@ -316,7 +328,7 @@ final class MacroPageDriverTests: XCTestCase {
         _ = driver.fromDevice(.message(.macroPage(1)), now: 1)
         _ = driver.fromDevice(.message(.learnMode(true)), now: 2)
         _ = driver.offer(cutoff, value: 0)
-        XCTAssertEqual(driver.fromDevice(learned(5), now: 3).learned, LearnedKnob(knob: 13, control: cutoff))
+        XCTAssertEqual(driver.fromDevice(learned(13), now: 3).learned, LearnedKnob(knob: 13, control: cutoff))
     }
 
     // MARK: LEARN on the device (docs/ROTO-CONTROL.md, test 24)

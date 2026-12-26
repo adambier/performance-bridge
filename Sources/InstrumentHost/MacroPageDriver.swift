@@ -364,9 +364,10 @@ public struct MacroPageDriver: Sendable {
             guard isLearning else { return Answer() }
             isSpoiled = true
             learnedCount += 1
-            guard kind == .knob, (0..<Self.pageSize).contains(control), instrumentName != nil, let taken = offered else { return Answer() }
+            // The knob is counted from the first page's first: 10 for the second page's third knob (observed 2026-12-26).
+            guard kind == .knob, values.indices.contains(control), instrumentName != nil, let taken = offered else { return Answer() }
             offered = nil
-            return Answer(learned: LearnedKnob(knob: shown.lowerBound + control, control: taken))
+            return Answer(learned: LearnedKnob(knob: control, control: taken))
         case .message(.macroPage(let index)):
             // The device then asks for its eight knobs again (`asked` says with which numbers).
             pageIndex = min(max(index, 0), layout.pageCount - 1)
