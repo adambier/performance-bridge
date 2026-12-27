@@ -33,17 +33,11 @@ assigned nothing.
 
 **Not yet run on a Mac (2026-12-26).**
 
-- Loading an instrument without its saved state, which is then set aside (section 4).
 - A copy of an assignments file that holds more than the app can use (section 9).
 - An update with an instrument active. That it doesn't ask rests on Sparkle's notice that it is about to restart the app
   (`SUUpdaterWillRestartNotification`) coming before its request to quit, which has not been seen.
-- Deactivating or quitting with a version 2 instrument since build 789. The app's main thread then waits up to 3 s while the property is asked
-  for on another thread (section 3), and no run of that is recorded.
-- The fixes from the review of stage A: following the Mac's default output, the format given before the engine's, the processes of
-  dropped loads, the pause of an engine left behind (`sbdev instrument NAME --unknown-process`), a new instrument's knobs waiting for
-  its values, and quitting on SIGTERM. Only the parts without Mac-only code have tests.
-- A second Reload after one whose instrument stopped answering before its window opened. The window's place is now kept for it, and
-  is no longer kept for a different instrument (a review, 2026-12-26).
+- Deactivating or quitting with Pigments since build 789, and a Reload after an instrument that stopped answering without its process ending.
+- A load of a different instrument after a Reload, which no longer takes the first one's window place (a review, 2026-12-26).
 
 **Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
 and from the Instrument menu. The sound stopped, the app left the Dock, and the sound came back as it was (Adam's report). In the log its state was
@@ -58,6 +52,18 @@ was quit was not recorded.
 - **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
   app's own list has "01 empty".
 - **Reload,** with builds 783, 784, and 786 and Ctrl-E (section 1).
+- **After a review,** with commit `b03968a` and Ctrl-E 1.1.5, run by a script with no hardware controller and no one at the controls. That
+  commit is build 795, but the copy that ran was built outside git and its log calls it build 1:
+  - Deactivate Instrument: the state was read in 92 ms, 459,821 bytes, while the app's main thread waited (section 3), and the log has no
+    notice that the instrument stopped answering. Quitting with the instrument active read the state the same way.
+  - Reload Instrument, after the window was moved and the plugin's process was ended: the window opened where it had been. It did
+    so too on a second Reload, after the process was ended again before the first Reload's window had opened.
+  - Settings then showed Reload and Reload Without Saved Sound. The second loaded the instrument without its state and kept the old state
+    in a file ending ".discarded.plist" (section 4).
+
+**The fixes from the review of stage A (2026-12-26), not yet run on a Mac.** They are following the Mac's default output, the format given before
+the engine's, the processes of dropped loads, the pause of an engine left behind (`sbdev instrument NAME --unknown-process`), a new
+instrument's knobs waiting for its values, and quitting on SIGTERM. Only the parts without Mac-only code have tests.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
