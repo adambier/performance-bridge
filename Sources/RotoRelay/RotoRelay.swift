@@ -14,7 +14,7 @@ public enum RotoRelayKnobMode: Equatable, Sendable {
     /// MIX mode: the local owner has the device and the host's messages are dropped, unless the host
     /// has MIX mode too.
     case mix
-    /// PLUGIN mode: the host has the device.
+    /// PLUGIN mode: the host has the device, unless another owner has PLUGIN mode.
     case plugin
 }
 
@@ -28,6 +28,8 @@ public struct RotoRelayDecision: Equatable, Sendable, CustomStringConvertible {
         case host
         /// The relay itself: a replayed message, or an answer it gives in the device's place.
         case relay
+        /// The local owner of a mode, for its own log: the relay itself never decides about its messages.
+        case local
     }
 
     /// Where a message went.
@@ -38,6 +40,8 @@ public struct RotoRelayDecision: Equatable, Sendable, CustomStringConvertible {
         case toDevice = "device"
         /// Left for the local owner of MIX mode.
         case forLocal = "local"
+        /// Left for the local owner of PLUGIN mode, where the host doesn't have it.
+        case forLocalPlugin = "local plugin"
         /// Sent nowhere.
         case dropped
     }
@@ -60,7 +64,7 @@ public struct RotoRelayDecision: Equatable, Sendable, CustomStringConvertible {
     }
 
     /// The direction as a log prints it: "device → host", "host → device", "device → local",
-    /// "relay → device", "relay → host", "dropped host", or "dropped device".
+    /// "device → local plugin", "relay → device", "relay → host", "dropped host", or "dropped device".
     public var direction: String {
         route == .dropped ? "dropped \(source.rawValue)" : "\(source.rawValue) → \(route.rawValue)"
     }
@@ -91,6 +95,8 @@ public struct RotoRelayOutput: Equatable, Sendable {
     public var toDevice: [[UInt8]] { decisions.filter { $0.route == .toDevice }.map(\.bytes) }
     /// The complete messages from the device left for the local owner, in order.
     public var forLocal: [[UInt8]] { decisions.filter { $0.route == .forLocal }.map(\.bytes) }
+    /// The complete messages from the device left for the local owner of PLUGIN mode, in order.
+    public var forLocalPlugin: [[UInt8]] { decisions.filter { $0.route == .forLocalPlugin }.map(\.bytes) }
     /// The complete messages sent nowhere, in order.
     public var dropped: [[UInt8]] { decisions.filter { $0.route == .dropped }.map(\.bytes) }
 }
@@ -106,7 +112,11 @@ public struct RotoRelayOutput: Equatable, Sendable {
 /// The device's mode is unknown until the device sends one of the messages that tell it, so the
 /// relay starts in MIX mode (or `initialMode`), where the host's messages are dropped.
 ///
-/// The local owner of MIX mode never sees SET PLUGIN MODE (`0B 01`), which goes to the host. So it has
+/// MIX mode, PLUGIN mode, and the transport switches each have an owner of their own. The host always has the
+/// transport switches. It has PLUGIN mode unless `setHostHasPluginMode(false)`, and MIX mode only after
+/// `setHostHasMixMode(true)`.
+///
+/// The local owner of MIX mode never sees SET PLUGIN MODE (`0B 01`), which goes to PLUGIN mode's owner. So it has
 /// to be told to hold its output while the host has the device (`RotoDriver.handToHost()` in the app)
 /// and draw its page again on SET MIX ALL TRACKS MODE (`0C 01`).
 public struct RotoRelay: Sendable {
@@ -131,10 +141,17 @@ public struct RotoRelay: Sendable {
     /// alone, apart from the handshake, which stays with the local owner. Off by default. Change it
     /// with `setHostHasMixMode(_:)`, which returns the messages the change calls for.
     public private(set) var hostHasMixMode = false
-    /// Whether the host has the device now: in PLUGIN mode, or in either mode if it has MIX mode too.
-    public var hostHasDevice: Bool { knobMode == .plugin || hostHasMixMode }
+    /// Whether the host has PLUGIN mode; on by default. Change it with `setHostHasPluginMode(_:)`.
+    public private(set) var hostHasPluginMode = true
+    /// Whether the host has the device's knobs, switches, and screens now: it has the mode the device is in.
+    public var hostHasDevice: Bool { knobMode == .plugin ? hostHasPluginMode : hostHasMixMode }
+    /// Whether the local owner uses the device's track sets (both arrow buttons) to choose who has MIX mode. SET ALL
+    /// TRACKS MODE then never goes to the host, and the host is always told of the audio tracks, since the second set
+    /// would have it show its return and master tracks. Off by default.
+    public var trackSetsAreLocal = false
     /// The device's last SET MIX ALL TRACKS MODE or SET MIX TRACK MODE, complete, or SET MIX ALL
-    /// TRACKS MODE with every byte 0 (audio tracks, level, mute, send 0) if it has sent neither.
+    /// TRACKS MODE with every byte 0 (audio tracks, level, mute, send 0) if it has sent neither. Its track set
+    /// follows SET ALL TRACKS MODE.
     public private(set) var lastMixMode: [UInt8] = [0xF0, 0x00, 0x22, 0x03, 0x02, 0x0C, 0x01, 0x00, 0x00, 0x00, 0x00, 0xF7]
 
     private var deviceParser = RotoMIDIParser()
@@ -147,14 +164,60 @@ public struct RotoRelay: Sendable {
     }
 
     /// Gives MIX mode to the host, or takes it back. In MIX mode the new owner has to be told the
-    /// mode to draw its page, so the output holds the device's last mode message, for the host or
-    /// left for the local owner; in PLUGIN mode, or with no change, it is empty.
+    /// mode to draw its page, so the output holds the device's last mode message, for the host
+    /// (`mixModeForHost`) or left for the local owner; in PLUGIN mode, or with no change, it is empty.
     public mutating func setHostHasMixMode(_ on: Bool) -> RotoRelayOutput {
         guard on != hostHasMixMode else { return RotoRelayOutput() }
         hostHasMixMode = on
         guard knobMode == .mix else { return RotoRelayOutput() }
-        return RotoRelayOutput(decisions: [RotoRelayDecision(source: .relay, route: on ? .toHost : .forLocal, bytes: lastMixMode,
+        guard !on else { return mixModeForHost }
+        return RotoRelayOutput(decisions: [RotoRelayDecision(source: .relay, route: .forLocal, bytes: lastMixMode,
                                                              rule: "the device's mode, for MIX mode's new owner")])
+    }
+
+    /// What a host that has MIX mode has to be sent, and the device on its behalf, for the host to draw its page
+    /// from the start: the device's last MIX mode message, and REQUEST TRANSPORT STATUS if the transport switches
+    /// are active, since the first ends them for the extension; and, for the device, the host's number of sends,
+    /// which another owner's has replaced and the extension sends only when it changes (a reading of its code).
+    /// Empty for a host without MIX mode or in PLUGIN mode.
+    public var mixModeForHost: RotoRelayOutput {
+        guard hostHasMixMode, knobMode == .mix else { return RotoRelayOutput() }
+        var output = RotoRelayOutput(decisions: sentToHostOnDAWStarted.map {
+            RotoRelayDecision(source: .relay, route: .toHost, bytes: $0, rule: "the device's mode, for MIX mode's owner")
+        })
+        output.decisions += sendCountForDevice
+        return output
+    }
+
+    private var sendCountForDevice: [RotoRelayDecision] {
+        remembered.sendCount.map {
+            [RotoRelayDecision(source: .relay, route: .toDevice, bytes: $0, rule: "the host's number of sends, replayed for MIX mode")]
+        } ?? []
+    }
+
+    /// Gives PLUGIN mode to the host, or to another local owner. In PLUGIN mode the output holds SET PLUGIN MODE for the
+    /// new owner, and for the host also what it is sent when the device enters PLUGIN mode; in MIX mode, or with
+    /// no change, it is empty. The owner before is told nothing, as a host never is when the device leaves
+    /// PLUGIN mode.
+    public mutating func setHostHasPluginMode(_ on: Bool) -> RotoRelayOutput {
+        guard on != hostHasPluginMode else { return RotoRelayOutput() }
+        hostHasPluginMode = on
+        guard knobMode == .plugin else { return RotoRelayOutput() }
+        let rule = "SET PLUGIN MODE, for PLUGIN mode's new owner"
+        guard on else {
+            return RotoRelayOutput(decisions: [RotoRelayDecision(source: .relay, route: .forLocalPlugin, bytes: Self.setPluginModeForHost, rule: rule)])
+        }
+        var output = RotoRelayOutput(decisions: sentToHostOnDAWStarted.map { RotoRelayDecision(source: .relay, route: .toHost, bytes: $0, rule: rule) })
+        appendReplay(to: &output)
+        return output
+    }
+
+    /// The host's track page and sends for the device, over what the local owner of MIX mode drew.
+    private func appendReplay(to output: inout RotoRelayOutput) {
+        guard !hostHasMixMode else { return }
+        output.decisions += replayOnEnteringPluginMode.map {
+            RotoRelayDecision(source: .relay, route: .toDevice, bytes: $0, rule: "replayed on entering PLUGIN mode")
+        }
     }
 
     /// Takes the device to have started again: its mode is unknown until it says, so MIX mode is
@@ -311,9 +374,9 @@ public struct RotoRelay: Sendable {
         }
     }
 
-    /// Whether a SysEx message from the device goes to the host in MIX mode: only REQUEST
-    /// TRANSPORT STATUS (`0A 0A`).
-    static func passesToHostInMixMode(_ group: UInt8, _ command: UInt8) -> Bool {
+    /// Whether a SysEx message from the device goes to a host without the mode the device is in: only
+    /// REQUEST TRANSPORT STATUS (`0A 0A`).
+    static func passesToHostInAnyMode(_ group: UInt8, _ command: UInt8) -> Bool {
         group == 0x0A && command == 0x0A
     }
 
@@ -352,27 +415,31 @@ public struct RotoRelay: Sendable {
             transportSwitchesActive = false
         }
         if group == 0x0A, command == 0x0A { transportSwitchesActive = true }
+        // Kept with the last mode, so that an owner told that mode later is told the set the device shows.
+        if group == 0x0C, command == 0x05, bytes.count > 7, Self.isAllTracksMode(lastMixMode) { lastMixMode[7] = bytes[7] }
 
         if let mode = Self.knobMode(setBy: group, command) {
             let entering = mode == .plugin && knobMode != .plugin
             knobMode = mode
             transportSwitchesActive = false
             if mode == .plugin {
-                decide(.toHost, entering ? "SET PLUGIN MODE: now in PLUGIN mode" : "SET PLUGIN MODE: still in PLUGIN mode")
-                if entering, !hostHasMixMode {
-                    for replay in replayOnEnteringPluginMode {
-                        output.decisions.append(RotoRelayDecision(source: .relay, route: .toDevice, bytes: replay,
-                                                                  rule: "replayed on entering PLUGIN mode"))
-                    }
-                }
+                let rule = entering ? "SET PLUGIN MODE: now in PLUGIN mode" : "SET PLUGIN MODE: still in PLUGIN mode"
+                decide(hostHasPluginMode ? .toHost : .forLocalPlugin, rule)
+                if entering, hostHasPluginMode { appendReplay(to: &output) }
             } else {
                 lastMixMode = bytes
                 if hostHasMixMode {
-                    decide(.toHost, "now in MIX mode, which the host has")
+                    output.decisions.append(RotoRelayDecision(source: .device, route: .toHost, bytes: lastMixModeForHost,
+                                                              rule: "now in MIX mode, which the host has"))
+                    output.decisions += sendCountForDevice
                 } else {
                     decide(.forLocal, "now in MIX mode; never passed to the host")
                 }
             }
+            return
+        }
+        if trackSetsAreLocal, group == 0x0C, command == 0x05 {
+            decide(.forLocal, "both arrow buttons, which the local owner uses")
             return
         }
         if hostHasMixMode, knobMode == .mix, !Self.isHandshake(group, command) {
@@ -385,13 +452,15 @@ public struct RotoRelay: Sendable {
         }
         switch knobMode {
         case .plugin:
-            if Self.passesToHostInPluginMode(group, command) {
-                decide(.toHost, "PLUGIN mode")
+            if Self.passesToHostInAnyMode(group, command) {
+                decide(.toHost, "REQUEST TRANSPORT STATUS: transport switches active")
+            } else if Self.passesToHostInPluginMode(group, command) {
+                decide(hostHasPluginMode ? .toHost : .forLocalPlugin, "PLUGIN mode")
             } else {
                 decide(.forLocal, "PLUGIN mode, not a message for the host")
             }
         case .mix:
-            if Self.passesToHostInMixMode(group, command) {
+            if Self.passesToHostInAnyMode(group, command) {
                 decide(.toHost, "REQUEST TRANSPORT STATUS: transport switches active")
             } else {
                 decide(.forLocal, "MIX mode")
@@ -402,8 +471,11 @@ public struct RotoRelay: Sendable {
     private func routeDeviceCC(_ bytes: [UInt8], channel: UInt8, controller: UInt8) -> RotoRelayDecision {
         switch knobMode {
         case .plugin:
+            if !hostHasPluginMode, transportSwitchesActive, Self.isDeviceTransportCC(channel: channel, controller: controller) {
+                return RotoRelayDecision(source: .device, route: .toHost, bytes: bytes, rule: "PLUGIN mode, transport switches active")
+            }
             if Self.isPluginModeDeviceCC(channel: channel, controller: controller) {
-                return RotoRelayDecision(source: .device, route: .toHost, bytes: bytes, rule: "PLUGIN mode")
+                return RotoRelayDecision(source: .device, route: hostHasPluginMode ? .toHost : .forLocalPlugin, bytes: bytes, rule: "PLUGIN mode")
             }
             return RotoRelayDecision(source: .device, route: .forLocal, bytes: bytes, rule: "PLUGIN mode, not a control for the host")
         case .mix:
@@ -430,9 +502,9 @@ public struct RotoRelay: Sendable {
         group == 0x0A && (command == 0x01 || command == 0x03 || command == 0x0D)
     }
 
-    /// Whether a SysEx message from the host goes to the device in MIX mode while the transport
+    /// Whether a SysEx message goes to the device from a host without the device's mode while the transport
     /// switches are active: only TRANSPORT STATUS (`0A 0B`).
-    static func passesToDeviceWithTransportInMixMode(_ group: UInt8, _ command: UInt8) -> Bool {
+    static func passesToDeviceWithTransport(_ group: UInt8, _ command: UInt8) -> Bool {
         group == 0x0A && command == 0x0B
     }
 
@@ -444,9 +516,9 @@ public struct RotoRelay: Sendable {
     static let requestTransportStatusForHost: [UInt8] = [0xF0, 0x00, 0x22, 0x03, 0x02, 0x0A, 0x0A, 0xF7]
 
     /// What the relay itself sends the host on DAW STARTED, so that an extension the host has
-    /// loaded again in the middle of a session comes up: SET PLUGIN MODE if the device is in
-    /// PLUGIN mode, or the device's last MIX mode message if the host has MIX mode; then REQUEST
-    /// TRANSPORT STATUS if the transport switches are active; nothing in MIX mode otherwise.
+    /// loaded again in the middle of a session comes up: if the host has the mode the device is in, SET PLUGIN
+    /// MODE or the device's last MIX mode message; then REQUEST TRANSPORT STATUS if the transport switches are
+    /// active; otherwise nothing.
     ///
     /// The reason is from the extension's code: a new instance drops every SysEx message until
     /// it receives SET PLUGIN MODE, SET MIX ALL TRACKS MODE, or REQUEST TRANSPORT STATUS. Seen
@@ -455,13 +527,20 @@ public struct RotoRelay: Sendable {
     /// inference that the extension then asks for nothing more).
     var sentToHostOnDAWStarted: [[UInt8]] {
         var messages: [[UInt8]] = []
-        if knobMode == .plugin {
-            messages.append(Self.setPluginModeForHost)
-        } else if hostHasMixMode {
-            messages.append(lastMixMode)
-        }
+        if hostHasDevice { messages.append(knobMode == .plugin ? Self.setPluginModeForHost : lastMixModeForHost) }
         if transportSwitchesActive { messages.append(Self.requestTransportStatusForHost) }
         return messages
+    }
+
+    /// Whether a message is SET MIX ALL TRACKS MODE (`0C 01`), whose first data byte is the track set.
+    private static func isAllTracksMode(_ bytes: [UInt8]) -> Bool { bytes.count > 8 && bytes[5] == 0x0C && bytes[6] == 0x01 }
+
+    /// `lastMixMode` as the host is told it: of the audio tracks where `trackSetsAreLocal`.
+    private var lastMixModeForHost: [UInt8] {
+        guard trackSetsAreLocal, Self.isAllTracksMode(lastMixMode) else { return lastMixMode }
+        var bytes = lastMixMode
+        bytes[7] = 0
+        return bytes
     }
 
     /// Takes bytes from the host and returns what to do with the messages they complete.
@@ -473,13 +552,21 @@ public struct RotoRelay: Sendable {
                 routeHostSysEx(sysEx, into: &output)
             case .controlChange(let channel, let controller, let value):
                 let cc: [UInt8] = [0xB0 | (channel & 0x0F), controller, value]
-                output.decisions.append(routeHostChannelMessage(
-                    cc, isTransportLight: Self.isHostTransportCC(channel: channel, controller: controller)))
+                output.decisions.append(channel == RotoCC.channel
+                    ? routeHostCC(cc, isTransportLight: Self.isHostTransportCC(channel: channel, controller: controller)) : Self.notForTheDevice(cc))
             case .other(let other):
-                output.decisions.append(routeHostChannelMessage(other, isTransportLight: false))
+                output.decisions.append(Self.notForTheDevice(other))
             }
         }
         return output
+    }
+
+    /// The Roto-Control's protocol from a host is its own SysEx and control changes on channel 16
+    /// (docs/ROTO-CONTROL.md, section 5), and the Bitwig extension sends nothing else (a reading of its code). Anything
+    /// else on the port is another program's, which may send to every port there is: Mackie Control messages have
+    /// been observed to arrive.
+    private static func notForTheDevice(_ bytes: [UInt8]) -> RotoRelayDecision {
+        RotoRelayDecision(source: .host, route: .dropped, bytes: bytes, rule: "not a message for a Roto-Control")
     }
 
     private mutating func routeHostSysEx(_ bytes: [UInt8], into output: inout RotoRelayOutput) {
@@ -487,9 +574,7 @@ public struct RotoRelay: Sendable {
             output.decisions.append(RotoRelayDecision(source: .host, route: route, bytes: bytes, rule: rule))
         }
         guard let (group, command, _) = RotoSysEx.unframe(bytes) else {
-            // SysEx that is not the Roto-Control's follows the mode, like everything else.
-            decide(hostHasDevice ? .toDevice : .dropped,
-                   knobMode == .plugin ? "PLUGIN mode" : hostHasMixMode ? "MIX mode, which the host has" : "MIX mode")
+            output.decisions.append(Self.notForTheDevice(bytes))
             return
         }
         if Self.isSwallowedFromHost(group, command) {
@@ -511,32 +596,28 @@ public struct RotoRelay: Sendable {
             return
         }
         remember(bytes, group: group, command: command)
-        switch knobMode {
-        case .plugin:
-            decide(.toDevice, "PLUGIN mode")
-        case .mix:
-            if hostHasMixMode {
-                decide(.toDevice, "MIX mode, which the host has")
-            } else if transportSwitchesActive, Self.passesToDeviceWithTransportInMixMode(group, command) {
-                decide(.toDevice, "MIX mode, transport switches active")
-            } else {
-                decide(.dropped, "MIX mode")
-            }
+        if hostHasDevice {
+            decide(.toDevice, modeRule)
+        } else if transportSwitchesActive, Self.passesToDeviceWithTransport(group, command) {
+            decide(.toDevice, modeRule + ", transport switches active")
+        } else {
+            decide(.dropped, modeRule)
         }
     }
 
-    private func routeHostChannelMessage(_ bytes: [UInt8], isTransportLight: Bool) -> RotoRelayDecision {
+    private func routeHostCC(_ bytes: [UInt8], isTransportLight: Bool) -> RotoRelayDecision {
+        if hostHasDevice { return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: modeRule) }
+        if transportSwitchesActive, isTransportLight {
+            return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: modeRule + ", transport switches active")
+        }
+        return RotoRelayDecision(source: .host, route: .dropped, bytes: bytes, rule: modeRule)
+    }
+
+    /// The device's mode and whether the host has it, for a log.
+    private var modeRule: String {
         switch knobMode {
-        case .plugin:
-            return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: "PLUGIN mode")
-        case .mix:
-            if hostHasMixMode {
-                return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: "MIX mode, which the host has")
-            }
-            if transportSwitchesActive, isTransportLight {
-                return RotoRelayDecision(source: .host, route: .toDevice, bytes: bytes, rule: "MIX mode, transport switches active")
-            }
-            return RotoRelayDecision(source: .host, route: .dropped, bytes: bytes, rule: "MIX mode")
+        case .plugin: return hostHasPluginMode ? "PLUGIN mode" : "PLUGIN mode, which the host doesn't have"
+        case .mix: return hostHasMixMode ? "MIX mode, which the host has" : "MIX mode"
         }
     }
 }

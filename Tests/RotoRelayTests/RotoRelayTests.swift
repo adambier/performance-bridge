@@ -144,12 +144,28 @@ final class RotoRelayTests: XCTestCase {
             sx(0x0A, 0x18, 0x00, 0x00, 0x41, 0x00),       // SHOW CONTROL VALUE
             [0xBF, 12, 0x40], [0xBF, 44, 0x00],           // knob 1's position
             [0xBF, 20, 0x7F],                             // switch 1's light
-            [0xB0, 7, 100],                               // another channel
-            [0x90, 60, 100],                              // not a control change
-            [0xF0, 0x00, 0x20, 0x29, 0x01, 0xF7],         // another maker's SysEx
         ]
         for message in messages {
             XCTAssertEqual(relay.fromHost(message).toDevice, [message])
+        }
+    }
+
+    /// Other programs may send to every port there is, a Mackie Control host for one.
+    func testOnlyTheRotoControlsOwnMessagesReachTheDevice() {
+        var withMix = RotoRelay()
+        _ = withMix.setHostHasMixMode(true)
+        for var relay in [RotoRelay(), relayInPluginMode(), withMix] {
+            for message: [UInt8] in [
+                [0xB0, 7, 100],                               // another channel
+                [0x90, 60, 100], [0xE0, 0, 64],
+                [0xF0, 0x00, 0x20, 0x29, 0x01, 0xF7],         // another maker's SysEx
+                [0xF0, 0x00, 0x00, 0x66, 0x14, 0x00, 0xF7],   // Mackie Control
+            ] {
+                let output = relay.fromHost(message)
+                XCTAssertEqual(output.toDevice, [])
+                XCTAssertEqual(output.dropped, [message])
+            }
+            XCTAssertEqual(relay.fromHost([0xF8, 0xFE]).toDevice, [], "clock and active sensing")
         }
     }
 
@@ -454,6 +470,58 @@ final class RotoRelayTests: XCTestCase {
         XCTAssertEqual(relay.fromDevice(setPluginMode).decisions.count, 1, "nothing to replay: no other page has been drawn")
         XCTAssertTrue(relay.setHostHasMixMode(false).decisions.isEmpty, "PLUGIN mode is the host's either way")
         XCTAssertEqual(relay.fromDevice(setMixAllTracks).forLocal, [setMixAllTracks])
+    }
+
+    /// The extension sends its number of sends only when it changes, and another owner's has replaced it.
+    func testAHostWithMixModeHasItsNumberOfSendsReplayed() {
+        var relay = RotoRelay()
+        let sends = sx(0x0C, 0x03, 0x02)
+        _ = relay.fromHost(sends)
+        XCTAssertEqual(relay.setHostHasMixMode(true).toDevice, [sends])
+        _ = relay.fromDevice(setPluginMode)
+        let back = relay.fromDevice(setMixAllTracks)
+        XCTAssertEqual(back.toHost, [setMixAllTracks])
+        XCTAssertEqual(back.toDevice, [sends])
+    }
+
+    func testMixModeForANewHostKeepsTheTransportSwitches() {
+        var relay = RotoRelay()
+        _ = relay.fromDevice(requestTransport)
+        XCTAssertEqual(relay.setHostHasMixMode(true).toHost, [setMixAllTracks, requestTransport])
+    }
+
+    // MARK: Another owner of PLUGIN mode
+
+    func testPluginModeCanBeAnotherOwners() {
+        var relay = RotoRelay()
+        XCTAssertTrue(relay.setHostHasPluginMode(false).decisions.isEmpty, "nothing in MIX mode")
+        let count = sx(0x0A, 0x04, 0x00, 0x02)
+        _ = relay.fromHost(count)
+        let entered = relay.fromDevice(setPluginMode)
+        XCTAssertEqual(entered.forLocalPlugin, [setPluginMode])
+        XCTAssertEqual(entered.toDevice, [], "the host's track page stays off")
+        for message: [UInt8] in [[0xBF, 12, 0x40], [0xBF, 28, 0x7F], sx(0x0B, 0x07, 0x01)] {
+            XCTAssertEqual(relay.fromDevice(message).forLocalPlugin, [message])
+            XCTAssertEqual(relay.fromHost(message).toDevice, [])
+        }
+        XCTAssertEqual(relay.fromHost(sx(0x0A, 0x01)).toHost, [], "a host that starts isn't told of a mode it doesn't have")
+        XCTAssertEqual(relay.fromDevice(requestTransport).toHost, [requestTransport])
+        XCTAssertEqual(relay.fromDevice([0xBF, 28, 0x7F]).toHost, [[0xBF, 28, 0x7F]])
+        XCTAssertEqual(relay.fromHost([0xBF, 28, 0x7F]).toDevice, [[0xBF, 28, 0x7F]])
+        XCTAssertEqual(relay.fromDevice([0xBF, 12, 0x40]).forLocalPlugin, [[0xBF, 12, 0x40]])
+        let given = relay.setHostHasPluginMode(true)
+        XCTAssertEqual(given.toHost, [setPluginMode, requestTransport])
+        XCTAssertEqual(given.toDevice, [count])
+        XCTAssertEqual(relay.setHostHasPluginMode(false).forLocalPlugin, [setPluginMode])
+    }
+
+    func testTheDevicesTrackSetIsKeptWithItsLastMode() {
+        var relay = RotoRelay()
+        _ = relay.fromDevice(sx(0x0C, 0x05, 0x01))
+        XCTAssertEqual(relay.setHostHasMixMode(true).toHost, [sx(0x0C, 0x01, 0x01, 0, 0, 0)])
+        relay.trackSetsAreLocal = true
+        XCTAssertEqual(relay.mixModeForHost.toHost, [setMixAllTracks])
+        XCTAssertEqual(relay.fromDevice(sx(0x0C, 0x05, 0x00)).forLocal, [sx(0x0C, 0x05, 0x00)])
     }
 
     func testTakingMixModeBackLeavesTheModeForTheLocalOwner() {

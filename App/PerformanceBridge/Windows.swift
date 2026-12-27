@@ -208,6 +208,9 @@ struct SettingsWindowView: View {
         .onChange(of: model.status.sendTargets.isEmpty) { _ in
             DispatchQueue.main.async { Windows.fitToContent("settings") }
         }
+        .onChange(of: model.connectsDAW) { _ in
+            DispatchQueue.main.async { Windows.fitToContent("settings") }
+        }
         // The login item's notes come and go too.
         .onChange(of: model.loginItem) { _ in
             DispatchQueue.main.async { Windows.fitToContent("settings") }
@@ -278,6 +281,13 @@ struct SettingsView: View {
             if let chosen = edited.controller.launchControl {
                 GroupBox {
                     LaunchControlSendRowsView(model: model, chosen: chosen)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if edited.controller == .roto {
+                GroupBox {
+                    DAWSettingsView(model: model)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -418,6 +428,70 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// The Roto-Control's connection to a DAW, in a box of its own while the Roto-Control is chosen: whether there is one,
+/// and whether the DAW or TotalMix FX has MIX mode. Each takes effect at once; MIX mode also follows the device's arrow
+/// buttons. The transport switches have no setting, since only a DAW has a transport.
+struct DAWSettingsView: View {
+    @ObservedObject var model: BridgeModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("DAW")
+                .font(.headline)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    label("Connection")
+                    Toggle("Connect the Roto-Control to a DAW", isOn: Binding(
+                        get: { model.connectsDAW }, set: { model.setConnectsDAW($0) }))
+                        .frame(minHeight: E16SettingsView.rowHeight)
+                        .disabled(model.dawFromCommandLine)
+                }
+                if model.connectsDAW {
+                    GridRow {
+                        label("Status")
+                        Text(state)
+                            .foregroundStyle(.secondary)
+                    }
+                    GridRow {
+                        label("MIX mode")
+                        Picker("MIX mode", selection: Binding(
+                            get: { model.daw.hasMixer }, set: { model.setDAWHasMixer($0) })) {
+                            Text("TotalMix FX").tag(false)
+                            Text("DAW").tag(true)
+                        }
+                        .labelsHidden()
+                        .frame(width: 200, alignment: .leading)
+                    }
+                    GridRow {
+                        label("Both arrows")
+                        Toggle("Press ← and → together to switch MIX mode", isOn: Binding(
+                            get: { model.daw.arrowsChooseMixer }, set: { model.setArrowsChooseMixer($0) }))
+                            .frame(minHeight: E16SettingsView.rowHeight)
+                    }
+                }
+            }
+            if model.connectsDAW {
+                Text("In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Whether a DAW has been heard: a MIDI port can't tell who listens to it.
+    private var state: String {
+        if model.status.rotoHostAnswering { return "Connected" }
+        if model.status.rotoEnabled, !model.status.rotoHostPortOpen { return "The MIDI port couldn’t be opened" }
+        return "No DAW found"
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .frame(width: 110, alignment: .trailing)
     }
 }
 

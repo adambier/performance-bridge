@@ -94,13 +94,13 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 ```
 
 Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
-tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instrument.
+tab, no menu item, no instrument, and no virtual MIDI port unless the DAW connection is turned on in the Connections tab (or with `--daw`).
 
 With it on, the menu has Show, Choose Instrument, and Activate or Deactivate Instrument, and Settings has
 an Instruments tab. Every setting there takes effect at once:
 
 - **Who has PLUGIN mode** isn't a setting. The app's instrument has it while it is active. With none active, a program on the virtual
-  port "Performance Bridge" can have it, as with `--daw`. An instrument that quits by itself, stops responding, or doesn't load keeps it, so
+  port "Performance Bridge" can have it, if the DAW connection is on in the Connections tab (it is by default with this feature on). That program has the transport switches in either case. An instrument that quits by itself, stops responding, or doesn't load keeps it, so
   that a fault while playing doesn't hand the knobs to that program. So does one that waits because the app quit while loading it, until it is deactivated in Settings. A checkbox, Host Instruments, decided it until 2026-12-26 (Adam:
   one switch instead of two). One that was off then is a deactivated instrument now.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
@@ -165,17 +165,17 @@ an Instruments tab. Every setting there takes effect at once:
 | `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
 | `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
 | `InstrumentNames`, `InstrumentSetup` | Names from a state; the saved setup, its file, and when to save (pure) |
-| `RotoSession` (in `BridgeEngine`) | Which of the two owners has PLUGIN mode |
+| `RotoSession` (in `BridgeEngine`) | Which owner has MIX mode, PLUGIN mode, and the transport switches |
 | `InstrumentController` (in the app) | Connects the player, the file, and the engine |
 
 The pure parts are tested on every platform. The rest is a placeholder outside macOS.
 
-**PLUGIN mode's two owners.** The app's instrument sits behind a `RotoRelay` of its own, so the rules
-that decide what a program on the port may send to the device decide it for the instrument too.
-`RotoSession` tells its page of every change of mode directly. What a program on the port is sent is
-unchanged from before there was an instrument: 3,000 random sessions gave the same bytes with this code and with the code
-before it (2026-12-24). It has not been run with Bitwig Studio since `docs/ROTO-CONTROL.md`, test 21. After a change of owner, the
-new one is told of the mode the device is in, as if the device had said it again.
+**PLUGIN mode's two owners.** One `RotoRelay` routes the device's messages, and is told whether the program on the port
+has PLUGIN mode. If it doesn't, PLUGIN mode's messages go to the instrument's page, and the program still has the transport
+switches and, if the user gave it that, MIX mode. (Until 2026-12-26 the instrument had a relay of its own and the program
+had nothing while an instrument was active.) `RotoSession` tells the page of every change of mode directly. This has not been run with
+Bitwig Studio since `docs/ROTO-CONTROL.md`, test 21. After a change of owner, the new one is told of the mode the device
+is in, as if the device had said it again.
 
 ## 3. What it relies on
 

@@ -250,11 +250,12 @@ before a performance.
 | Button | What it does |
 |---|---|
 | **←** / **→** | Show the previous or next eight channels. In the single-channel view (**FUNC**), the previous or next page of sends. |
-| **←** and **→** together | Switch to the Roto-Control's second track set ("MIX-RTN" on its screen). It shows the same channels, on the same page; press both again to go back. |
+| **←** and **→** together | Switch to the Roto-Control's second track set ("MIX-RTN" on its screen). It shows the same channels, on the same page; press both again to go back. With a DAW connected (Settings… → Connections) and **Both arrows** checked, they switch MIX mode instead: "MIX-TRACKS" is TotalMix FX and "MIX-RTN" is the DAW's tracks. If the DAW doesn't answer, MIX mode stays with TotalMix FX. |
 | **SEL** (hold) | Choose the knob mode with the switch under VOLUME, PAN, or the send (labeled "FX"; pressing it again has been observed to step through the sends), and the switch mode with the switch under MUTE or SOLO (ARM does nothing). The modes are kept when the Roto-Control is switched off. |
 | **FUNC** | All of one channel's controls: the channel whose knob was last touched (the first channel until one is), with knob 1 level, knob 2 pan, and knobs 3–8 its first six sends; **←** and **→** page through eight more sends at a time. The switches do nothing in this view. Press **FUNC** again to go back to eight channels. |
-| **MODE** | The Roto-Control's own mode menu. Performance Bridge works in its MIX mode; press **MODE**, then MIX, to return to it. PLUGIN mode shows no plugins in this release, and MIDI mode is not used. |
-| **LEARN**, the tape button, the (+) button, and the transport switches | Nothing in this release. Learn belongs to PLUGIN mode; the tape button switches the eight switches to transport controls, kept for a later connection to a DAW (press it again to get mute or PFL back); the (+) button is track grouping, which TotalMix FX has no use for (it blinks green until pressed again). |
+| **MODE** | The Roto-Control's own mode menu. Performance Bridge works in its MIX mode; press **MODE**, then MIX, to return to it. PLUGIN mode belongs to the DAW, if one is connected (Settings… → Connections), and otherwise shows no plugins. MIDI mode is not used. |
+| The tape button | Switches the eight switches to transport controls, which work the DAW's transport if one is connected and otherwise do nothing. The knobs do nothing meanwhile. Press it again to get mute or PFL back. |
+| **LEARN** and the (+) button | Nothing with TotalMix FX. Learn belongs to PLUGIN mode. The (+) button is track grouping, which TotalMix FX has no use for (it blinks green until pressed again). |
 
 - A mute that is on flashes while TotalMix FX's Mute Master is off.
 - The knob and switch modes, and the track set, are the Roto-Control's own and are kept between sessions;

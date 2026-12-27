@@ -2,7 +2,7 @@
 
 This is a plan, not a record. It sets out how Performance Bridge could use the Roto-Control's
 PLUGIN mode, what is known, and the tests that decide each part. The Bitwig Studio relay (section
-3) is in the app behind a command-line option ("In the app", below); nothing else here is. What
+3) is in the app, with settings of its own ("In the app", below); nothing else here is. What
 else exists is for the tests: the probe (`sbdev vport`), the `ArturiaControl` library, and three
 prototypes (`sbdev roto`'s macro commands, `sbdev relay`, and `sbdev arturia`), each first run on
 Adam's Roto-Control on 2026-11-14 (section 7) and since then in the tests named below.
@@ -61,7 +61,7 @@ the only DAW it has been run with. The app's engine then routes by the device's 
 `RotoRelay`):
 
 - **MIX mode** is the app's own page, on TotalMix FX. With `--mix-to-daw` it goes to the DAW
-  instead (section 2's one owner, for use without TotalMix FX), and nothing changes that by itself.
+  instead (section 2's one owner, for use without TotalMix FX), and only the user changes that.
 - **PLUGIN mode and the transport switches** go to the port. A virtual port can't tell whether
   anyone listens, so if nothing has been heard on it, the app also answers as it does without the
   port (no plugins). If a program that has been heard doesn't answer within 1 second (a
@@ -72,8 +72,27 @@ the only DAW it has been run with. The app's engine then routes by the device's 
 Later that day the app got a second owner for PLUGIN mode, an instrument it hosts itself, and a
 setting that chooses between the two (`docs/INSTRUMENT-HOST.md`).
 
-`--log-relay` prints the SysEx messages that pass. Settings, a setup page, and the names in
-section 10, item 10, are not in the app.
+`--log-relay` prints the SysEx messages that pass. A setup page and the names in section 10,
+item 10, are not in the app.
+
+**In Settings** (2026-12-26; tested only against simulated messages, not with the Roto-Control or
+a DAW). The Connections tab has a DAW box while the Roto-Control is chosen. It publishes the port and
+holds two choices. The options above still work, whatever Settings says.
+
+- **Each part of the device has an owner of its own:** MIX mode is TotalMix FX's or the DAW's, by a setting.
+  PLUGIN mode is the app's instrument's while one is active and otherwise the DAW's. The transport switches are always
+  the DAW's, also while the app's instrument has PLUGIN mode, and have no setting, since nothing else
+  here has a transport.
+- **Both arrow buttons** switch MIX mode, by a setting that is on by default. The firmware
+  changes its track set by itself on that press and names it on the screen (`docs/ROTO-CONTROL.md`, test 10), so
+  "MIX-TRACKS" is TotalMix FX and "MIX-RTN" the DAW. Only a press counts, not the set the device starts
+  with. A choice made in Settings can't change the name on the screen. The cost: Melbourne
+  Instruments' extension uses the same press for the DAW's return and master tracks, which can't be reached
+  while the setting is on. The DAW is told of its audio tracks each time.
+- **A press doesn't strand the mixer.** If no DAW has been heard, or the one heard doesn't answer within
+  1 second, MIX mode stays with or goes back to TotalMix FX. A choice made in Settings stands, with a DAW or without.
+- **Only the Roto-Control's own messages pass** from the port to the device: its SysEx, and control changes on
+  channel 16. Mackie Control messages from another program had reached the port and been passed on.
 
 ## 1. The aim
 
