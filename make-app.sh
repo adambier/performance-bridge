@@ -299,10 +299,21 @@ if [ "$NOTARIZE" -eq 1 ]; then
 fi
 
 # A copy already running would only be brought forward by `open`, so quit it: then `open` starts
-# the build just made (Adam, 2026-10-31).
+# the build just made (Adam, 2026-10-31). The app quits on SIGTERM as from its menu, without asking:
+# it saves the instrument's sound and gives the hardware controllers back. That can take a few seconds. A copy
+# that is stuck is ended after 10 s.
 if pgrep -x "$EXECUTABLE" >/dev/null 2>&1; then
     pkill -x "$EXECUTABLE" || true
-    echo "Quit the running copy of Performance Bridge."
+    for _ in $(seq 1 50); do
+        pgrep -x "$EXECUTABLE" >/dev/null 2>&1 || break
+        sleep 0.2
+    done
+    if pgrep -x "$EXECUTABLE" >/dev/null 2>&1; then
+        pkill -KILL -x "$EXECUTABLE" || true
+        echo "Ended the running copy of Performance Bridge, which didn't quit within 10 s. Its instrument's last changes may not be saved."
+    else
+        echo "Quit the running copy of Performance Bridge."
+    fi
 fi
 
 echo

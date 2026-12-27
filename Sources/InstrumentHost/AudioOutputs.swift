@@ -23,6 +23,20 @@ public struct AudioOutputDevice: Hashable, Sendable {
     public var pairs: [Int] { Array(stride(from: 1, to: max(channels, 2), by: 2)) }
 }
 
+/// Whether the audio is to be started again.
+enum AudioCheck {
+    /// Why it is, for the log, or `nil` while it plays where it should. `follows` is whether it plays to the Mac's
+    /// default output rather than to a device the user chose, and `standard` is that output now, `nil` if macOS
+    /// names none: then the audio stays where it is.
+    static func reasonToRestart(isRunning: Bool, rate: Double?, startedRate: Double,
+                                follows: Bool, device: UInt32, standard: UInt32?) -> String? {
+        if !isRunning { return "the audio isn’t running" }
+        if rate != startedRate { return "the output device’s sample rate changed, or it is gone" }
+        if follows, let standard, standard != device { return "the Mac’s default output changed" }
+        return nil
+    }
+}
+
 #if os(macOS)
 import CoreAudio
 
@@ -79,11 +93,16 @@ enum AudioHardware {
         devices().compactMap { id in describe(id).map { (id, $0) } }
     }
 
+    /// The Mac's default output, or `nil` if it has none.
+    static func standardOutput() -> AudioObjectID? {
+        let id = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
+        return id == 0 ? nil : id
+    }
+
     /// The device with a unique ID, or the Mac's default output for `nil`.
     static func output(uid: String?) -> (id: AudioObjectID, device: AudioOutputDevice)? {
         guard let uid else {
-            guard let id = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)),
-                  id != 0 else { return nil }
+            guard let id = standardOutput() else { return nil }
             return describe(id).map { (id, $0) }
         }
         return outputs().first { $0.device.uid == uid }

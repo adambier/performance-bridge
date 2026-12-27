@@ -36,6 +36,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     public var ownPortName: String?
     /// Whether to ask macOS for a separate process; false only for comparing (`sbdev instrument`).
     public var asksForSeparateProcess = true
+    /// Whether a stuck instrument's process may be ended; false only for checking what happens where it
+    /// isn't known (`sbdev instrument`).
+    public var endsStuckProcesses = true
     /// The volume, 1 or, for a silent check, 0.
     public var volume: Float = 1
 
@@ -69,6 +72,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var parameterObserver: AUParameterObserverToken?
     private var endObserver: NSObjectProtocol?
     private var watched: [pid_t: DispatchSourceProcess] = [:]
+    /// Which processes may be the instrument's, also from loads that were dropped.
+    private var processes = InstrumentProcesses()
     private var activity: NSObjectProtocol?
     private var timer: Timer?
     private var schedule = SaveSchedule()
@@ -184,14 +189,18 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     }
 
     private func instantiate(_ instrument: InstrumentID, _ code: AudioComponentDescription) {
-        let load = generation, before = PluginProcess.running()
-        AVAudioUnit.instantiate(with: code, options: asksForSeparateProcess ? .loadOutOfProcess : []) { [weak self] unit, error in
+        let load = generation
+        processes.began(load, running: PluginProcess.running())
+        let finished: @Sendable (AVAudioUnit?, (any Error)?) -> Void = { [weak self] unit, error in
             // Kept alive until the main thread has it.
             let result = LoadResult(unit: unit, problem: error.map(Self.reason))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, load == self.generation else { return }
-                    guard let unit = result.unit else {
+                    guard let self else { return }
+                    guard load == self.generation, let unit = result.unit else {
+                        // Its process may stay, and macOS may use it for the next instrument.
+                        self.processes.dropped(load, running: PluginProcess.running())
+                        guard load == self.generation else { return }
                         // Right after a stuck process was ended, macOS has been observed to refuse the next
                         // load (error -10875) and to accept one a few seconds later.
                         if let stuckEnded = self.stuckEnded, Self.now() - stuckEnded < Self.retrySeconds {
@@ -206,8 +215,22 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                         }
                         return self.fail("\(instrument.name) couldn’t be loaded" + (result.problem.map { ": \($0)" } ?? "."))
                     }
-                    self.loaded(unit, processesBefore: before)
+                    self.loaded(unit)
                 }
+            }
+        }
+        // In the app's own process (only for comparing) it is loaded where a host usually does.
+        guard asksForSeparateProcess else { return AVAudioUnit.instantiate(with: code, options: [], completionHandler: finished) }
+        // Away from the main thread, on a queue of its own: macOS may use the process of an instrument that was left as it
+        // is, and the call has been observed to wait until that process was ended.
+        DispatchQueue(label: "Performance Bridge instrument load", qos: .userInitiated).async {
+            AVAudioUnit.instantiate(with: code, options: .loadOutOfProcess, completionHandler: finished)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + LoadCheck.seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, load == self.generation, self.unit == nil,
+                      let reason = LoadCheck.problem(instrument.name, stuck: Self.abandoned.count + self.processes.unanswered(before: load)) else { return }
+                self.fail(reason)
             }
         }
     }
@@ -234,10 +257,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         status = next
     }
 
-    private func loaded(_ unit: AVAudioUnit, processesBefore: Set<pid_t>) {
+    private func loaded(_ unit: AVAudioUnit) {
         self.unit = unit
         let plugin = unit.auAudioUnit
-        watchProcess(processesBefore)
+        watchProcess()
         // Looked for before the state is restored: a restored preset has been observed to give the
         // macros names of its own (docs/INSTRUMENT-HOST.md).
         let parameters = plugin.parameterTree?.allParameters ?? []
@@ -351,7 +374,10 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         layout = KnobLayout(revision: layout.revision + 1)
         (controls, controlsByNumber, parameters, macroParameters) = ([], [:], [:], [])
         if abandonsUnit, let audio {
-            audio.silence()
+            log("audio left behind: " + audio.report)
+            audio.abandon { [weak self] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.log("the audio left behind has stopped") } }
+            }
             Self.abandonedAudio.append(audio)
             self.audio = nil
         } else {
@@ -372,7 +398,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         watched.values.forEach { $0.cancel() }
-        // The process IDs are kept, since macOS may use the same process for the next instrument.
+        // `processes` keeps their IDs, since macOS may use the same process for the next instrument.
         sizeObserver = nil
         // Kept through a load that fails, or that stops answering before its window is made, so that the next try opens the window too.
         if isLoaded, opensAt == nil {
@@ -400,14 +426,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
 
     // MARK: The instrument's process
 
-    private func watchProcess(_ before: Set<pid_t>) {
-        let now = PluginProcess.running()
-        let new = now.subtracting(before)
-        // macOS has been observed to use the same process for the next instrument. With a new one as well,
-        // either may be the instrument's, and `endStuckProcess()` then ends neither.
-        let ours = new.union(Set(watched.keys).intersection(now))
-        watched = [:]
+    private func watchProcess() {
         let load = generation
+        processes.loaded(load, running: PluginProcess.running())
+        let ours = processes.current
+        watched = [:]
         for pid in ours {
             let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
             source.setEventHandler { [weak self] in
@@ -453,7 +476,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// app wait for it too. If its process isn't known for certain, the instrument is only left alone.
     private func endStuckProcess() {
         let running = PluginProcess.running().intersection(watched.keys)
-        if running.count == 1, let pid = running.first {
+        // Only version 2 instruments have been seen in a process of the kind looked for, so none is ended for a version 3 one.
+        if endsStuckProcesses, !isVersion3, running.count == 1, let pid = running.first {
             log("ending its process, \(pid), which doesn’t answer")
             kill(pid, SIGKILL)
             stuckEnded = Self.now()
@@ -544,8 +568,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     }
 
     private func checkAudio() {
-        guard status.phase == .loaded, !wantsAudio, audio?.isSound != true else { return }
-        startAudioOnceAnswered("the audio isn’t running")
+        guard status.phase == .loaded, !wantsAudio else { return }
+        guard let audio else { return startAudioOnceAnswered("no audio yet") }
+        guard let reason = audio.reasonToRestart else { return }
+        log(reason)
+        startAudioOnceAnswered(reason)
     }
 
     private func tick() {
@@ -554,7 +581,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             log("AUDIO OVERLOAD: \(audio.now.overloads - overloadsLogged) new, \(overloadsBefore + audio.now.overloads) in all")
             overloadsLogged = audio.now.overloads
         }
-        // An output that was missing, or that has gone, is looked for every 2 s.
+        // An output that was missing or has gone is looked for every 2 s, and so is another default output.
         if now - lastAudioTry >= 2 {
             lastAudioTry = now
             checkAudio()

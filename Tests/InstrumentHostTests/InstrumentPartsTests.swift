@@ -370,4 +370,82 @@ final class InstrumentPartsTests: XCTestCase {
         }
         XCTAssertEqual(seen, [[0x90, 0x3C, 0x64], [0xC1, 5], [0xE2, 0, 0x40], [0x90, 0x3C, 0]])
     }
+
+    // MARK: The instrument's process
+
+    func testTheProcessALoadStartedIsTheInstruments() {
+        var processes = InstrumentProcesses()
+        processes.began(1, running: [10])
+        processes.loaded(1, running: [10, 20])
+        XCTAssertEqual(processes.current, [20])
+        // macOS uses the same one for the next instrument, or a new one, and the last one's may still be there.
+        processes.began(2, running: [10, 20])
+        processes.loaded(2, running: [10, 20])
+        XCTAssertEqual(processes.current, [20])
+        processes.began(3, running: [10, 20])
+        processes.loaded(3, running: [10, 20, 30])
+        XCTAssertEqual(processes.current, [20, 30], "either")
+        processes.began(4, running: [10, 30])
+        processes.loaded(4, running: [10, 40])
+        XCTAssertEqual(processes.current, [40], "those that have ended don't count")
+    }
+
+    func testTheProcessOfADroppedLoadCounts() {
+        // Another instrument was chosen while the first was loading, and macOS puts it in the first one's process,
+        // while another program starts one of its own.
+        var over = InstrumentProcesses()
+        over.began(1, running: [])
+        over.began(2, running: [20])
+        over.dropped(1, running: [20])
+        over.loaded(2, running: [20, 99])
+        XCTAssertEqual(over.current, [20, 99], "so neither is ended")
+
+        var pending = InstrumentProcesses()
+        pending.began(1, running: [])
+        pending.began(2, running: [20])
+        pending.loaded(2, running: [20])
+        XCTAssertEqual(pending.current, [20], "the first load isn't over yet")
+        pending.dropped(1, running: [20, 30])
+        XCTAssertEqual(pending.current, [20], "a process that came later isn't the loaded instrument's")
+        pending.began(3, running: [20, 30])
+        pending.loaded(3, running: [30])
+        XCTAssertEqual(pending.current, [30], "but may be the next one's")
+    }
+
+    func testALoadIsGivenUpOnlyWhereAnotherIsStuck() {
+        XCTAssertNil(LoadCheck.problem("Pigments", stuck: 0), "it may only be slow")
+        XCTAssertEqual(LoadCheck.problem("Pigments", stuck: 1)?.hasPrefix("Pigments didn’t load."), true)
+        var processes = InstrumentProcesses()
+        processes.began(1, running: [])
+        XCTAssertEqual(processes.unanswered(before: 1), 0, "the load itself doesn't count")
+        processes.began(2, running: [7])
+        XCTAssertEqual(processes.unanswered(before: 2), 1)
+        processes.dropped(1, running: [7])
+        XCTAssertEqual(processes.unanswered(before: 2), 0)
+    }
+
+    func testAProcessLeftByAFailedLoadCounts() {
+        var processes = InstrumentProcesses()
+        processes.began(1, running: [])
+        processes.dropped(1, running: [20])
+        // The second try has the same number.
+        processes.began(1, running: [20])
+        processes.loaded(1, running: [20])
+        XCTAssertEqual(processes.current, [20])
+    }
+
+    // MARK: The output
+
+    func testTheAudioFollowsTheDefaultOutputOnlyWhenItPlaysToIt() {
+        func reason(isRunning: Bool = true, rate: Double? = 48000, follows: Bool = true, standard: UInt32? = 5) -> String? {
+            AudioCheck.reasonToRestart(isRunning: isRunning, rate: rate, startedRate: 48000, follows: follows, device: 5, standard: standard)
+        }
+        XCTAssertNil(reason())
+        XCTAssertNotNil(reason(standard: 6))
+        XCTAssertNil(reason(follows: false, standard: 6), "a device the user chose is kept")
+        XCTAssertNil(reason(standard: nil), "macOS names none just now")
+        XCTAssertNotNil(reason(isRunning: false))
+        XCTAssertNotNil(reason(rate: 44100, follows: false))
+        XCTAssertNotNil(reason(rate: nil, follows: false), "the device is gone")
+    }
 }

@@ -48,14 +48,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set when an update is about to open the app again.
     static var isUpdating = false
     private var isAsking = false
+    private var terminateSignal: DispatchSourceSignal?
+    /// Whether the app was told to end with SIGTERM.
+    private var isToldToEnd = false
+
+    /// Quits as from the menu, but without asking, when the app is sent SIGTERM: by make-app.sh, and by macOS in at least one
+    /// case (LoginItem.swift). SIGTERM alone ends a process at once: an E16 stays blank and the instrument's last changes are lost.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.isToldToEnd = true
+                NSApplication.shared.terminate(nil)
+            }
+        }
+        source.resume()
+        terminateSignal = source
+    }
 
     /// Asks before quitting while an instrument is active (Adam, 2026-12-26). Command-Q in the instrument's window quits the
     /// whole app, with the hardware controller, and is next to Command-W. Every way of quitting comes here. Logging out,
-    /// restarting, shutting down, and an update don't ask.
+    /// restarting, shutting down, an update, and SIGTERM don't ask.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // macOS gives a reason with its request to quit only when the user logs out, restarts, or shuts down.
         let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
-        guard reason == nil, !Self.isUpdating, let warning = Self.quitWarning?() else { return .terminateNow }
+        guard reason == nil, !Self.isUpdating, !isToldToEnd, let warning = Self.quitWarning?() else { return .terminateNow }
         guard !isAsking else { return .terminateCancel }
         isAsking = true
         defer { isAsking = false }

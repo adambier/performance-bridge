@@ -64,6 +64,24 @@ was quit was not recorded.
   - Settings then showed Reload and Reload Without Saved Sound. The second loaded the instrument without its state and kept the old state
     in a file ending ".discarded.plist" (section 4).
 
+**The fixes from the review of stage A on a Mac (2026-12-26).** With commit `81c4f37` they compiled as they were, and the tests pass. `sbdev instrument`
+passed with Pigments and with Model D, so both took the audio format given before the engine's, and `--stop-process` passed with Pigments.
+
+- **`--unknown-process` failed at first** with Pigments 7.0.1 on macOS 27.2. macOS sent the next copy to the stopped process, and the call that loads an instrument
+  held the main thread until that process was ended by hand, 168 s later. The load then failed with error −10875. The app makes the same
+  call, so it would have frozen there too (an inference). The call has since been moved away from the main thread (section 3).
+- **It passes with that change** (commit `d6f12f1`). The program went on, with a longest wait of 0.09 s. The load of the other copy was given up after 21 s. The audio left behind
+  had not stopped while the process was stopped, and it stopped once the process had ended. The next copy then loaded. Pigments and Model D with no
+  option, and Pigments with `--stop-process`, passed again too, and so did Pigments with `--end-process`.
+- **Quitting on SIGTERM** (the app, build 804 at commit `f5a92e0`, with Pigments playing to System output). The app quit by itself when `make-app.sh`
+  was run again, inside that script's 10 s, and within about a second on `kill -TERM`. Each time it read the instrument's state first ("closing" in the log),
+  saved its setup, and waited for no answer.
+- **Following the Mac's default output** (the same build). When the default changed from a Digiface AES to BlackHole 2ch, the sound moved within 1 s, and
+  it moved back within 2 s once the default was put back. On the way back the log gave the reason as "the audio isn’t running". An inference:
+  Core Audio's engine had stopped by itself at the change, before the app's next look.
+- **Not run yet:** a new instrument's knobs waiting for its values on a Roto-Control, and a load dropped for another. Only the parts without Mac-only
+  code have tests.
+
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
 back late (section 3) have been checked with `sbdev instrument`, not on the devices. Assigning controls to the
@@ -124,7 +142,8 @@ an Instruments tab. Every setting there takes effect at once:
   the place of macOS's "Performance Bridge Help", since the app has no help book.
 - **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
   (section 9).
-- **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
+- **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s. With System output chosen, the app
+  also looks every 2 s at which output is the Mac's default and moves the sound to a new one.
 - **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
   still counts as running. The instrument stays loaded as it is.
 - **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. When one that has
@@ -200,6 +219,31 @@ new one is told of the mode the device is in, as if the device had said it again
   that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
   without anyone at the controls, so the second try was checked with failures made on purpose. It came twice more on
   2026-12-26 (builds 783 and 784, Ctrl-E), and the second try worked.
+- **A stuck instrument whose process isn't known.** macOS has been observed to use one process for two
+  instruments in turn. The app therefore counts the processes of loads that failed, or that another choice
+  overtook, as ones that may be the next instrument's. It ends a process only when exactly one counts, and
+  otherwise leaves the instrument as it is. It ends none for a version 3 instrument, since only version 2 ones
+  have been seen in a process of the kind it looks for: Model D 1.6.0 has been observed to run in a process of
+  its own extension, `ModelDExtensionInstrument`, with no new process of that kind.
+
+  The audio engine that held the instrument is muted and then paused away from the main thread, so that it
+  doesn't go on rendering unheard. If the engine waits for the instrument, the pause waits with it and the app
+  does not. With Pigments' process stopped, the pause has been observed to wait until the process had ended
+  (2026-12-26).
+
+  With Pigments' process stopped and left, macOS has been observed to use it for the next copy of Pigments,
+  and `AVAudioUnit.instantiate`, then called on the main thread, waited until the process was ended by hand,
+  168 s later (2026-12-26). The process was stopped with SIGSTOP. Whether one that hangs by itself holds the
+  call too has not been tried. The app now makes that call away from the main thread. Where an instrument was
+  left as it is, or an earlier load was never answered, it gives up any later load that takes more than 20 s,
+  also one that is only slow, and says to quit the app and open it again. A load that answers after that is
+  let go on the main thread. That a new copy of the app gets a process of its own there is an inference. With
+  `sbdev instrument` and Pigments, a load has been observed to be given up in this way, and the next one to
+  work once the stopped process had ended (2026-12-26). The app itself has not been run through this.
+- **An audio format that an instrument refuses.** The app gives the instrument the format itself before the engine does, and a refusal is
+  shown as an error. That the engine would have ended the app over one is an inference: no instrument has been seen to refuse.
+- **A new instrument's knobs** keep their places until the app has read the instrument's first values. Until then a turn moves nothing. If the
+  values can't be read at all (one control on the knobs gives none), the knobs stay blank.
 - **How the state is asked for.** `AUAudioUnit.fullState` is bridged to `kAudioUnitProperty_ClassInfo` for a version 2 instrument, but the two
   have been observed to reach a plugin in a process of its own on different threads: the property on its main thread and `fullState` on
   another. Asked for `fullState` with a sound of its maestro brass restored, Ctrl-E 1.1.5 stopped answering in 8 of 8 runs, and for `fullStateForDocument` in 2 of 2.
@@ -241,7 +285,8 @@ new one is told of the mode the device is in, as if the device had said it again
 - **Overloads.** The listener for them only counts and returns, since one that did more has been observed
   to hold up the audio.[^prototype]
 - **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
-  loaded has been observed to abort;[^prototype] the app has been observed to quit with exit code 0.[^check]
+  loaded has been observed to abort;[^prototype] the app has been observed to quit with exit code 0.[^check] SIGTERM, which `make-app.sh`
+  sends to a running copy, makes the app quit as from the menu, without the question. `make-app.sh` waits up to 10 s for that before it ends the copy.
 
 **Pigments and a host that isn't an app bundle.** Pigments 7.0.1 has been observed to crash in its own
 process while loading, every time, when the frontmost program was a host run as a bare executable (as
@@ -272,8 +317,10 @@ instrument, the output, the keyboards turned off, the buffer size, and the plugi
 `sbdev instrument NAME --device "BlackHole 2ch"` loads an instrument through the same library with
 the volume at 0. It checks that a note sounds, that a macro set reads back, that the buffer can be
 changed, and that a saved state restores the macro. `--end-process` also ends the instrument's process
-and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung.
-All passed with these, `--stop-process` with Pigments alone:[^check]
+and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung. `--unknown-process` does the same
+and leaves the process alone, as if the app didn't know which one it was. Another copy may then load or be given up, but the program must go on, and
+one must load once the stopped process has ended. It failed with Pigments before the load was moved away from the main thread, and has passed since.
+All passed with these instruments, `--stop-process` and `--unknown-process` with Pigments alone:[^check]
 
 | Instrument | Macros | Process ended and loaded again |
 |---|---|---|
@@ -366,7 +413,7 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 - whether the Roto-Control ever reports a knob's travel in PLUGIN mode when its motor moves it, as it has been observed to in MIX
   mode. In a recording of its port on 2026-12-24, no knob report came within 1 s of any of the 25 times that it
   asked for its knobs and the app gave their positions;
-- whether an instrument with an audio format that the engine refuses can end the app;
+- whether any instrument refuses the engine's audio format, which the app now asks for first (section 3);
 - MPE;
 - whether Model D reports a touch for a control moved by hand (section 9);
 - looking for missed preset changes in every instrument, by asking only for the preset's name;

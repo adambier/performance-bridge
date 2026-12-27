@@ -51,7 +51,10 @@ private struct Rig {
         turns += step.turns
     }
     /// Loads a stand-in instrument with two macros.
-    mutating func loadInstrument() { take(session.setInstrument(name: "Synth", layout: .macros(2))) }
+    mutating func loadInstrument() {
+        take(session.setInstrument(name: "Synth", layout: .macros(2)))
+        take(session.setInstrumentValues([0, 0], texts: ["", ""], now: now))
+    }
     mutating func setOwner(_ owner: RotoPluginModeOwner) { take(session.setPluginModeOwner(owner, hub: &hub, now: now)) }
     mutating func fromDevice(_ bytes: [UInt8]) { take(session.fromDevice(bytes, hub: &hub, now: now)) }
     mutating func fromHost(_ bytes: [UInt8]) { take(session.fromHost(bytes, hub: &hub, now: now)) }

@@ -15,12 +15,15 @@ Performance Bridge is not affiliated with or endorsed by the makers of the plugi
 
 1. **Find the plugin** (`load`). `AVAudioUnitComponentManager` gives the component. Its `isV3AudioUnit` flag says whether the plugin is
    version 2 or 3.
-2. **Load it in a process of its own** (`instantiate`). The app calls `AVAudioUnit.instantiate(with:options:)` with `.loadOutOfProcess`.
+2. **Load it in a process of its own** (`instantiate`). The app calls `AVAudioUnit.instantiate(with:options:)` with `.loadOutOfProcess`,
+   away from its main thread.
 3. **Restore the saved state, if there is one** (`loaded`). The app sets `AUAudioUnit.fullState` from a background queue, for version 2 and
    version 3 alike.
 4. **Listen for changes** (`watchChanges`). The app adds a listener for `kAudioUnitProperty_PresentPreset` and an observer on the parameter
    tree.
-5. **Start the sound** (`start`). The app connects the plugin to an `AVAudioEngine` and sends notes to its `scheduleMIDIEventBlock`.
+5. **Start the sound** (`start`). The app sets the format of the plugin's first output bus (stereo, at the output device's sample rate),
+   after `deallocateRenderResources()` if the plugin was ready to render. It then connects the plugin to an `AVAudioEngine` and sends notes to
+   its `scheduleMIDIEventBlock`.
 6. **Show the window** (`showWindow`). It opens once a newly chosen plugin has loaded, unless that is turned off in Settings, or when the
    user asks for it. The view comes from `requestViewController` and goes in an ordinary `NSWindow`.
 
