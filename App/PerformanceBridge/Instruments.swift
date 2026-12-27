@@ -23,13 +23,17 @@ final class InstrumentController: ObservableObject {
     nonisolated private static let recentsKey = "recentInstruments"
     nonisolated private static let opensWindowKey = "opensInstrumentWindow"
 
-    /// Who has PLUGIN mode, as saved: the app's instrument unless the user has chosen another program.
+    /// Who has PLUGIN mode, as saved: the app's instrument unless it was deactivated or none was chosen. (Until 2026-12-26
+    /// a setting of its own, Host Instruments, so that one turned off then is a deactivated instrument now.)
     nonisolated static var savedOwner: RotoPluginModeOwner {
         UserDefaults.standard.string(forKey: ownerKey).flatMap(RotoPluginModeOwner.init(rawValue:)) ?? .instruments
     }
 
     @Published private(set) var status = InstrumentStatus()
     @Published private(set) var setup = InstrumentSetup()
+    /// Who has PLUGIN mode: the app's instrument while it is active, and otherwise the program on the app's port (Adam,
+    /// 2026-12-26). An instrument that stopped by itself or didn't load keeps it, so that a fault while playing doesn't
+    /// hand the knobs to another program.
     @Published private(set) var owner = InstrumentController.savedOwner
     /// Whether the app last ended while the setup was loading, so that it waits for the user.
     @Published private(set) var isHeld = false
@@ -58,6 +62,10 @@ final class InstrumentController: ObservableObject {
     private let knobStore: KnobAssignmentStore
     /// Whether the file may be written: not over one that couldn't be read or moved aside.
     private var savesKnobs = true
+    /// The changes to the knobs that can be undone, also those made with LEARN.
+    let knobUndo = UndoManager()
+    /// The knob that Undo or Redo changed last, so that Settings can show it.
+    @Published var undoneKnob: Int?
     /// Whether LEARN is on at the Roto-Control, which gives the controls the user moves to its knobs.
     private var isLearning = false
     /// Whether the Roto-Control last said that LEARN is on, also while no instrument is loaded.
@@ -128,6 +136,7 @@ final class InstrumentController: ObservableObject {
         player.onValues = { [link] values, texts, revision in
             link.engine?.setInstrumentValues(values, texts: texts, revision: revision)
         }
+        if setup.instrument == nil { owner = .program }
         isHeld = store.endedWhileLoading && setup.instrument != nil
         recents = UserDefaults.standard.data(forKey: Self.recentsKey)
             .flatMap { try? PropertyListDecoder().decode([InstrumentID].self, from: $0) } ?? []
@@ -148,6 +157,10 @@ final class InstrumentController: ObservableObject {
         UserDefaults.standard.set(try? PropertyListEncoder().encode(recents), forKey: Self.recentsKey)
     }
 
+    /// Whether the instrument is to be active: it is, or it stopped by itself or didn't load. Not one that waits for the user
+    /// because the app quit while loading it.
+    var isWanted: Bool { owner == .instruments && !isHeld }
+
     /// Whether something here needs the user: the instrument stopped or didn't load, or waits for them.
     var needsAttention: Bool {
         guard owner == .instruments else { return false }
@@ -162,8 +175,7 @@ final class InstrumentController: ObservableObject {
 
     /// Whether there is an instrument to load that isn't loaded or loading.
     var canLoad: Bool {
-        guard owner == .instruments, setup.instrument != nil else { return false }
-        return status.phase != .loading && status.phase != .loaded
+        setup.instrument != nil && status.phase != .loading && status.phase != .loaded
     }
 
     /// Whether an instrument is active, or about to be: loaded, loading, or not responding.
@@ -212,6 +224,8 @@ final class InstrumentController: ObservableObject {
         engine.setInstrumentPageRound(UserDefaults.standard.integer(forKey: Self.pageRoundKey))
         engine.onInstrumentPageRound = { [key = Self.pageRoundKey] in UserDefaults.standard.set($0, forKey: key) }
         deviceTurnedLearning(false)
+        // The saved one, which the engine starts with, can differ where no instrument is chosen.
+        engine.setPluginModeOwner(owner)
         link.engine = engine
         showOnRotoControl()
     }
@@ -260,20 +274,33 @@ final class InstrumentController: ObservableObject {
     /// Whether anything is assigned over a macro.
     var canRestoreMacros: Bool { assignments.coversMacros(status.macroCount) }
 
-    func assign(_ control: PluginControl, to knob: Int) { changeKnobs { $0.assign(control, to: knob) } }
-    func clear(_ knob: Int) { changeKnobs { $0.clear(knob) } }
+    /// Whether a macro belongs on the knob, which comes back when the knob is cleared.
+    func hasMacro(_ knob: Int) -> Bool { knob < status.macroCount }
+
+    func assign(_ control: PluginControl, to knob: Int) { change(.assign(control, knob)) }
+    func clear(_ knob: Int) { change(.clear(knob)) }
     /// Only while the instrument is loaded, so that a name still being typed can't go to the next one's knob.
     func rename(_ knob: Int, to name: String) {
-        if status.phase == .loaded { changeKnobs { $0.rename(knob, to: name) } }
+        if status.phase == .loaded { change(.rename(knob, name)) }
     }
-    func restoreMacros() { changeKnobs { $0.restoreMacros(status.macroCount) } }
+    func restoreMacros() { change(.restoreMacros) }
 
-    private func changeKnobs(_ change: (inout KnobAssignments) -> Void) {
+    private func change(_ change: KnobChange) {
+        setKnobs(change.applied(to: assignments, macroCount: status.macroCount), title: change.title(macroCount: status.macroCount))
+    }
+
+    /// Takes changed assignments, which Undo can take back by the change's `title`.
+    private func setKnobs(_ changed: KnobAssignments, title: String) {
         guard let instrument = setup.instrument else { return }
-        var changed = assignments
-        change(&changed)
+        let before = assignments
         if isLearning { player.waitForMove() }
-        if changed != assignments {
+        if changed != before {
+            // While this is itself an undo, the same call registers the redo, and the other way round.
+            if knobUndo.isUndoing || knobUndo.isRedoing { undoneKnob = changed.firstDifference(from: before) }
+            knobUndo.registerUndo(withTarget: self) { controller in
+                MainActor.assumeIsolated { controller.setKnobs(before, title: title) }
+            }
+            knobUndo.setActionName(title)
             savedAssignments[instrument] = changed
             // So that a log shows when an assignment changed, also from Settings.
             let list = changed.all.map { "\($0.knob + 1) \($0.control.name)" }.joined(separator: " | ")
@@ -301,25 +328,33 @@ final class InstrumentController: ObservableObject {
         if isHeld {
             print("Not loading \(name): the app last ended while it was loading")
             fflush(stdout)
-        } else {
-            load()
+        } else if owner == .instruments {
+            loadChosen()
         }
     }
 
-    /// Loads the setup's instrument, if PLUGIN mode is on the app's instruments.
+    /// Activates the chosen instrument, or loads one again that stopped, and takes PLUGIN mode for it.
     func load() {
+        guard setup.instrument != nil else { return }
+        setOwner(.instruments)
+        loadChosen()
+    }
+
+    private func loadChosen() {
         isHeld = false
-        guard owner == .instruments, setup.instrument != nil else { return }
+        guard setup.instrument != nil else { return }
         // Without the mark there is only no protection the next time.
         try? store.beginLoading()
         player.setAssignments(assignments)
         if needsReload { player.reload(setup) } else { player.load(setup) }
     }
 
-    /// Lets the instrument go and keeps it chosen, so that activating it brings it back as it was. The app also loads it the
-    /// next time it opens. None, among the instruments, is for having no instrument.
+    /// Lets the instrument go and keeps it chosen, so that activating it brings it back as it was, and gives PLUGIN mode to
+    /// the program on the app's port. It stays that way when the app opens again (Adam, 2026-12-26). Also for one that
+    /// stopped by itself or didn't load. None, among the instruments, is for having no instrument.
     func unload() {
-        guard owner == .instruments, isActive else { return }
+        guard isWanted else { return }
+        setOwner(.program)
         close()
     }
 
@@ -365,19 +400,13 @@ final class InstrumentController: ObservableObject {
 
     // MARK: Settings, each taking effect at once
 
-    /// Whether the app hosts instruments, for a checkbox. While it doesn't, a DAW can have PLUGIN mode.
-    var hostsInstruments: Binding<Bool> {
-        Binding(get: { self.owner == .instruments }, set: { self.setOwner($0 ? .instruments : .program) })
-    }
-
-    func setOwner(_ new: RotoPluginModeOwner) {
+    private func setOwner(_ new: RotoPluginModeOwner) {
         guard new != owner else { return }
         owner = new
         UserDefaults.standard.set(new.rawValue, forKey: Self.ownerKey)
         // The page stops learning when it loses PLUGIN mode, and says nothing of it.
         deviceTurnedLearning(false)
         link.engine?.setPluginModeOwner(new)
-        if new == .instruments { load() } else { close() }
     }
 
     func choose(_ instrument: InstrumentID?) {
@@ -393,8 +422,10 @@ final class InstrumentController: ObservableObject {
         }
         remember(instrument)
         save()
-        load()
-        // Only here, so that no window opens by itself when the app opens or hosting is turned on.
+        // They were another instrument's knobs.
+        knobUndo.removeAllActions()
+        if instrument == nil { setOwner(.program) } else { load() }
+        // Only here, so that no window opens by itself when the app opens or an instrument is activated.
         if opensWindow { player.showWindow() }
     }
 
@@ -456,7 +487,7 @@ struct InstrumentStatusLine: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
-        if instruments.owner == .instruments, instruments.setup.instrument != nil {
+        if instruments.setup.instrument != nil {
             Text("\(instruments.name): \(state)")
         }
     }
@@ -479,7 +510,7 @@ struct InstrumentWindowItem: View {
     @ObservedObject var instruments: InstrumentController
 
     var body: some View {
-        if instruments.owner == .instruments, instruments.setup.instrument != nil {
+        if instruments.setup.instrument != nil {
             Button(instruments.name) { instruments.showWindow() }
                 .disabled(instruments.status.phase != .loaded)
         }
@@ -498,12 +529,12 @@ struct InstrumentActions: View {
         Menu("Choose Instrument") {
             InstrumentChoices(instruments: instruments)
         }
-        .disabled(instruments.owner == .program)
-        Button(instruments.isActive ? "Deactivate Instrument" : "Activate Instrument") {
-            if instruments.isActive { instruments.unload() } else { instruments.load() }
+        // One that stopped by itself or didn't load is brought back by Reload Instrument, and can be deactivated, which gives
+        // PLUGIN mode to a DAW.
+        Button(instruments.isWanted ? "Deactivate Instrument" : "Activate Instrument") {
+            if instruments.isWanted { instruments.unload() } else { instruments.load() }
         }
-        // One that stopped by itself or didn't load is brought back by Reload Instrument.
-        .disabled(instruments.owner == .program || instruments.setup.instrument == nil || (instruments.needsReload && !instruments.isActive))
+        .disabled(instruments.setup.instrument == nil)
     }
 }
 
@@ -531,7 +562,6 @@ struct InstrumentMenuItems: View {
                 .disabled(instruments.status.phase != .loaded)
         }
         InstrumentActions(instruments: instruments)
-        Toggle("Host Instruments", isOn: instruments.hostsInstruments)
         Divider()
     }
 }
@@ -576,7 +606,7 @@ private struct InstrumentChoices: View {
 
 // MARK: - Settings
 
-/// The Instruments tab: PLUGIN mode, the instrument, its output, and its keyboards. Each setting takes
+/// The Instruments tab: the instrument, its output, its knobs, and its keyboards. Each setting takes
 /// effect at once.
 struct InstrumentsView: View {
     @ObservedObject var instruments: InstrumentController
@@ -589,13 +619,9 @@ struct InstrumentsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            box { pluginMode }
-            Group {
-                box { instrument }
-                if instruments.status.phase == .loaded { box { InstrumentKnobsView(instruments: instruments) } }
-                box { keyboardList }
-            }
-            .disabled(instruments.owner == .program)
+            box { instrument }
+            if instruments.status.phase == .loaded { box { InstrumentKnobsView(instruments: instruments) } }
+            box { keyboardList }
         }
         .padding(20)
         .fixedSize(horizontal: false, vertical: true)
@@ -631,16 +657,6 @@ struct InstrumentsView: View {
         }
     }
 
-    // MARK: PLUGIN mode
-
-    @ViewBuilder
-    private var pluginMode: some View {
-        Toggle("Host instruments", isOn: instruments.hostsInstruments)
-        if instruments.owner == .program {
-            note("While this is off, Bitwig Studio can use the Roto-Control’s PLUGIN mode. In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
-        }
-    }
-
     // MARK: The instrument and its output
 
     @ViewBuilder
@@ -656,6 +672,11 @@ struct InstrumentsView: View {
                     } else {
                         Button("Show Window") { instruments.showWindow() }
                             .disabled(instruments.status.phase != .loaded)
+                    }
+                    if instruments.isWanted {
+                        // Apart from the others, so that a slip while playing doesn't silence the instrument.
+                        Spacer(minLength: 24)
+                        Button("Deactivate") { instruments.unload() }
                     }
                 }
             }
@@ -690,6 +711,9 @@ struct InstrumentsView: View {
             }
         }
         if let state { note(state.text, isProblem: state.isProblem) }
+        if instruments.owner == .program {
+            note("While no instrument is active, Bitwig Studio can use the Roto-Control’s PLUGIN mode. In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
+        }
         if instruments.canLoadWithoutSound {
             note("If \(instruments.name) doesn’t load with its saved sound, activate it without that sound. The saved sound is then set aside.")
             Button("Activate Without Saved Sound") { instruments.loadWithoutSound() }

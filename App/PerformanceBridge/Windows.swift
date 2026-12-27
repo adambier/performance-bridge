@@ -25,12 +25,14 @@ import LaunchControlDriver
 @MainActor
 enum Windows {
     private static var open: [String: NSWindow] = [:]
+    private static let undo = UndoSource()
 
     /// Shows the window named `id`, with fresh content, making it the first time.
     static func show<Content: View>(_ id: String, title: String, @ViewBuilder content: () -> Content) {
         let window = open[id] ?? {
             let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
+            if id == "settings" { window.delegate = undo }
             open[id] = window
             return window
         }()
@@ -48,6 +50,20 @@ enum Windows {
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         return true
+    }
+
+    /// Lets the Edit menu's Undo and Redo in the Settings window work on `manager`'s changes while `view` shows them, so that
+    /// nothing out of sight is undone. `nil` ends that, unless another view has taken over since.
+    static func setSettingsUndo(_ manager: UndoManager?, for view: UUID) {
+        if let manager { undo.shown = (view, manager) } else if undo.shown?.view == view { undo.shown = nil }
+    }
+
+    /// Says which changes Undo works on in the Settings window: those shown, or else what is typed there.
+    private final class UndoSource: NSObject, NSWindowDelegate {
+        var shown: (view: UUID, manager: UndoManager)?
+        private let typing = UndoManager()
+
+        func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { shown?.manager ?? typing }
     }
 
     /// Selects no text box in the window named `id`.

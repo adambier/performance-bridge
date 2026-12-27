@@ -29,7 +29,8 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** The new list for choosing a control for a knob (section 9). Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
+**Not yet run on a Mac (2026-12-26).** The new list for choosing a control for a knob, Undo, and the other changes to the Knobs list (section 9), and
+PLUGIN mode following the active instrument in place of Host Instruments (section 1). Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
 assignments file that holds more than the app can use (section 9).
 
 **Run, but nothing reported yet (2026-12-26).** Nothing.
@@ -62,17 +63,18 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
 tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instrument.
 
-With it on, the menu has Show, Choose Instrument, Activate or Deactivate Instrument, and Host Instruments, and Settings has
+With it on, the menu has Show, Choose Instrument, and Activate or Deactivate Instrument, and Settings has
 an Instruments tab. Every setting there takes effect at once:
 
-- **Host instruments** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
-  is loaded and the audio device opened only while it is on. While it is off, a program on the virtual
-  port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
+- **Who has PLUGIN mode** isn't a setting. The app's instrument has it while it is active. With none active, a program on the virtual
+  port "Performance Bridge" can have it, as with `--daw`. An instrument that quits by itself, stops responding, or doesn't load keeps it, so
+  that a fault while playing doesn't hand the knobs to that program. A checkbox, Host Instruments, decided it until 2026-12-26 (Adam:
+  one switch instead of two). One that was off then is a deactivated instrument now.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or activates it when it isn't active. None is the last choice in the menu, since it silences the instrument.
 - **Activate Instrument and Deactivate Instrument,** one item whose label changes, in the menu-bar icon's menu and, while the app is in the Dock,
-  in an Instrument menu at the top of the screen (Adam, 2026-12-26). A deactivated instrument isn't loaded. It stays chosen, so that activating
-  it brings it back as it was, and the app activates it the next time it opens. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
+  in an Instrument menu at the top of the screen (Adam, 2026-12-26). Settings has a button for each. A deactivated instrument isn't loaded. It stays chosen, so that activating
+  it brings it back as it was, and it stays deactivated when the app opens again. One that quit by itself or didn't load can be deactivated too. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
   for tracks and devices that stop running and keep their place and settings, and Logic Pro has inactive tracks.[^activate] "Turn Off" was
   considered and left out: in Ableton Live a device that is turned off is bypassed and stays in place. The items say "Instrument", since "Deactivate Pigments" could be read as
   giving up its license.
@@ -90,9 +92,9 @@ an Instruments tab. Every setting there takes effect at once:
   "Quit Performance Bridge…" while it asks and has no ellipsis otherwise. An older edition of the HIG gives the ellipsis to a command that always
   asks for confirmation (Restart, Shut Down, and Log Out) and not to one that sometimes does.[^ellipsis]
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
-  opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
-  turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
-  Adam's report). Turning hosting on was not tried.
+  opens once the instrument has loaded. It doesn't open by itself when the app opens or an instrument is
+  activated. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
+  Adam's report).
 - **The Dock and Command-Tab.** While an instrument is loaded, the app is in both, with its own icon, whether the
   instrument's window is open or not (Adam, 2026-12-26). A click on the icon in the Dock shows that window when no
   window of the app is open, and the icon stays when the window is closed again (build 777, Adam's report). With no
@@ -420,9 +422,15 @@ Any knob can be given a control of the loaded instrument, with a name of the use
 3. Repeat for other knobs.
 4. Press LEARN again to finish. The other names come back, and each new knob goes to its control's position.
 
-In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on LEARN. There a control can be chosen from a searchable list, renamed, or
-cleared, and Reset Knobs to Macros… clears what is assigned over a macro, after asking (Adam, 2026-12-26; it was "Put Macros Back" until
-build 771). A name box shows the name the knob has, typed or not. No name box is selected as Settings opens.
+In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on both ways to assign them. There a control can be
+chosen from a searchable list, renamed, or taken away again: a knob the user has assigned has a Restore Macro button where a macro belongs, and
+otherwise Clear. Restore All Macros… clears what is assigned over a macro, after asking, and is there only when something is (Adam, 2026-12-26).
+A name box shows the name the knob has, typed or not. A knob with a macro has no box, since its name follows the preset. No name box is selected
+as Settings opens, and Escape takes back what was typed.
+
+Undo and Redo in the Edit menu work on every change to the knobs since the instrument was chosen, also one made with LEARN, and name it (e.g.,
+"Undo Clear Knob 3"). They do so only in the Settings window and while the Knobs list is there, which then shows the knob's page, so that nothing out of sight is
+undone. Apple's HIG (Undo and redo) asks for the Edit menu, the name, and a visible result.
 
 The app had an assigning mode of its own as well, Assign Knobs, with "Learning..." on the knob's screen. It was removed on
 2026-12-25: two ways to do one thing, which looked different on the device, were confusing next to a list that can always be
@@ -505,13 +513,9 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 
 - Swift's `auAudioUnit` and `audioUnit`, by which the app reaches a loaded plugin, are deprecated from macOS 27.0 in favor of `withAUAudioUnit` and
   `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26.
-- Host Instruments may not be needed: deactivating the instrument could give PLUGIN mode to the program on the virtual port, and activating it
-  could take it back. To be looked at in the UI review below;
 - a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
-- a fuller UI review of the Knobs section in Settings, once this round of coding is done (Adam, 2026-12-26). He found it hard to
-  understand at first, also after the changes of build 772, which looked and worked as meant (his report). To look at: the note on LEARN, what
-  "Control" and "Name" mean, which rows can be changed, what the page numbers stand for, and Reset Knobs to Macros…, which is dimmed
-  while nothing is assigned over a macro and doesn't say why. He changed a knob by accident there, and nothing undoes that;
+- the changes from the UI review of the Knobs section (Adam, 2026-12-26), which he had found hard to understand and where he had changed a knob by accident:
+  clearer column names, buttons only where they do something, a shorter note, and Undo. With them went Host Instruments (section 1). None of it has been compiled or run on a Mac yet;
 - the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
   and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. macOS says that the
   warning will become an assertion. A scroll view with a lazy stack gave none, so the list for choosing a control is one since 2026-12-26, with

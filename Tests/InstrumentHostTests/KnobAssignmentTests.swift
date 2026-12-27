@@ -47,6 +47,36 @@ final class KnobAssignmentTests: XCTestCase {
         XCTAssertNil(knobs[1]?.label, "another control")
     }
 
+    func testEachChangeDoesWhatItsNameForUndoSays() {
+        var knobs = KnobAssignments()
+        func make(_ change: KnobChange) -> String {
+            knobs = change.applied(to: knobs, macroCount: 2)
+            return change.title(macroCount: 2)
+        }
+        XCTAssertEqual(make(.assign(cutoff, 1)), "Assign Knob 2")
+        XCTAssertEqual(make(.assign(decay, 10)), "Assign Knob 3 on Page 2")
+        XCTAssertEqual(make(.rename(10, "Mine")), "Rename Knob 3 on Page 2")
+        XCTAssertEqual(knobs.all, [KnobAssignment(knob: 1, control: cutoff), KnobAssignment(knob: 10, control: decay, label: "Mine")])
+        XCTAssertEqual(make(.restoreMacros), "Restore All Macros")
+        XCTAssertEqual(knobs.all.map(\.knob), [10])
+        XCTAssertEqual(make(.clear(10)), "Clear Knob 3 on Page 2")
+        XCTAssertEqual(make(.assign(cutoff, 0)), "Assign Knob 1")
+        XCTAssertEqual(make(.clear(0)), "Restore Macro 1", "a macro comes back there")
+        XCTAssertEqual(knobs, KnobAssignments())
+    }
+
+    func testTheFirstDifferenceSaysWhereSomethingChanged() {
+        var before = KnobAssignments()
+        before.assign(cutoff, to: 1)
+        var after = before
+        XCTAssertNil(after.firstDifference(from: before))
+        after.assign(decay, to: 9)
+        XCTAssertEqual(after.firstDifference(from: before), 9)
+        after.rename(1, to: "Mine")
+        XCTAssertEqual(after.firstDifference(from: before), 1)
+        XCTAssertEqual(before.firstDifference(from: after), 1)
+    }
+
     func testPagesAreAddedOnlyWhenFull() {
         func pages(_ contents: [KnobContent]) -> [Int] {
             [KnobLayout(contents).pageCount, KnobLayout(contents).pageCountWithRoom]

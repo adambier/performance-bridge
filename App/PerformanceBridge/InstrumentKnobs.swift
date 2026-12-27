@@ -13,32 +13,47 @@ struct InstrumentKnobsView: View {
     @ObservedObject var instruments: InstrumentController
     @State private var chosenPage = 0
     @State private var isAsking = false
+    /// Names this view for Undo in the Edit menu.
+    @State private var id = UUID()
 
     var body: some View {
         HStack {
             Text("Knobs")
                 .font(.headline)
             Spacer()
+            // Only when it would do something: dimmed, it didn't say why (Adam, 2026-12-26).
+            if instruments.canRestoreMacros {
+                Button("Restore All Macros…") { isAsking = true }
+            }
             if pageCount > 1 {
                 Picker("Page", selection: Binding(get: { page }, set: { chosenPage = $0 })) {
-                    ForEach(0..<pageCount, id: \.self) { Text("\($0 + 1)").tag($0) }
+                    ForEach(0..<pageCount, id: \.self) { Text("Page \($0 + 1)").tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .fixedSize()
             }
-            Button("Reset Knobs to Macros…") { isAsking = true }
-                .disabled(!instruments.canRestoreMacros)
-                .alert("Reset knobs to macros?", isPresented: $isAsking) {
-                    Button("Reset", role: .destructive) { instruments.restoreMacros() }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("\(instruments.name)’s macros go back on their knobs. The controls assigned to those knobs, and any names you gave them, are removed.")
-                }
+        }
+        .alert("Restore all macros?", isPresented: $isAsking) {
+            Button("Restore", role: .destructive) { instruments.restoreMacros() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(instruments.name)’s macros go back on their knobs. The controls assigned to those knobs, and any names you gave them, are removed.")
         }
         // No name box is selected as Settings opens (Adam, 2026-12-26): a key pressed by mistake would rename a
         // knob. Once the window is up, since macOS selects its first text box.
-        .onAppear { DispatchQueue.main.async { Windows.selectNothing("settings") } }
-        Text("To assign knobs, put the Roto-Control in PLUGIN mode and press LEARN. Turn a knob, then move a control in the instrument’s window to assign that control to the knob. Repeat for other knobs, then press LEARN again. You can also choose controls here.")
+        .onAppear {
+            Windows.setSettingsUndo(instruments.knobUndo, for: id)
+            DispatchQueue.main.async { Windows.selectNothing("settings") }
+        }
+        .onDisappear { Windows.setSettingsUndo(nil, for: id) }
+        // The page with the knob that Undo or Redo changed.
+        .onChange(of: instruments.undoneKnob) { knob in
+            guard let knob else { return }
+            chosenPage = knob / KnobLayout.pageSize
+            instruments.undoneKnob = nil
+        }
+        Text("Choose a control for a knob here, or use LEARN on the Roto-Control: in PLUGIN mode, press LEARN, turn a knob, then move a control in the instrument’s window. Press LEARN again when you’re done.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -65,8 +80,8 @@ struct InstrumentKnobsView: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
             GridRow {
                 Text("Knob")
-                Text("Control")
-                Text("Name")
+                Text("Instrument Control")
+                Text("Name on Roto-Control")
                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
             }
             .font(.callout)
@@ -79,7 +94,7 @@ struct InstrumentKnobsView: View {
     }
 }
 
-/// One knob: its number on its page, its control, its name, and a button to clear it.
+/// One knob: its number on its page, its control, its name, and a button to take away what was assigned.
 private struct KnobRow: View {
     @ObservedObject var instruments: InstrumentController
     let knob: Int
@@ -117,10 +132,15 @@ private struct KnobRow: View {
             }
             name
                 .frame(width: 130, alignment: .leading)
-            Button("Clear") { instruments.clear(knob) }
-                .fixedSize()
-                .disabled(instruments.assignments[knob] == nil)
-                .accessibilityLabel("Clear knob \(spokenNumber)")
+            // Only on a knob the user has assigned. The column keeps its width.
+            HStack(spacing: 0) {
+                if instruments.assignments[knob] != nil {
+                    Button(instruments.hasMacro(knob) ? "Restore Macro" : "Clear") { instruments.clear(knob) }
+                        .fixedSize()
+                        .accessibilityLabel(instruments.hasMacro(knob) ? "Restore macro on knob \(spokenNumber)" : "Clear knob \(spokenNumber)")
+                }
+            }
+            .frame(width: 115, alignment: .leading)
         }
     }
 
@@ -150,6 +170,8 @@ private struct KnobRow: View {
                 .accessibilityLabel("Name of knob \(spokenNumber)")
                 .focused($isTyping)
                 .onSubmit(rename)
+                // Escape takes back what was typed.
+                .onExitCommand { typed = nil }
                 .onChange(of: isTyping) { if !$0 { rename() } }
                 .onChange(of: instruments.assignments[knob]) { _ in typed = nil }
         case .macro:
