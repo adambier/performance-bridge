@@ -344,7 +344,8 @@ public final class BridgeEngine: @unchecked Sendable {
     public var onInstrumentPageRound: (@Sendable (Int) -> Void)?
 
     private let lock = NSLock()
-    private let startDate = Date()
+    /// Seconds since the engine was made, or a test's own time.
+    private let clock: @Sendable () -> Double
     private var hub = SurfaceHub()
     private let rotoID = SurfaceID("roto")
     /// The Roto-Control's driver, and the relay to the virtual port if there is one.
@@ -403,8 +404,15 @@ public final class BridgeEngine: @unchecked Sendable {
     static let unplugCheckInterval: Double = 1
 
     /// An engine for these settings; nothing starts until `start()`.
-    public init(settings: BridgeSettings = BridgeSettings()) {
+    public convenience init(settings: BridgeSettings = BridgeSettings()) {
+        let start = Date()
+        self.init(settings: settings, clock: { Date().timeIntervalSince(start) })
+    }
+
+    /// An engine that takes the time from `clock`, for tests.
+    init(settings: BridgeSettings, clock: @escaping @Sendable () -> Double) {
         self.settings = settings
+        self.clock = clock
         roto = RotoSession(id: rotoID, relays: settings.rotoEnabled && settings.rotoHostPortName != nil,
                            hostHasMixMode: settings.rotoHostHasMixMode, pluginModeOwner: settings.pluginModeOwner)
         roto.logsRelay = settings.logsRotoRelay
@@ -421,7 +429,7 @@ public final class BridgeEngine: @unchecked Sendable {
         self.e16MetersOn = settings.e16Meters
     }
 
-    private var now: Double { Date().timeIntervalSince(startDate) }
+    private var now: Double { clock() }
 
     /// When a hardware controller last sent a control message (a turn, a press, a touch), for the
     /// quiet the automatic refresh waits for: channel messages only, since a Launch Control
@@ -1097,7 +1105,8 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
-    private func fromRoto(_ bytes: [UInt8]) {
+    /// Takes what the Roto-Control sent. Not private, so that a test can stand in for the device.
+    func fromRoto(_ bytes: [UInt8]) {
         lock.lock()
         if bytes.contains(where: { (0x80...0xEF).contains($0) }) { lastSurfaceInput = now }
         let step = roto.fromDevice(bytes, hub: &hub, now: now)

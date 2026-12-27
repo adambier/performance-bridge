@@ -17,6 +17,8 @@ let instrumentCheckUsage = """
       --end-process   then end the instrument's process, and see that this program notices
       --stop-process  then stop the instrument's process without ending it, as one that hangs, and see
                       that this program goes on, says so, and can load it again
+      --unknown-process  the same, as if this program didn't know which process is the instrument's: it is
+                      left as it is, and its audio must stop
       --assign NAME   put the control called NAME on the first knob after the macros, and set and read it
       --window        show the plugin's window while it runs
       --list          list the instruments installed, and quit
@@ -32,6 +34,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     var endsProcess = false, stopsProcess = false, showsWindow = false
     var assigns: String?
     private var assignedKnob: Int?, moved: [String] = []
+    private var leftAudioStopped = false
     private var beat: Timer?, lastBeat = 0.0, longestWait = 0.0
     private var peak: Float = 0
     private var lastValues: [Double] = []
@@ -49,7 +52,10 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         player.volume = 0
-        player.onLog = { [unowned self] in say($0) }
+        player.onLog = { [unowned self] line in
+            say(line)
+            if line.hasSuffix("the audio left behind has stopped") { leftAudioStopped = true }
+        }
         player.onValues = { [weak self] values, texts, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.lastValues = values; self?.lastTexts = texts } }
         }
@@ -182,6 +188,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         after(16) { [self] in
             expect(longestWait < 0.5, String(format: "this program went on (longest wait %.3f s)", longestWait))
             expect(player.status.phase == .notResponding, "it is said not to respond")
+            guard player.endsStuckProcesses else { return leaveProcess() }
             player.load(setup)
             after(6) { [self] in
                 expect(player.status.phase == .loaded, "it loaded again")
@@ -192,6 +199,20 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
                 expect(uptime() - began < 5, String(format: "closing it while it hangs took %.1f s", uptime() - began))
                 finish()
             }
+        }
+    }
+
+    /// Lets the stuck instrument go without ending its process, and loads another copy.
+    private func leaveProcess() {
+        let left = player.processIDs, began = uptime()
+        player.load(setup)
+        expect(uptime() - began < 1, String(format: "leaving it took %.1f s", uptime() - began))
+        after(6) { [self] in
+            expect(leftAudioStopped, "the audio left behind has stopped")
+            expect(player.status.phase == .loaded, "another copy loaded")
+            // This program stopped it, so it would stay.
+            left.forEach { kill($0, SIGKILL) }
+            finish()
         }
     }
 
@@ -222,6 +243,9 @@ func instrumentCheck(_ arguments: ArraySlice<String>) -> Never {
             case "--in-process": check.player.asksForSeparateProcess = false
             case "--end-process": check.endsProcess = true
             case "--stop-process": check.stopsProcess = true
+            case "--unknown-process":
+                check.stopsProcess = true
+                check.player.endsStuckProcesses = false
             case "--assign": check.assigns = value(argument)
             case "--window": check.showsWindow = true
             case "--list":

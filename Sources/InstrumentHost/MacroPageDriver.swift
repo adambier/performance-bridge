@@ -153,7 +153,8 @@ public struct MacroPageDriver: Sendable {
     // MARK: From the instrument
 
     /// Takes a newly loaded instrument: its name and what its knobs control. Until `setPreset`, the macros'
-    /// knobs are named "Macro 1" and so on.
+    /// knobs are named "Macro 1" and so on. A knob is told nothing until the first `setValues`, since it would
+    /// otherwise go to 0 and then to its value, and a turn made meanwhile moves nothing.
     public mutating func setInstrument(name: String, layout: KnobLayout) -> [MacroPageMessage] {
         instrumentName = String(name.prefix(RotoSysEx.nameFieldLength - 1))
         self.layout = layout
@@ -163,6 +164,7 @@ public struct MacroPageDriver: Sendable {
         (values, texts, untold, unsettled) = ([], [], [], [])
         offered = nil
         resize()
+        untold = Set(values.indices.filter { layout[$0].isUsed })
         forgetKnobs()
         return listed()
     }

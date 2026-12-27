@@ -66,6 +66,8 @@ final class InstrumentAudio {
     private let counts: UnsafeMutablePointer<RenderCounts>
     private var configurationObserver: NSObjectProtocol?
     private var isStopped = false
+    /// Whether it plays to the Mac's default output, whichever that is.
+    private let follows: Bool
     /// The device's sample rate when it started.
     let sampleRate: Double
     /// Whether the device took the buffer size asked for. Otherwise it plays with its own.
@@ -80,6 +82,7 @@ final class InstrumentAudio {
         }
         (deviceID, device) = found
         self.instrument = instrument
+        follows = uid == nil
         guard let rate = AudioHardware.read(deviceID, kAudioDevicePropertyNominalSampleRate, Float64(0)), rate > 0,
               let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2), let output = engine.outputNode.audioUnit else {
             throw InstrumentAudioError(text: "“\(device.name)” gave no sample rate.")
@@ -97,6 +100,7 @@ final class InstrumentAudio {
         counts.pointee.ticksPerSample = 1e9 * Double(base.denom) / Double(base.numer) / rate
 
         do {
+            try Self.setFormat(format, of: instrument)
             var id = deviceID
             try Self.check(AudioUnitSetProperty(output, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id,
                                                 UInt32(MemoryLayout<AudioObjectID>.size)), "“\(device.name)” can’t be used")
@@ -130,9 +134,22 @@ final class InstrumentAudio {
         }
     }
 
-    /// Whether the engine is still running on a device that is still there at the rate it started with.
-    var isSound: Bool {
-        engine.isRunning && AudioHardware.read(deviceID, kAudioDevicePropertyNominalSampleRate, Float64(0)) == sampleRate
+    /// Gives the instrument the engine's format before the engine does. `AVAudioEngine.connect` throws no Swift error, so
+    /// a format refused there may end the app (an inference: no instrument has been seen to refuse one).
+    private static func setFormat(_ format: AVAudioFormat, of instrument: AVAudioUnit) throws {
+        let plugin = instrument.auAudioUnit, bus = plugin.outputBusses[0]
+        guard bus.format != format else { return }
+        // A bus takes no other format while the instrument is ready to render.
+        if plugin.renderResourcesAllocated { plugin.deallocateRenderResources() }
+        do { try bus.setFormat(format) } catch {
+            throw InstrumentAudioError(text: "The instrument can’t play in stereo at \(Int(format.sampleRate)) Hz (error \((error as NSError).code)).")
+        }
+    }
+
+    /// Why the audio must be started again, or `nil` while it plays where it should (`AudioCheck`).
+    var reasonToRestart: String? {
+        AudioCheck.reasonToRestart(isRunning: engine.isRunning, rate: AudioHardware.read(deviceID, kAudioDevicePropertyNominalSampleRate, Float64(0)),
+                                   startedRate: sampleRate, follows: follows, device: deviceID, standard: follows ? AudioHardware.standardOutput() : nil)
     }
 
     /// The loudest sample leaving the instrument, for a silent check.
@@ -158,12 +175,36 @@ final class InstrumentAudio {
             + " of \(milliseconds(Double(now.frames) * now.ticksPerSample))"
     }
 
-    /// Makes no more sound and listens for nothing, without touching the instrument: for one that doesn't
-    /// answer. The engine stays as it is.
-    func silence() {
+    /// Makes no more sound and listens for nothing, for an instrument that doesn't answer, which is left as it is.
+    /// The engine is paused away from the main thread, since that may wait for a cycle that waits for the
+    /// instrument: `onPaused` is called there once it renders no more, and never if the engine waits for good.
+    /// Keep this object: letting the engine go could wait too.
+    func abandon(onPaused: @escaping @Sendable () -> Void) {
+        guard !isStopped else { return }
+        // Nothing here touches the engine from now on.
+        isStopped = true
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
         engine.mainMixerNode.outputVolume = 0
+        let left = LeftEngine(engine: engine, deviceID: deviceID, counts: counts)
+        DispatchQueue(label: "Performance Bridge audio left behind").async {
+            left.pause()
+            onPaused()
+        }
+    }
+
+    /// What pausing an engine needs away from the main thread.
+    private struct LeftEngine: @unchecked Sendable {
+        let engine: AVAudioEngine
+        let deviceID: AudioObjectID
+        let counts: UnsafeMutablePointer<RenderCounts>
+
+        func pause() {
+            var overload = AudioHardware.address(kAudioDeviceProcessorOverload)
+            AudioObjectRemovePropertyListener(deviceID, &overload, countOverload, counts)
+            // Not `stop()`, which lets go of the instrument's resources and so asks it.
+            engine.pause()
+        }
     }
 
     /// Stops the sound and lets the instrument go. Safe to call twice.

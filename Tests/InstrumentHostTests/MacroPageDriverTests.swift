@@ -8,10 +8,11 @@ final class MacroPageDriverTests: XCTestCase {
                                                    kind: .knob, control: knob ?? number - 1, isMacro: true)))
     }
 
-    /// A driver in PLUGIN mode whose knobs have been asked for, all at 0.
+    /// A driver in PLUGIN mode whose knobs have been asked for, all at 0, with an instrument loaded before that.
     private func ready(_ count: Int = 4) -> MacroPageDriver {
         var driver = MacroPageDriver()
         _ = driver.setInstrument(name: "Synth", layout: .macros(count))
+        _ = driver.setValues([Double](repeating: 0, count: count), texts: [String](repeating: "", count: count), now: 0)
         _ = driver.enterPluginMode()
         for number in 1...count { _ = driver.fromDevice(mapped(number), now: 0) }
         return driver
@@ -100,10 +101,38 @@ final class MacroPageDriverTests: XCTestCase {
     func testAKnobCountsOnlyOnceTheDeviceHasAskedForIt() {
         var driver = MacroPageDriver()
         _ = driver.setInstrument(name: "Synth", layout: .macros(4))
+        _ = driver.setValues([0, 0, 0, 0], texts: noTexts, now: 0)
         _ = driver.enterPluginMode()
         XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 13388)), now: 0).turn, "where MIX mode left it")
         _ = driver.fromDevice(mapped(1), now: 0.1)
         XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 9000)), now: 1).turn?.knob, 0)
+    }
+
+    func testANewInstrumentsKnobsWaitForItsValues() {
+        var driver = ready()
+        // Another instrument, loaded in PLUGIN mode: the device asks for its knobs before a value has been read.
+        _ = driver.setInstrument(name: "Other", layout: KnobLayout(KnobLayout.macros(3).contents, revision: 1))
+        for number in 1...3 {
+            XCTAssertEqual(driver.fromDevice(mapped(number), now: 1), .init(), "not sent to 0")
+        }
+        XCTAssertEqual(driver.fromDevice(mapped(4), now: 1).messages, [blank(4)], "one that controls nothing has no value to wait for")
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 9000)), now: 1).turn, "where the last instrument left it")
+        XCTAssertEqual(driver.setValues([0, 0, 0, 0], texts: noTexts, revision: 0, now: 1.1), [], "the last instrument's")
+        XCTAssertEqual(driver.setValues([0.5, 1, 0], texts: ["a", "b", "c"], revision: 1, now: 1.3),
+                       [.message(.learnParameter(.macro(1, name: "Macro 1", position: 8192))),
+                        .message(.learnParameter(.macro(2, name: "Macro 2", position: 16383))),
+                        .message(.learnParameter(.macro(3, name: "Macro 3", position: 0)))])
+        XCTAssertNil(driver.fromDevice(.control(.knob(1, position: 3000)), now: 1.4).turn, "on its way there")
+        XCTAssertEqual(driver.fromDevice(.control(.knob(1, position: 16000)), now: 2).turn, KnobTurn(knob: 1, value: 16000.0 / 16383, revision: 1))
+    }
+
+    func testAnInstrumentLoadedOutsidePluginModeAnswersAtOnce() {
+        var driver = MacroPageDriver()
+        _ = driver.setInstrument(name: "Synth", layout: .macros(1))
+        _ = driver.setValues([1], texts: [""], now: 0)
+        _ = driver.enterPluginMode()
+        XCTAssertEqual(driver.fromDevice(mapped(1), now: 1).messages, [.message(.learnParameter(.macro(1, name: "Macro 1", position: 16383)))])
+        XCTAssertNotNil(driver.fromDevice(.control(.knob(0, position: 100)), now: 2).turn)
     }
 
     func testATouchedKnobIsNotMoved() {
