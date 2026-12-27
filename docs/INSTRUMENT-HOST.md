@@ -219,7 +219,8 @@ new one is told of the mode the device is in, as if the device had said it again
   with SIGSTOP. Whether one that hangs by itself holds the call too has not been tried. The app now makes that call away from the main thread. Where
   an instrument was left as it is, or an earlier load was never answered, it gives up any later load that takes more than 20 s, also one that is only
   slow, and says to quit the app and open it again. A load that answers after that is let go on the main thread. That a new copy of the app gets a process of its own there is an inference.
-  In `sbdev instrument` this has been observed to work with Pigments (2026-12-26). The pause did wait there until the stopped process had ended.
+  With `sbdev instrument` and Pigments, a load has been observed to be given up in this way, and the next one to work once the stopped process had
+  ended (2026-12-26). The pause waited until then too. The app itself has not been run through this.
 - **An audio format that an instrument refuses.** The app gives the instrument the format itself before the engine does, and a refusal is
   shown as an error. That the engine would have ended the app over one is an inference: no instrument has been seen to refuse.
 - **A new instrument's knobs** keep their places until the app has read the instrument's first values. Until then a turn moves nothing. If the
