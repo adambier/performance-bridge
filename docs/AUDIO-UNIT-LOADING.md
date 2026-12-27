@@ -2,7 +2,7 @@
 
 This page is for a plugin's developer, or anyone else who wants to see what this app does as a host. The app can load one software
 instrument (an Audio Unit of type `aumu`) at a time. The app's own text calls it the instrument, and this page calls it the plugin. The
-feature is in development. It is on the `learn` branch, not in a released version, and it is off until you turn it on (below).
+feature is in development. It is not in a released version yet, and it is off until you turn it on (below).
 
 Most of the code is in [`InstrumentPlayer.swift`](../Sources/InstrumentHost/InstrumentPlayer.swift). The names in parentheses are its
 functions. The audio engine is in [`InstrumentAudio.swift`](../Sources/InstrumentHost/InstrumentAudio.swift), and the save times are in
@@ -65,7 +65,7 @@ These commands build the app and turn the feature on. They need macOS 13 or late
 build, a network connection:
 
 ```bash
-git clone --branch learn https://github.com/adambier/performance-bridge.git
+git clone https://github.com/adambier/performance-bridge.git
 cd performance-bridge
 ./make-app.sh debug
 defaults write org.biers.performancebridge showsInstruments -bool true
