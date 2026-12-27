@@ -670,16 +670,21 @@ struct InstrumentsView: View {
                     instrumentMenu
                     if instruments.canLoad {
                         Button(instruments.needsReload ? "Reload" : "Activate") { instruments.load() }
+                            .fixedSize()
                     } else {
                         Button("Show Window") { instruments.showWindow() }
                             .disabled(instruments.status.phase != .loaded)
+                            .fixedSize()
                     }
                     if instruments.owner == .instruments {
                         // Apart from the others, so that a slip while playing doesn't silence the instrument.
                         Spacer(minLength: 24)
                         Button("Deactivate") { instruments.unload() }
+                            .fixedSize()
                     }
                 }
+                // As wide as the box allows: left to itself, the grid gives this column half its width, which cuts the buttons off.
+                .frame(width: 380, alignment: .leading)
             }
             GridRow {
                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])

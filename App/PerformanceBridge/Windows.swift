@@ -59,6 +59,7 @@ enum Windows {
     }
 
     /// Says which changes Undo works on in the Settings window: those shown, or else what is typed there.
+    @MainActor
     private final class UndoSource: NSObject, NSWindowDelegate {
         var shown: (view: UUID, manager: UndoManager)?
         private let typing = UndoManager()
