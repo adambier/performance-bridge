@@ -425,6 +425,7 @@ public struct RotoRelay: Sendable {
 
         if let mode = Self.knobMode(setBy: group, command) {
             let entering = mode == .plugin && knobMode != .plugin
+            let leavingAnothers = mode == .mix && knobMode == .plugin && !hostHasPluginMode
             knobMode = mode
             transportSwitchesActive = false
             if mode == .plugin {
@@ -435,6 +436,12 @@ public struct RotoRelay: Sendable {
                 lastMixMode = bytes
                 if Self.isAllTracksMode(bytes) { lastAllTracksMode = bytes }
                 if hostHasMixMode {
+                    // A host that started while another owner had PLUGIN mode was told nothing, and SET MIX TRACK MODE alone
+                    // doesn't bring it up.
+                    if leavingAnothers, !Self.isAllTracksMode(bytes) {
+                        output.decisions.append(RotoRelayDecision(source: .relay, route: .toHost, bytes: forHost(lastAllTracksMode),
+                                                                  rule: "the device's last SET MIX ALL TRACKS MODE, which brings up a new host"))
+                    }
                     output.decisions.append(RotoRelayDecision(source: .device, route: .toHost, bytes: lastMixModeForHost,
                                                               rule: "now in MIX mode, which the host has"))
                     output.decisions += sendCountForDevice

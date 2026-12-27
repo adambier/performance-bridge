@@ -469,6 +469,7 @@ struct DAWSettingsView: View {
                         label("Both arrows")
                         Toggle("Switch MIX mode when pressed together", isOn: Binding(
                             get: { model.daw.arrowsChooseMixer }, set: { model.setArrowsChooseMixer($0) }))
+                            .accessibilityLabel("Switch MIX mode when both arrow buttons are pressed together")
                             .frame(minHeight: E16SettingsView.rowHeight)
                     }
                 }

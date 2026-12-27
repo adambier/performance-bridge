@@ -671,6 +671,17 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertTrue(rig.deviceHas(RotoOutgoing.transportStatus(RotoTransportStatus()).bytes))
     }
 
+    func testPluginModeEnteredWhileWaitingIsAnswered() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        rig.wait(0.5)
+        rig.fromDevice(Rig.pluginMode)
+        rig.clear()
+        rig.wait(1)
+        XCTAssertTrue(rig.deviceHas(Rig.noPlugins))
+        XCTAssertFalse(rig.session.hostHasMixMode)
+    }
+
     /// Two quick actions can arrive together; the second belongs to the owner the first one chose.
     func testAModeMessageDeliveredWithAPressGoesToTheNewOwner() {
         let pan = Rig.sx(0x0C, 0x01, 0x01, 0x01, 0x00, 0x00)

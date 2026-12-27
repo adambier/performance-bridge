@@ -83,8 +83,8 @@ extension RotoSessionStep {
 ///
 /// Pure: no input or output, and the time is passed in.
 struct RotoSession {
-    /// How long a host that has been heard may take to answer SET PLUGIN MODE or REQUEST TRANSPORT
-    /// STATUS before it is taken to be gone, in seconds. A starting value: Bitwig Studio has been
+    /// How long a host that has been heard may take to answer SET PLUGIN MODE, REQUEST TRANSPORT STATUS, or,
+    /// after a press of both arrow buttons, the MIX mode it was given, before it is taken to be gone, in seconds. A starting value: Bitwig Studio has been
     /// observed to answer within 8 ms (docs/ROTO-CONTROL.md, test 15).
     static let hostTimeout: Double = 1
 
@@ -350,9 +350,11 @@ struct RotoSession {
         if let since = arrowsGaveMixMode, now - since >= Self.hostTimeout {
             hostAnswers = false
             relay?.forgetHost()
+            let waiting = unanswered.map(\.message)
             unanswered = []
             step.append(setHostHasMixMode(false, hub: &hub, now: now))
             step.hostHasMixMode = false
+            for message in waiting where message != Self.requestTransportStatus { toDriver(message, hub: &hub, now: now, into: &step) }
             // The transport switches are waiting for a status, or show the lights of a host that is gone.
             if relay?.transportSwitchesActive == true { toDriver(Self.requestTransportStatus, hub: &hub, now: now, into: &step) }
             step.log.append("No answer on the app's MIDI port; MIX mode is back with TotalMix FX")

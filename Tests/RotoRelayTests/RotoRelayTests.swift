@@ -485,6 +485,16 @@ final class RotoRelayTests: XCTestCase {
         XCTAssertEqual(back.toDevice, [sends])
     }
 
+    func testAHostStartedDuringAnothersPluginModeIsBroughtUpInTheSingleTrackView() {
+        var relay = RotoRelay()
+        _ = relay.setHostHasMixMode(true)
+        _ = relay.setHostHasPluginMode(false)
+        _ = relay.fromDevice(setPluginMode)
+        XCTAssertEqual(relay.fromHost(sx(0x0A, 0x01)).toHost, [])
+        XCTAssertEqual(relay.fromDevice(setMixTrack).toHost, [setMixAllTracks, setMixTrack])
+        XCTAssertEqual(relay.fromDevice(setMixTrack).toHost, [setMixTrack])
+    }
+
     func testMixModeForANewHostKeepsTheTransportSwitches() {
         var relay = RotoRelay()
         _ = relay.fromDevice(requestTransport)
