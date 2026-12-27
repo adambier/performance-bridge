@@ -52,7 +52,8 @@ was quit was not recorded.
 - **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
   app's own list has "01 empty".
 - **Reload,** with builds 783, 784, and 786 and Ctrl-E (section 1).
-- **After a review,** with build 795 and Ctrl-E 1.1.5, run by a script with no hardware controller and no one at the controls:
+- **After a review,** with commit `b03968a` and Ctrl-E 1.1.5, run by a script with no hardware controller and no one at the controls. That
+  commit is build 795, but the copy that ran was built outside git and its log calls it build 1:
   - Deactivate Instrument: the state was read in 92 ms, 459,821 bytes, while the app's main thread waited (section 3), and the log has no
     notice that the instrument stopped answering. Quitting with the instrument active read the state the same way.
   - Reload Instrument, after the window was moved and the plugin's process was ended: the window opened where it had been. It did
