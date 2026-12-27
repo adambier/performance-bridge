@@ -5,7 +5,7 @@ import Foundation
 /// macOS doesn't say which process an Audio Unit runs in. It has been observed to use the process of the
 /// instrument before for the next one, so what an earlier load started counts too, also a load that was
 /// dropped for another or that failed. With more than one the instrument's isn't known, and none is ended.
-/// Pure.
+/// A load that macOS never answers is never over, so everything started after it goes on counting. Pure.
 struct InstrumentProcesses {
     /// Those that may be the loaded instrument's, or were the last one's.
     private(set) var current: Set<Int32> = []

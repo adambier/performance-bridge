@@ -35,6 +35,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     var assigns: String?
     private var assignedKnob: Int?, moved: [String] = []
     private var leftAudioStopped = false
+    /// The processes that this program stopped with SIGSTOP and must end itself.
+    private var stopped: [Int32] = []
     private var beat: Timer?, lastBeat = 0.0, longestWait = 0.0
     private var peak: Float = 0
     private var lastValues: [Double] = []
@@ -62,7 +64,9 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         player.onState = { [unowned self] in setup.state = $0 }
         player.onStatus = { [unowned self] status in
             switch status.phase {
-            case .failed(let reason): fail(reason)
+            case .failed(let reason):
+                stopped.forEach { kill($0, SIGKILL) }
+                fail(reason)
             case .loaded where !isRunning: isRunning = true; run()
             default: break
             }
@@ -167,6 +171,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         // Only the process this program's own instrument runs in. It is ended when it is let go.
         guard pids.count == 1 else { return }
         kill(pids[0], SIGSTOP)
+        stopped = pids
         player.setKnob(0, to: 0.25)
     }
 
@@ -209,7 +214,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         expect(uptime() - began < 1, String(format: "leaving it took %.1f s", uptime() - began))
         after(6) { [self] in
             expect(leftAudioStopped, "the audio left behind has stopped")
-            expect(player.status.phase == .loaded, "another copy loaded")
+            let phase = player.status.phase
+            expect(phase == .loaded, phase == .loading ? "another copy loaded (still loading: macOS may have put it in the stopped process)" : "another copy loaded")
             // This program stopped it, so it would stay.
             left.forEach { kill($0, SIGKILL) }
             finish()

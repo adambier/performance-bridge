@@ -20,7 +20,9 @@ Performance Bridge is not affiliated with or endorsed by the makers of the plugi
    version 3 alike.
 4. **Listen for changes** (`watchChanges`). The app adds a listener for `kAudioUnitProperty_PresentPreset` and an observer on the parameter
    tree.
-5. **Start the sound** (`start`). The app connects the plugin to an `AVAudioEngine` and sends notes to its `scheduleMIDIEventBlock`.
+5. **Start the sound** (`start`). The app sets the format of the plugin's first output bus (stereo, at the output device's sample rate),
+   after `deallocateRenderResources()` if the plugin was ready to render. It then connects the plugin to an `AVAudioEngine` and sends notes to
+   its `scheduleMIDIEventBlock`.
 6. **Show the window** (`showWindow`). It opens once a newly chosen plugin has loaded, unless that is turned off in Settings, or when the
    user asks for it. The view comes from `requestViewController` and goes in an ordinary `NSWindow`.
 

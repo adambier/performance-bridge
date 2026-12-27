@@ -142,7 +142,7 @@ final class InstrumentAudio {
         // A bus takes no other format while the instrument is ready to render.
         if plugin.renderResourcesAllocated { plugin.deallocateRenderResources() }
         do { try bus.setFormat(format) } catch {
-            throw InstrumentAudioError(text: "The instrument can’t play in stereo at \(Int(format.sampleRate)) Hz (error \((error as NSError).code)).")
+            throw InstrumentAudioError(text: "The instrument didn’t take the audio format (stereo, \(Int(format.sampleRate)) Hz; error \((error as NSError).code)).")
         }
     }
 
@@ -202,7 +202,7 @@ final class InstrumentAudio {
         func pause() {
             var overload = AudioHardware.address(kAudioDeviceProcessorOverload)
             AudioObjectRemovePropertyListener(deviceID, &overload, countOverload, counts)
-            // Not `stop()`, which lets go of the instrument's resources and so asks it.
+            // Not `stop()`, which releases the engine's resources and so may ask the instrument (an inference).
             engine.pause()
         }
     }

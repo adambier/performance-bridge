@@ -119,7 +119,7 @@ an Instruments tab. Every setting there takes effect at once:
 - **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
   (section 9).
 - **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s. With System output chosen, the app
-  also looks every 2 s at which output is the Mac's default, and moves the sound to a new one.
+  also looks every 2 s at which output is the Mac's default and moves the sound to a new one.
 - **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
   still counts as running. The instrument stays loaded as it is.
 - **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. When one that has
@@ -195,12 +195,14 @@ new one is told of the mode the device is in, as if the device had said it again
   without anyone at the controls, so the second try was checked with failures made on purpose. It came twice more on
   2026-12-26 (builds 783 and 784, Ctrl-E), and the second try worked.
 - **A stuck instrument whose process isn't known.** macOS has been observed to use one process for two instruments in turn. The app
-  therefore counts the processes of loads that failed, or that another choice overtook, as ones that may be the next instrument's. With more
-  than one it ends none and leaves the instrument as it is. The audio engine that held it is muted and then paused away from the main thread, so that it
+  therefore counts the processes of loads that failed, or that another choice overtook, as ones that may be the next instrument's. It ends a process
+  only when exactly one counts, and otherwise leaves the instrument as it is. It ends none for a version 3 instrument, since only version 2 ones have been
+  seen in a process of the kind it looks for. The audio engine that held it is muted and then paused away from the main thread, so that it
   doesn't go on rendering unheard. If the engine waits for the instrument, the pause waits with it and the app does not.
 - **An audio format that an instrument refuses.** The app gives the instrument the format itself before the engine does, and a refusal is
   shown as an error. That the engine would have ended the app over one is an inference: no instrument has been seen to refuse.
-- **A new instrument's knobs** keep their places until the app has read the instrument's first values. Until then a turn moves nothing.
+- **A new instrument's knobs** keep their places until the app has read the instrument's first values. Until then a turn moves nothing. If the
+  values can't be read at all (one control on the knobs gives none), the knobs stay blank.
 - **How the state is asked for.** `AUAudioUnit.fullState` is bridged to `kAudioUnitProperty_ClassInfo` for a version 2 instrument, but the two
   have been observed to reach a plugin in a process of its own on different threads: the property on its main thread and `fullState` on
   another. Asked for `fullState` with a sound of its maestro brass restored, Ctrl-E 1.1.5 stopped answering in 8 of 8 runs, and for `fullStateForDocument` in 2 of 2.
@@ -272,7 +274,7 @@ the volume at 0. It checks that a note sounds, that a macro set reads back, that
 changed, and that a saved state restores the macro. `--end-process` also ends the instrument's process
 and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung. `--unknown-process` does the same
 and leaves the process alone, as if the app didn't know which one it was. It has not been run yet.
-All passed with the first two, `--stop-process` with Pigments alone:[^check]
+All but `--unknown-process` passed with these instruments, `--stop-process` with Pigments alone:[^check]
 
 | Instrument | Macros | Process ended and loaded again |
 |---|---|---|

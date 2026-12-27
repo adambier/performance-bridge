@@ -462,7 +462,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// app wait for it too. If its process isn't known for certain, the instrument is only left alone.
     private func endStuckProcess() {
         let running = PluginProcess.running().intersection(watched.keys)
-        if endsStuckProcesses, running.count == 1, let pid = running.first {
+        // Only version 2 instruments have been seen in a process of the kind looked for, so none is ended for a version 3 one.
+        if endsStuckProcesses, !isVersion3, running.count == 1, let pid = running.first {
             log("ending its process, \(pid), which doesn’t answer")
             kill(pid, SIGKILL)
             stuckEnded = Self.now()

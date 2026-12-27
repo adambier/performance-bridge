@@ -21,9 +21,9 @@ final class EngineWatchTests: XCTestCase {
                 guard let self, let packet = try? OSCPacket(decoding: bytes), packet.messages.contains(where: { $0.address == "/sendall" }) else { return }
                 self.lock.lock()
                 self.count += 1
-                let answers = self.answers
+                let answers = self.answers, channels = 39 + self.count
                 self.lock.unlock()
-                if answers { self.answer() }
+                if answers { self.answer(channels: channels) }
             }
         }
 
@@ -33,9 +33,10 @@ final class EngineWatchTests: XCTestCase {
             set { lock.lock(); answers = newValue; lock.unlock() }
         }
 
-        /// Enough channels with a setting that only a whole answer has, so that the engine doesn't ask again.
-        func answer() {
-            for channel in 0..<40 {
+        /// Enough channels with a setting that only a whole answer has, so that the engine doesn't ask again, and one more each
+        /// time, so that a test can see that the engine has taken the answer.
+        func answer(channels: Int) {
+            for channel in 0..<channels {
                 for (name, value) in [("name", OSCArgument.string("In \(channel)")), ("stereo", .float(0)), ("color", .float(1)), ("mute", .float(0))] {
                     try? socket.send(OSCMessage("/input/\(channel)/\(name)", [value]).encoded(), to: "127.0.0.1", port: enginePort)
                 }
@@ -87,8 +88,7 @@ final class EngineWatchTests: XCTestCase {
         letItRun()
         XCTAssertEqual(mixer.asked, first, "not silent for long enough")
         clock.now = TotalMixWatch.silence
-        wait("asked") { mixer.asked == first + 1 }
-        letItRun()
+        wait("answered") { mixer.asked == first + 1 && engine.status.channelCount == 41 }
         clock.now += TotalMixWatch.answer + 0.1
         letItRun()
         XCTAssertTrue(engine.status.totalMixAnswering, "it answered")
