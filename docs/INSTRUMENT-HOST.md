@@ -61,9 +61,14 @@ was quit was not recorded.
   - Settings then showed Reload and Reload Without Saved Sound. The second loaded the instrument without its state and kept the old state
     in a file ending ".discarded.plist" (section 4).
 
-**The fixes from the review of stage A (2026-12-26), not yet run on a Mac.** They are following the Mac's default output, the format given before
-the engine's, the processes of dropped loads, the pause of an engine left behind (`sbdev instrument NAME --unknown-process`), a new
-instrument's knobs waiting for its values, and quitting on SIGTERM. Only the parts without Mac-only code have tests.
+**The fixes from the review of stage A on a Mac (2026-12-26).** With commit `81c4f37` they compiled as they were, and the tests pass. `sbdev instrument`
+passed with Pigments and with Model D, so both took the audio format given before the engine's, and `--stop-process` passed with Pigments.
+
+- **`--unknown-process` failed** with Pigments 7.0.1 on macOS 27.2. macOS sent the next copy to the stopped process, and the call that loads an instrument
+  held the main thread until that process was ended by hand, 168 s later. The load then failed with error −10875. The app makes the same
+  call, so it would freeze there too (an inference; section 3).
+- **Not run yet:** following the Mac's default output, quitting on SIGTERM, `--end-process` with these fixes, a new instrument's knobs waiting for its values on
+  a Roto-Control, and a load dropped for another. Only the parts without Mac-only code have tests.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -203,8 +208,12 @@ new one is told of the mode the device is in, as if the device had said it again
 - **A stuck instrument whose process isn't known.** macOS has been observed to use one process for two instruments in turn. The app
   therefore counts the processes of loads that failed, or that another choice overtook, as ones that may be the next instrument's. It ends a process
   only when exactly one counts, and otherwise leaves the instrument as it is. It ends none for a version 3 instrument, since only version 2 ones have been
-  seen in a process of the kind it looks for. The audio engine that held it is muted and then paused away from the main thread, so that it
+  seen in a process of the kind it looks for: Model D 1.6.0 has been observed to run in a process of its own extension, `ModelDExtensionInstrument`, with no new process of
+  that kind. The audio engine that held it is muted and then paused away from the main thread, so that it
   doesn't go on rendering unheard. If the engine waits for the instrument, the pause waits with it and the app does not.
+  Loading the next instrument is not safe there yet. With Pigments' process stopped and left, macOS has been observed to use it for the next copy
+  of Pigments, and `AVAudioUnit.instantiate`, called on the main thread, waited for it without an end (2026-12-26). The process was stopped
+  with SIGSTOP. Whether one that hangs by itself holds the call too has not been tried.
 - **An audio format that an instrument refuses.** The app gives the instrument the format itself before the engine does, and a refusal is
   shown as an error. That the engine would have ended the app over one is an inference: no instrument has been seen to refuse.
 - **A new instrument's knobs** keep their places until the app has read the instrument's first values. Until then a turn moves nothing. If the
@@ -279,7 +288,8 @@ instrument, the output, the keyboards turned off, the buffer size, and the plugi
 the volume at 0. It checks that a note sounds, that a macro set reads back, that the buffer can be
 changed, and that a saved state restores the macro. `--end-process` also ends the instrument's process
 and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung. `--unknown-process` does the same
-and leaves the process alone, as if the app didn't know which one it was. It has not been run yet.
+and leaves the process alone, as if the app didn't know which one it was. It fails with Pigments
+(section 3), and the check then waits until the stopped process is ended by hand.
 All but `--unknown-process` passed with these instruments, `--stop-process` with Pigments alone:[^check]
 
 | Instrument | Macros | Process ended and loaded again |
