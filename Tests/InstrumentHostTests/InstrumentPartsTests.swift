@@ -158,6 +158,38 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(readings.value(5, reported: 0.1), 0.1, "no such macro")
     }
 
+    func testAValueThePluginMayHaveLostIsSentAgain() {
+        var readings = MacroReadings(count: 2)
+        _ = readings.value(0, reported: 0.2)
+        XCTAssertNil(readings.valueToResend(0), "nothing was set")
+        readings.didSet(0, to: 0.6)
+        _ = readings.value(0, reported: 0.2)
+        XCTAssertEqual(readings.valueToResend(0), 0.6)
+        XCTAssertNil(readings.valueToResend(1), "the other macro")
+        _ = readings.value(0, reported: 0.6)
+        XCTAssertNil(readings.valueToResend(0), "it has arrived")
+        readings.didSet(0, to: 0.9)
+        _ = readings.value(0, reported: 0.3)
+        XCTAssertNil(readings.valueToResend(0), "the plugin has changed it since")
+        XCTAssertNil(readings.valueToResend(5), "no such macro")
+    }
+
+    func testAPluginThatReportsLateIsSentAValueOnlyAFewTimes() {
+        var readings = MacroReadings(count: 1)
+        _ = readings.value(0, reported: 0.2)
+        func sent() -> Int {
+            (0..<20).filter { _ in
+                XCTAssertEqual(readings.value(0, reported: 0.2), 0.6)
+                return readings.valueToResend(0) != nil
+            }.count
+        }
+        readings.didSet(0, to: 0.6)
+        XCTAssertEqual(sent(), 5)
+        XCTAssertEqual(sent(), 0)
+        readings.didSet(0, to: 0.6)
+        XCTAssertEqual(sent(), 5, "a new turn starts anew")
+    }
+
     func testAValueSetBeforeAnyReportIsKept() {
         var readings = MacroReadings(count: 1)
         readings.didSet(0, to: 0.6)

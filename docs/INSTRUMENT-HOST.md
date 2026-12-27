@@ -205,6 +205,11 @@ new one is told of the mode the device is in, as if the device had said it again
   as long as the run lasted (up to 1 s). The cause is not known.[^late] The app keeps the value it set until
   the plugin reports something other than it did before (`MacroReadings`), so that the knob isn't turned
   back. While a plugin's reports are stuck, a macro moved in its own window doesn't reach the knob.
+- **A value that gets lost.** Memory V, Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and Synthx V have been observed to lose a value that is
+  scheduled right after a MIDI message, each time it was tried. The value arrives when it comes before the message or 3 ms
+  after it. Pigments, four other Arturia instruments, and four other makers' took it either way. Whether the cause is in the
+  instruments or in how macOS hands them the two is not known.[^lost] The app can't tell this from a late report, so it
+  sends the value again, up to five times, while the plugin's report stays as it was.
 - **A preset change.** Pigments and Serum 2 have been observed to send
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
@@ -672,7 +677,11 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
-
+[^lost]: 2026-12-27, on macOS 27.2.1, with a test program that loads one instrument in a process of its own, plays it to
+    BlackHole 2ch with a buffer of 64 samples, and reads the value back 0.06 s after each set, 25 times for each order. The six
+    took 0 of 25 values scheduled right after a control change, and 25 of 25 scheduled alone, before it, 3 ms after it, or
+    sent again 0.02 s later. The ones that took it either way: Pigments, Acid V, Buchla Easel V, Clavinet V,
+    VOX Continental V2, Vital, Surge XT, Serum 2, and Manis Iteritas.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).

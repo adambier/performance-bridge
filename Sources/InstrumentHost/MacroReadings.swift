@@ -7,16 +7,23 @@ import Foundation
 /// Lie, Chromaphone 3, and Ultra Analog VA-3 have been observed to take a value and go on reporting the
 /// one before (docs/INSTRUMENT-HOST.md). A value the app has set is therefore kept until the plugin
 /// reports something other than it did before, so that a knob isn't turned back.
+///
+/// Memory V and five more of Arturia's instruments have been observed to lose a value that reaches them right
+/// after a MIDI message. From here that looks the same as a late report, so the value is also sent again a few times.
 struct MacroReadings {
     /// How near a report must be to the value set to be that value.
     private static let tolerance = 0.001
     private var reported: [Double?]
     private var set: [Double?]
+    /// How many times a value is sent again while the plugin's report stays as it was, and how many are left for each.
+    private static let resends = 5
+    private var resendsLeft: [Int]
 
     /// Makes readings for `count` macros, with nothing reported or set.
     init(count: Int) {
         reported = [Double?](repeating: nil, count: count)
         set = reported
+        resendsLeft = [Int](repeating: 0, count: count)
     }
 
     /// Readings for another list of controls: each keeps what is known of the one at that place in this
@@ -27,6 +34,7 @@ struct MacroReadings {
             guard let place, reported.indices.contains(place) else { continue }
             next.reported[index] = reported[place]
             next.set[index] = set[place]
+            next.resendsLeft[index] = resendsLeft[place]
         }
         return next
     }
@@ -35,6 +43,15 @@ struct MacroReadings {
     mutating func didSet(_ macro: Int, to value: Double) {
         guard set.indices.contains(macro) else { return }
         set[macro] = value
+        resendsLeft[macro] = Self.resends
+    }
+
+    /// The value to send to the plugin again, or `nil` where it has reported a change since the value was set or
+    /// has been sent it often enough. Ask once after each `value(_:reported:)`.
+    mutating func valueToResend(_ macro: Int) -> Double? {
+        guard set.indices.contains(macro), let value = set[macro], resendsLeft[macro] > 0 else { return nil }
+        resendsLeft[macro] -= 1
+        return value
     }
 
     /// The value to show for a macro, given what the plugin reports now.
