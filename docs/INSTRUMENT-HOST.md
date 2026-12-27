@@ -464,7 +464,10 @@ changed (Adam).
   lists in `docs/arturia-parameters/` has two such controls.
 - The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
 - There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
-  one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
+  one, and the Roto-Control has it once something is on it. A knob learned on a page that isn't there yet adds the page once
+  LEARN is off (since 2026-12-26, not yet tried on a Roto-Control). Before that the app dropped it without a sign. Adam
+  observed this with Pigments, which had one page: he used LEARN on a blank second page and nothing was saved. The cause is an
+  inference from the code. How the device came to show a second page is not known.
 - The app knows which page the device shows by the numbers of the knobs it asks for. Under the project's own hashes the device has been
   observed to number the second page's knobs 9 to 16 and to send no page index with an arrow button. Under Bitwig's it sent
   the index, and the numbers were 1 to 8 on every page (`docs/ROTO-CONTROL.md`, tests 22 and 25). The app answers with the number it is asked for. From build 756, when
