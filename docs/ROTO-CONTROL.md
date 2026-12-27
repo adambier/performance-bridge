@@ -76,6 +76,7 @@ words ("inference", "untested").
     firmware 4.0.0.
 [^test-25]: [Test 25](#test-25-2026-12-26-the-second-page-and-learn-on-it) (2026-12-26), section 9; firmware not read again.
 [^test-26]: [Test 26](#test-26-2026-12-26-a-page-past-the-last-one) (2026-12-26), section 9; firmware not read again.
+[^mcu-806]: Two logs of build 806 of the app with `--log-relay` (2026-12-26). In each, 16 SysEx messages beginning `F0 00 00 66` came in on the app's port: `10 00`, `11 00`, `17 00`, and so on. The first 16 came in MIX mode and were dropped; the second 16 came in PLUGIN mode and were passed on.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
@@ -332,6 +333,12 @@ bits is from Bitwig's and Logic's code.[^bitwig][^logic] The rest:
 - **CC 64.** The Roto-Control sends it, with a knob's index as the value, and Ableton then sets that knob's parameter to its default.[^ableton] The SysEx doc names it "level at 0 dB" without saying what triggers it. With type `01`, in all-tracks level mode, the Roto-Control sent it each time a knob landed in its 0 dB indent: ten times out of ten passes, always with the knob reporting exactly 13926 in the same millisecond, and the knob then said nothing for 32–601 ms. Seen: the indent was too weak to feel. With type `02` there was no CC 64 in 31 passes of knob 1 through 13926 (12 in level mode, 19 in pan mode).[^test-3] Melbourne Instruments' release notes add 0 dB indents for volume (3.0.1, Logic) and for volume and send knobs (3.1.0, all three DAWs).[^release-notes] Sends, and the exact position of the `02` indent (section 3), are untested. With type `01`, CC 64 has therefore been observed only as a notice that a knob reached the indent, not as a reset gesture; a TotalMix FX driver that claims `02` will not see it.
 - **Meters hold.** A meter has been observed to stay where it was set until the host sets it again; the host sends the falls as well as the rises.[^test-2]
 - **Meter values.** Ableton sends a track's meter as Live's meter reading (0–1) times 127, at most 12 times a second.[^ableton] How Live scales that reading is not in the integration, so the mapping from TotalMix FX's dB levels to 0–127 is this project's choice, still to be made.
+
+**Other programs on the app's port.** A program can send to every MIDI port there is. Mackie Control messages have been
+observed to arrive on the app's virtual port, 16 each time the app was opened, and to be passed on to the Roto-Control
+in PLUGIN mode, with no fault seen.[^mcu-806] Which program sent them wasn't recorded. The app now passes on only the
+Roto-Control's own SysEx and control changes on channel 16, which is all that Melbourne Instruments' Bitwig extension sends
+(a reading of its code).
 
 ## 6. Feedback to the Roto-Control
 

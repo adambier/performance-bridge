@@ -230,8 +230,8 @@ public struct BridgeStatus: Equatable, Sendable {
     public var rotoHostHasMixMode = false
     /// Whether the Roto-Control's arrow buttons choose who has it (`BridgeSettings.rotoArrowsChooseMixer`).
     public var rotoArrowsChooseMixer = false
-    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on, or with the
-    /// app's own instrument as `pluginModeOwner`.
+    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on, or where the app can host an
+    /// instrument (`BridgeSettings.hostsInstruments`).
     public var rotoInPluginMode = false
     /// Who has PLUGIN mode.
     public var pluginModeOwner = RotoPluginModeOwner.program
@@ -329,7 +329,7 @@ public final class BridgeEngine: @unchecked Sendable {
     /// so the app can save it. Set it before `start()`.
     public var onLayoutChange: (@Sendable (PerformanceLayout) -> Void)?
     /// Called with whether the program on the virtual port now has MIX mode, whenever the Roto-Control's arrow
-    /// buttons change that, so the app can save it. Called with the lock released.
+    /// buttons change that, so the app can save it: for the program, once it has answered. Called with the lock released.
     public var onRotoHostHasMixModeChange: (@Sendable (Bool) -> Void)?
     /// Called with whether the E16 now uses channel strips whenever the layout changes, on the
     /// device's Shift page or in the app, so the app can save it (`e16FourChannelStrips`). Called
@@ -428,7 +428,7 @@ public final class BridgeEngine: @unchecked Sendable {
         roto = RotoSession(id: rotoID, relays: settings.rotoEnabled && (hasPort || settings.hostsInstruments),
                            hostHasMixMode: hasPort && settings.rotoHostHasMixMode, pluginModeOwner: settings.pluginModeOwner)
         roto.logsRelay = settings.logsRotoRelay
-        roto.arrowsChooseMixer = hasPort && settings.rotoArrowsChooseMixer
+        _ = roto.setArrowsChooseMixer(hasPort && settings.rotoArrowsChooseMixer, hub: &hub, now: 0)
         var rows: [LaunchControlModel: LaunchControlSendRows] = [:]
         for model in LaunchControlModel.allCases {
             rows[model] = LaunchControlSendRows(layout: model, choices: settings.launchControlSends[model] ?? [])
@@ -1051,7 +1051,7 @@ public final class BridgeEngine: @unchecked Sendable {
     public func setRotoArrowsChooseMixer(_ on: Bool) {
         guard settings.rotoHostPortName != nil else { return }
         lock.lock()
-        roto.arrowsChooseMixer = on
+        carryOut(roto.setArrowsChooseMixer(on, hub: &hub, now: now))
         lock.unlock()
         publishStatusIfChanged()
     }
@@ -1145,8 +1145,10 @@ public final class BridgeEngine: @unchecked Sendable {
 
     private func fromRotoHost(_ bytes: [UInt8]) {
         lock.lock()
-        carryOut(roto.fromHost(bytes, hub: &hub, now: now))
+        let step = roto.fromHost(bytes, hub: &hub, now: now)
+        carryOut(step)
         lock.unlock()
+        if let hasIt = step.hostHasMixMode { onRotoHostHasMixModeChange?(hasIt) }
         publishStatusIfChanged()
     }
 

@@ -153,6 +153,8 @@ public struct RotoRelay: Sendable {
     /// TRACKS MODE with every byte 0 (audio tracks, level, mute, send 0) if it has sent neither. Its track set
     /// follows SET ALL TRACKS MODE.
     public private(set) var lastMixMode: [UInt8] = [0xF0, 0x00, 0x22, 0x03, 0x02, 0x0C, 0x01, 0x00, 0x00, 0x00, 0x00, 0xF7]
+    /// The last SET MIX ALL TRACKS MODE, kept while the device shows a single track.
+    private var lastAllTracksMode: [UInt8] = [0xF0, 0x00, 0x22, 0x03, 0x02, 0x0C, 0x01, 0x00, 0x00, 0x00, 0x00, 0xF7]
 
     private var deviceParser = RotoMIDIParser()
     private var hostParser = RotoMIDIParser()
@@ -416,7 +418,10 @@ public struct RotoRelay: Sendable {
         }
         if group == 0x0A, command == 0x0A { transportSwitchesActive = true }
         // Kept with the last mode, so that an owner told that mode later is told the set the device shows.
-        if group == 0x0C, command == 0x05, bytes.count > 7, Self.isAllTracksMode(lastMixMode) { lastMixMode[7] = bytes[7] }
+        if group == 0x0C, command == 0x05, bytes.count > 7 {
+            lastAllTracksMode[7] = bytes[7]
+            if Self.isAllTracksMode(lastMixMode) { lastMixMode[7] = bytes[7] }
+        }
 
         if let mode = Self.knobMode(setBy: group, command) {
             let entering = mode == .plugin && knobMode != .plugin
@@ -428,6 +433,7 @@ public struct RotoRelay: Sendable {
                 if entering, hostHasPluginMode { appendReplay(to: &output) }
             } else {
                 lastMixMode = bytes
+                if Self.isAllTracksMode(bytes) { lastAllTracksMode = bytes }
                 if hostHasMixMode {
                     output.decisions.append(RotoRelayDecision(source: .device, route: .toHost, bytes: lastMixModeForHost,
                                                               rule: "now in MIX mode, which the host has"))
@@ -527,7 +533,13 @@ public struct RotoRelay: Sendable {
     /// inference that the extension then asks for nothing more).
     var sentToHostOnDAWStarted: [[UInt8]] {
         var messages: [[UInt8]] = []
-        if hostHasDevice { messages.append(knobMode == .plugin ? Self.setPluginModeForHost : lastMixModeForHost) }
+        if hostHasDevice, knobMode == .plugin {
+            messages.append(Self.setPluginModeForHost)
+        } else if hostHasDevice {
+            // SET MIX TRACK MODE alone doesn't bring up a new instance.
+            if !Self.isAllTracksMode(lastMixMode) { messages.append(forHost(lastAllTracksMode)) }
+            messages.append(lastMixModeForHost)
+        }
         if transportSwitchesActive { messages.append(Self.requestTransportStatusForHost) }
         return messages
     }
@@ -536,9 +548,11 @@ public struct RotoRelay: Sendable {
     private static func isAllTracksMode(_ bytes: [UInt8]) -> Bool { bytes.count > 8 && bytes[5] == 0x0C && bytes[6] == 0x01 }
 
     /// `lastMixMode` as the host is told it: of the audio tracks where `trackSetsAreLocal`.
-    private var lastMixModeForHost: [UInt8] {
-        guard trackSetsAreLocal, Self.isAllTracksMode(lastMixMode) else { return lastMixMode }
-        var bytes = lastMixMode
+    private var lastMixModeForHost: [UInt8] { forHost(lastMixMode) }
+
+    private func forHost(_ mode: [UInt8]) -> [UInt8] {
+        guard trackSetsAreLocal, Self.isAllTracksMode(mode) else { return mode }
+        var bytes = mode
         bytes[7] = 0
         return bytes
     }
@@ -564,7 +578,7 @@ public struct RotoRelay: Sendable {
     /// The Roto-Control's protocol from a host is its own SysEx and control changes on channel 16
     /// (docs/ROTO-CONTROL.md, section 5), and the Bitwig extension sends nothing else (a reading of its code). Anything
     /// else on the port is another program's, which may send to every port there is: Mackie Control messages have
-    /// been observed to arrive.
+    /// been observed to arrive (docs/ROTO-CONTROL.md, section 5).
     private static func notForTheDevice(_ bytes: [UInt8]) -> RotoRelayDecision {
         RotoRelayDecision(source: .host, route: .dropped, bytes: bytes, rule: "not a message for a Roto-Control")
     }

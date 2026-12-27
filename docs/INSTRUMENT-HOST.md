@@ -173,8 +173,8 @@ The pure parts are tested on every platform. The rest is a placeholder outside m
 **PLUGIN mode's two owners.** One `RotoRelay` routes the device's messages, and is told whether the program on the port
 has PLUGIN mode. If it doesn't, PLUGIN mode's messages go to the instrument's page, and the program still has the transport
 switches and, if the user gave it that, MIX mode. (Until 2026-12-26 the instrument had a relay of its own and the program
-had nothing while an instrument was active.) `RotoSession` tells the page of every change of mode directly. This has not been run with
-Bitwig Studio since `docs/ROTO-CONTROL.md`, test 21. After a change of owner, the new one is told of the mode the device
+had nothing while an instrument was active.) `RotoSession` tells the page of every change of mode directly. The change to one relay has
+been tested only against simulated messages, not with the Roto-Control or a DAW. After a change of owner, the new one is told of the mode the device
 is in, as if the device had said it again.
 
 ## 3. What it relies on

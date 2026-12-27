@@ -69,8 +69,8 @@ the only DAW it has been run with. The app's engine then routes by the device's 
 - **A new handshake** (PING DAW) keeps the port away from the device until the device says that it
   is in PLUGIN mode again, unless the port has MIX mode too.
 
-Later that day the app got a second owner for PLUGIN mode, an instrument it hosts itself, and a
-setting that chooses between the two (`docs/INSTRUMENT-HOST.md`).
+Later that day the app got a second owner for PLUGIN mode, an instrument it hosts itself, which has it
+while it is active (`docs/INSTRUMENT-HOST.md`).
 
 `--log-relay` prints the SysEx messages that pass. A setup page and the names in section 10,
 item 10, are not in the app.
@@ -88,11 +88,17 @@ holds two choices. The options above still work, whatever Settings says.
   "MIX-TRACKS" is TotalMix FX and "MIX-RTN" the DAW. Only a press counts, not the set the device starts
   with. A choice made in Settings can't change the name on the screen. The cost: Melbourne
   Instruments' extension uses the same press for the DAW's return and master tracks, which can't be reached
-  while the setting is on. The DAW is told of its audio tracks each time.
-- **A press doesn't strand the mixer.** If no DAW has been heard, or the one heard doesn't answer within
-  1 second, MIX mode stays with or goes back to TotalMix FX. A choice made in Settings stands, with a DAW or without.
+  while the setting is on. The DAW is told of its audio tracks each time, also when the setting is turned on.
+- **A press that gives MIX mode to the DAW is undone** if no DAW has been heard or the one heard doesn't
+  answer within 1 second. The choice is kept for the next launch only once the DAW has answered. If the DAW quits
+  later, or isn't running at the next launch, MIX mode stays with it until the user presses the arrows or changes the
+  setting. One press is then enough, on either track set.
 - **Only the Roto-Control's own messages pass** from the port to the device: its SysEx, and control changes on
-  channel 16. Mackie Control messages from another program had reached the port and been passed on.
+  channel 16. Mackie Control messages from another program had reached the port and been passed on (`docs/ROTO-CONTROL.md`, section 5).
+- **To check with the devices:** all of the above with Bitwig Studio; what the Roto-Control sends when both arrows are
+  pressed in PLUGIN mode, in the single-track view, and while the transport switches show; whether strips of TotalMix FX
+  stay on the screen when a DAW with fewer than eight tracks gets MIX mode; and whether the meters of tracks that are
+  muted in the DAW stay dim once TotalMix FX has MIX mode again (the extension sends `0C 0C`, and the app doesn't).
 
 ## 1. The aim
 

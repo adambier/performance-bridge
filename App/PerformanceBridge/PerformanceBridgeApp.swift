@@ -417,11 +417,10 @@ struct DAWSettings: Equatable {
                     arrowsChooseMixer: defaults.object(forKey: Key.arrowsChooseMixer) as? Bool ?? true)
     }
 
-    func save(_ defaults: UserDefaults = .standard) {
-        defaults.set(isOn, forKey: Key.isOn)
-        defaults.set(hasMixer, forKey: Key.hasMixer)
-        defaults.set(arrowsChooseMixer, forKey: Key.arrowsChooseMixer)
-    }
+    // Each is saved alone, so that a default the user hasn't touched stays a default.
+    func saveIsOn(_ defaults: UserDefaults = .standard) { defaults.set(isOn, forKey: Key.isOn) }
+    func saveHasMixer(_ defaults: UserDefaults = .standard) { defaults.set(hasMixer, forKey: Key.hasMixer) }
+    func saveArrowsChooseMixer(_ defaults: UserDefaults = .standard) { defaults.set(arrowsChooseMixer, forKey: Key.arrowsChooseMixer) }
 }
 
 /// The engine and its latest status, for the menu.
@@ -514,21 +513,21 @@ final class BridgeModel: ObservableObject {
     func setConnectsDAW(_ on: Bool) {
         guard on != daw.isOn else { return }
         daw.isOn = on
-        daw.save()
+        daw.saveIsOn()
         if engine.settings.rotoEnabled { apply(SavedSettings.load(), chosenByUser: false) }
     }
 
     /// Gives the Roto-Control's MIX mode to the DAW or to TotalMix FX: at once, and saved.
     func setDAWHasMixer(_ on: Bool) {
         daw.hasMixer = on
-        daw.save()
+        daw.saveHasMixer()
         engine.setRotoHostHasMixMode(on)
     }
 
     /// Sets whether the Roto-Control's arrow buttons switch MIX mode between the two: at once, and saved.
     func setArrowsChooseMixer(_ on: Bool) {
         daw.arrowsChooseMixer = on
-        daw.save()
+        daw.saveArrowsChooseMixer()
         engine.setRotoArrowsChooseMixer(on)
     }
 
@@ -794,7 +793,7 @@ final class BridgeModel: ObservableObject {
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
                 self.daw.hasMixer = hasIt
-                self.daw.save()
+                self.daw.saveHasMixer()
             }
         }
         engine.onE16SendsChange = { outputs in
@@ -821,6 +820,8 @@ final class BridgeModel: ObservableObject {
                 self.instruments?.engineChanged(status)
             }
         }
+        // As the engine starts, which `--mix-to-daw` can make other than what is saved.
+        daw.hasMixer = engine.settings.rotoHostHasMixMode
         instruments?.attach(engine)
         engine.start()
     }

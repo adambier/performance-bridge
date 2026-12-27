@@ -104,10 +104,8 @@ struct RotoSession {
     /// Whether the device's track sets choose who has MIX mode: "MIX-TRACKS" is TotalMix FX and "MIX-RTN" the host.
     /// Pressing both arrow buttons changes the set, which the firmware does by itself and shows on its MENU screen
     /// (docs/ROTO-CONTROL.md, test 10). Only a press counts: the set the device starts with changes nothing.
-    var arrowsChooseMixer = false {
-        didSet { relay?.trackSetsAreLocal = arrowsChooseMixer }
-    }
-    /// When the arrow buttons gave the host MIX mode, until it is heard.
+    private(set) var arrowsChooseMixer = false
+    /// When the arrow buttons gave the host MIX mode, until it is heard. Only then is the change reported, to be saved.
     private var arrowsGaveMixMode: Double?
     /// Whether SysEx passed between the device and the host is logged, for hardware tests.
     var logsRelay = false
@@ -146,7 +144,7 @@ struct RotoSession {
         page.leavePluginMode()
         presetNameIsOnDevice = false
         unanswered = []
-        arrowsGaveMixMode = nil
+        // `arrowsGaveMixMode` stays: whether the host answers has nothing to do with the device's connection.
     }
 
     /// Starts the handshake for ports just opened: the bytes for the device.
@@ -160,11 +158,16 @@ struct RotoSession {
     /// Takes bytes from the Roto-Control.
     mutating func fromDevice(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
-        guard let output = relay?.fromDevice(bytes) else {
+        guard relay != nil else {
             toDriver(bytes, hub: &hub, now: now, into: &step)
             return step
         }
-        carryOut(output, hub: &hub, now: now, into: &step)
+        // One message at a time, since a message can change who the next one is for.
+        for byte in bytes {
+            if let output = relay?.fromDevice([byte]), !output.decisions.isEmpty {
+                carryOut(output, hub: &hub, now: now, into: &step)
+            }
+        }
         return step
     }
 
@@ -177,6 +180,7 @@ struct RotoSession {
             if !hostAnswers { step.log.append("A program is sending Roto-Control messages to the app's MIDI port") }
             hostAnswers = true
             unanswered = []
+            if arrowsGaveMixMode != nil { step.hostHasMixMode = true }
             arrowsGaveMixMode = nil
         }
         carryOut(output, hub: &hub, now: now, into: &step)
@@ -194,16 +198,28 @@ struct RotoSession {
         return step
     }
 
+    /// Sets whether the arrow buttons choose who has MIX mode. A host that has it is told the mode again, since the track
+    /// set it is told of can change.
+    mutating func setArrowsChooseMixer(_ on: Bool, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
+        var step = RotoSessionStep()
+        guard on != arrowsChooseMixer else { return step }
+        arrowsChooseMixer = on
+        relay?.trackSetsAreLocal = on
+        if driver.isConnected, let output = relay?.mixModeForHost { carryOut(output, hub: &hub, now: now, into: &step) }
+        return step
+    }
+
     /// The user pressed both arrow buttons, and the device now shows the track set `set`.
     private mutating func chooseMixer(by set: RotoTrackSet, _ bytes: [UInt8], hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
         let toHost = set != .audio
         if toHost, hostHasMixMode, let output = relay?.mixModeForHost {
-            // Chosen in the app before, with the device still on the other set, which has just lost its page.
+            // Chosen in the app or kept from the last launch, with the device on the other set until now. The host has to
+            // answer here too, so that a press always brings TotalMix FX back where there is no host.
             carryOut(output, hub: &hub, now: now, into: &step)
+            arrowsGaveMixMode = now
         } else if toHost != hostHasMixMode, !toHost || hostAnswers {
             step.append(setHostHasMixMode(toHost, hub: &hub, now: now))
-            if toHost { arrowsGaveMixMode = now }
-            step.hostHasMixMode = toHost
+            if toHost { arrowsGaveMixMode = now } else { step.hostHasMixMode = false }
             step.log.append("The arrow buttons gave MIX mode to " + (toHost ? "the program on the app's MIDI port" : "TotalMix FX"))
         } else {
             // TotalMix FX has it already, or keeps it because there is no host that could take it.
@@ -334,8 +350,11 @@ struct RotoSession {
         if let since = arrowsGaveMixMode, now - since >= Self.hostTimeout {
             hostAnswers = false
             relay?.forgetHost()
+            unanswered = []
             step.append(setHostHasMixMode(false, hub: &hub, now: now))
             step.hostHasMixMode = false
+            // The transport switches are waiting for a status, or show the lights of a host that is gone.
+            if relay?.transportSwitchesActive == true { toDriver(Self.requestTransportStatus, hub: &hub, now: now, into: &step) }
             step.log.append("No answer on the app's MIDI port; MIX mode is back with TotalMix FX")
         }
         return step

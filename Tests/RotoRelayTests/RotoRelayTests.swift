@@ -466,7 +466,8 @@ final class RotoRelayTests: XCTestCase {
         XCTAssertEqual(relay.fromDevice(sx(0x0A, 0x02)).forLocal, [sx(0x0A, 0x02)], "the handshake stays local")
         XCTAssertEqual(relay.fromHost(sx(0x0A, 0x04, 0x00, 0x02)).toDevice, [sx(0x0A, 0x04, 0x00, 0x02)])
         XCTAssertEqual(relay.fromHost([0xBF, 12, 0x10]).toDevice, [[0xBF, 12, 0x10]])
-        XCTAssertEqual(relay.fromHost(sx(0x0A, 0x01)).toHost, [setMixTrack], "a host that starts again is told the mode")
+        XCTAssertEqual(relay.fromHost(sx(0x0A, 0x01)).toHost, [mixPan, setMixTrack],
+                       "a host that starts again is told the mode, first in a form that brings it up")
         XCTAssertEqual(relay.fromDevice(setPluginMode).decisions.count, 1, "nothing to replay: no other page has been drawn")
         XCTAssertTrue(relay.setHostHasMixMode(false).decisions.isEmpty, "PLUGIN mode is the host's either way")
         XCTAssertEqual(relay.fromDevice(setMixAllTracks).forLocal, [setMixAllTracks])

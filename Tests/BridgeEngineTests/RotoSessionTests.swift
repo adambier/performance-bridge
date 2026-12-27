@@ -562,7 +562,7 @@ final class RotoSessionTests: XCTestCase {
 
     private func arrowsRig(owner: RotoPluginModeOwner = .program, host: Bool = true) -> Rig {
         var rig = Rig(owner: owner)
-        rig.session.arrowsChooseMixer = true
+        rig.take(rig.session.setArrowsChooseMixer(true, hub: &rig.hub, now: rig.now))
         if host { rig.fromHost(Rig.dawStarted) }
         rig.clear()
         return rig
@@ -574,11 +574,14 @@ final class RotoSessionTests: XCTestCase {
             for round in 0..<2 {
                 rig.clear()
                 let given = rig.session.fromDevice(Self.mixReturns, hub: &rig.hub, now: rig.now)
-                XCTAssertEqual(given.hostHasMixMode, true, "round \(round)")
+                XCTAssertNil(given.hostHasMixMode, "not reported until the program answers")
+                XCTAssertTrue(rig.session.hostHasMixMode, "round \(round)")
                 XCTAssertEqual(given.toHost, Rig.mixMode, "the program is told of its tracks, not of its returns")
                 XCTAssertEqual(given.toDevice, [])
                 let count = Rig.sx(0x0A, 0x04, 0x00, 0x02)
-                rig.fromHost(count)
+                let answered = rig.session.fromHost(count, hub: &rig.hub, now: rig.now)
+                XCTAssertEqual(answered.hostHasMixMode, true)
+                rig.take(answered)
                 rig.totalMix(rename)
                 rig.wait(3)
                 XCTAssertEqual(rig.device, count, "the program answered, so it keeps MIX mode")
@@ -605,7 +608,7 @@ final class RotoSessionTests: XCTestCase {
         rig.clear()
         rig.fromDevice(Rig.sx(0x0C, 0x01, 0x01, 0x02, 0x00, 0x03))
         XCTAssertEqual(rig.host, Rig.sx(0x0C, 0x01, 0x00, 0x02, 0x00, 0x03))
-        rig.session.arrowsChooseMixer = false
+        rig.take(rig.session.setArrowsChooseMixer(false, hub: &rig.hub, now: rig.now))
         rig.clear()
         rig.fromDevice(Self.mixReturns)
         XCTAssertEqual(rig.host, Self.mixReturns, "without the shortcut the press is the program's own")
@@ -632,6 +635,63 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertFalse(rig.session.hostHasMixMode)
         XCTAssertFalse(rig.session.hostAnswers)
         XCTAssertTrue(rig.pageDrawn)
+    }
+
+    /// MIX mode kept with a program from the last launch, which isn't running now.
+    func testAPressAlwaysBringsTotalMixFXBackWithoutAProgram() {
+        for set in [Self.mixReturns, Self.mixTracks] {
+            var rig = Rig(hostHasMixMode: true)
+            rig.take(rig.session.setArrowsChooseMixer(true, hub: &rig.hub, now: rig.now))
+            rig.fromDevice([0xBF, 20, 0x7F])
+            XCTAssertEqual(rig.core.messages, [], "the user's choice stands until then")
+            rig.fromDevice(set)
+            rig.wait(RotoSession.hostTimeout + 0.1)
+            XCTAssertFalse(rig.session.hostHasMixMode)
+            rig.fromDevice([0xBF, 20, 0x7F])
+            XCTAssertEqual(rig.core.messages.count, 1)
+        }
+    }
+
+    func testAReplugDoesNotCancelTheWayBack() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        rig.wait(0.3)
+        rig.session.disconnect()
+        rig.wait(1)
+        XCTAssertFalse(rig.session.hostHasMixMode)
+    }
+
+    func testTransportAskedForWhileWaitingIsAnswered() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        rig.wait(0.3)
+        rig.fromDevice(Rig.transport)
+        rig.clear()
+        rig.wait(1)
+        XCTAssertTrue(rig.deviceHas(RotoOutgoing.transportStatus(RotoTransportStatus()).bytes))
+    }
+
+    /// Two quick actions can arrive together; the second belongs to the owner the first one chose.
+    func testAModeMessageDeliveredWithAPressGoesToTheNewOwner() {
+        let pan = Rig.sx(0x0C, 0x01, 0x01, 0x01, 0x00, 0x00)
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns + pan)
+        XCTAssertEqual(rig.host, Rig.mixMode + Rig.sx(0x0C, 0x01, 0x00, 0x01, 0x00, 0x00))
+        XCTAssertEqual(rig.device, [], "the driver draws nothing")
+        rig.fromHost(Rig.sx(0x0A, 0x04, 0x00, 0x02))
+        rig.clear()
+        rig.fromDevice(Self.mixTracks + pan)
+        XCTAssertEqual(rig.host, [])
+        XCTAssertFalse(rig.session.hostHasMixMode)
+    }
+
+    func testTurningTheShortcutOnShowsTheProgramsAudioTracks() {
+        var rig = Rig(hostHasMixMode: true)
+        rig.fromHost(Rig.dawStarted)
+        rig.fromDevice(Self.mixReturns)
+        rig.clear()
+        rig.take(rig.session.setArrowsChooseMixer(true, hub: &rig.hub, now: rig.now))
+        XCTAssertEqual(rig.host, Rig.mixMode)
     }
 
     /// The set the device is on when it connects or comes back to MIX mode is not a press.

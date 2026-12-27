@@ -467,14 +467,14 @@ struct DAWSettingsView: View {
                     }
                     GridRow {
                         label("Both arrows")
-                        Toggle("Press ← and → together to switch MIX mode", isOn: Binding(
+                        Toggle("Switch MIX mode when pressed together", isOn: Binding(
                             get: { model.daw.arrowsChooseMixer }, set: { model.setArrowsChooseMixer($0) }))
                             .frame(minHeight: E16SettingsView.rowHeight)
                     }
                 }
             }
             if model.connectsDAW {
-                Text("In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
+                Text("Bitwig Studio is the only DAW supported so far. In it, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of the Roto-Control controller, and turn off any other Roto-Control controller.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -482,9 +482,10 @@ struct DAWSettingsView: View {
         }
     }
 
-    /// Whether a DAW has been heard: a MIDI port can't tell who listens to it.
+    /// Whether a DAW has been heard: a MIDI port can't tell who listens to it, and one that quit is noticed only when it
+    /// doesn't answer.
     private var state: String {
-        if model.status.rotoHostAnswering { return "Connected" }
+        if model.status.rotoHostAnswering { return "DAW found" }
         if model.status.rotoEnabled, !model.status.rotoHostPortOpen { return "The MIDI port couldn’t be opened" }
         return "No DAW found"
     }
