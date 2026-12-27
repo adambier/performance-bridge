@@ -138,6 +138,14 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(readings.value(0, reported: 0.1), 0.1)
     }
 
+    /// CZ V's and DX7 V's preset files spell the labels' fields in ways of their own (docs/ARTURIA.md, section 4).
+    func testEachSpellingOfTheLabelsIsRead() {
+        for spelling in ["Macro1_Name", "Macro1Name", "Macro 1 Name"] {
+            let state = archive("Test Tone", macro1: "Shine").replacingOccurrences(of: "11 Macro1_Name", with: "\(spelling.count) \(spelling)")
+            XCTAssertEqual(preset(in: ["Controller State": state])?.macroLabels, ["Shine", nil, nil, nil], spelling)
+        }
+    }
+
     func testALabelFilledUpWithSpacesIsTrimmed() {
         XCTAssertEqual(preset(in: ["Controller State": archive("Test Tone", macro1: "Shine     ")])?.macroLabels.first, "Shine")
         XCTAssertEqual(preset(in: ["Controller State": archive("Test Tone", macro1: "    ")])?.macroLabels.first, .some(nil))
