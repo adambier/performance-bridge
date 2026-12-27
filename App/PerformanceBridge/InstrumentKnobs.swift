@@ -1,6 +1,7 @@
 // The Knobs list in Settings' Instruments tab: what each of the Roto-Control's knobs controls in the hosted
 // instrument, and its name.
 
+import AppKit
 import SwiftUI
 #if canImport(InstrumentHost)
 import InstrumentHost
@@ -171,46 +172,116 @@ private struct KnobRow: View {
     }
 }
 
-/// A searchable list of the instrument's controls.
+/// A searchable list of the instrument's controls. The arrow keys move through it from the search box, and Return
+/// chooses. It is a lazy stack, not a SwiftUI `List`: a `List` has been observed to make macOS log "Application
+/// performed a reentrant operation in its NSTableView delegate" as it opened and as a search was cleared, which macOS
+/// says will become an assertion (docs/INSTRUMENT-HOST.md, section 9).
 private struct ControlChooser: View {
-    let controls: [PluginControl]
-    let choose: (PluginControl) -> Void
-    @State private var search = ""
-    @State private var selected: PluginControl?
+    @State private var list: ControlSearch
+    private let choose: (PluginControl) -> Void
     @FocusState private var isSearching: Bool
+
+    init(controls: [PluginControl], choose: @escaping (PluginControl) -> Void) {
+        _list = State(initialValue: ControlSearch(controls))
+        self.choose = choose
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            TextField("Search", text: $search, prompt: Text("Search"))
+            TextField("Search", text: $list.text, prompt: Text("Search"))
                 .textFieldStyle(.roundedBorder)
                 .focused($isSearching)
-                .onSubmit {
-                    // A row that the search has since left out doesn't count as selected.
-                    let row = selected.flatMap { found.contains($0) ? $0 : nil }
-                    if let chosen = row ?? (search.isEmpty ? nil : found.first) { choose(chosen) }
-                }
-            if found.isEmpty {
+                .onSubmit { if let chosen = list.chosen { choose(chosen) } }
+            if list.found.isEmpty {
                 Text("No Controls Found")
                     .foregroundStyle(.secondary)
                     .frame(maxHeight: .infinity)
             } else {
-                List(found, id: \.self, selection: $selected) { control in
-                    Text(control.name)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        // Once the list has dealt with the click: choosing closes the list.
-                        .onTapGesture { DispatchQueue.main.async { choose(control) } }
-                }
+                rows
             }
         }
         .padding(12)
         .frame(width: 300, height: 340)
+        .background(ArrowKeys { list.move(down: $0) })
         .onAppear { isSearching = true }
     }
 
-    /// The controls whose names have every word typed.
-    private var found: [PluginControl] {
-        let words = search.split(separator: " ")
-        return words.isEmpty ? controls : controls.filter { control in words.allSatisfy { control.name.localizedCaseInsensitiveContains($0) } }
+    private var rows: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(list.found.enumerated()), id: \.offset) { row, control in
+                        ControlRow(name: control.name, isSelected: row == list.selected) { choose(control) }
+                    }
+                }
+            }
+            .onAppear { if let row = list.selected { scroll.scrollTo(row) } }
+            // Another search starts at its top, or at the selected row.
+            .id(list.text)
+            .onChange(of: list.selected) { row in
+                guard let row else { return }
+                scroll.scrollTo(row)
+                // The insertion point stays in the search box, so VoiceOver is told which row is selected.
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                    .announcement: list.found[row].name, .priority: NSAccessibilityPriorityLevel.high.rawValue
+                ])
+            }
+        }
+    }
+}
+
+/// One control in the list. A click chooses it.
+private struct ControlRow: View {
+    let name: String
+    let isSelected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            Text(name)
+                .lineLimit(1)
+                .foregroundStyle(Color(nsColor: isSelected ? .alternateSelectedControlTextColor : .labelColor))
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Color(nsColor: .selectedContentBackgroundColor) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Takes the up and down arrow keys typed in its window, which a text box would otherwise use to move the insertion
+/// point. SwiftUI's own way, `onKeyPress`, needs macOS 14.
+private struct ArrowKeys: NSViewRepresentable {
+    /// Called with whether the key was the down arrow.
+    let move: (Bool) -> Void
+
+    func makeNSView(context: Context) -> KeyView { KeyView() }
+    func updateNSView(_ view: KeyView, context: Context) { view.move = move }
+
+    final class KeyView: NSView {
+        var move: ((Bool) -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.take(event) == true ? nil : event
+            }
+        }
+
+        /// Whether the key was an arrow that moves the selection: not with a modifier key, and not while an input
+        /// method (e.g., for Japanese) is showing its own choices.
+        private func take(_ event: NSEvent) -> Bool {
+            let isDown = event.keyCode == 125, isUp = event.keyCode == 126
+            guard isDown || isUp, let window, event.window === window,
+                  event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+                  (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+            move?(isDown)
+            return true
+        }
     }
 }

@@ -29,7 +29,7 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
+**Not yet run on a Mac (2026-12-26).** The new list for choosing a control for a knob (section 9). Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
 assignments file that holds more than the app can use (section 9).
 
 **Run, but nothing reported yet (2026-12-26).** Nothing.
@@ -124,6 +124,7 @@ an Instruments tab. Every setting there takes effect at once:
 | `KeyboardInput`, `KeyboardMessages` | MIDI from the keyboards; channel messages only, so no clock and no SysEx |
 | `HostedKnobs` | The values, texts, and names of what is on the knobs |
 | `KnobAssignments`, `KnobLayout` | What each knob controls, the user's assignments, and their file (pure) |
+| `ControlSearch` | The searchable list of controls to choose from, and its arrow keys (pure) |
 | `MoveDetector` | Which control the user moved in the plugin's window (pure) |
 | `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
 | `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
@@ -512,8 +513,10 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
   "Control" and "Name" mean, which rows can be changed, what the page numbers stand for, and Reset Knobs to Macros…, which is dimmed
   while nothing is assigned over a macro and doesn't say why. He changed a knob by accident there, and nothing undoes that;
 - the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
-  and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. A scroll view with a
-  lazy stack gave none, but has no choosing with the arrow keys of its own. macOS says that the warning will become an assertion;
+  and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. macOS says that the
+  warning will become an assertion. A scroll view with a lazy stack gave none, so the list for choosing a control is one since 2026-12-26, with
+  arrow keys of the app's own (`ControlSearch`): up and down select a row while the search box keeps the insertion point, and Return chooses it. It has not been compiled or
+  run on a Mac yet. Channel Layout in Settings still has a SwiftUI list. Whether the warning has ever come from it is not recorded;
 - a second page whose macros the preset names;
 - whether an assigned knob goes to its control's value after a preset change. The names were seen to follow (2026-12-26);
 - CONTROL LEARNED on a third page, and for a knob other than the third on the second. The count from the first page is an inference there;
