@@ -5,6 +5,8 @@ keyboards through an audio interface, and put its macros on the Roto-Control's P
 MIX mode stays on TotalMix FX. This is stage A of three. The feature is hidden unless it is turned on
 (section 1).
 
+[AUDIO-UNIT-LOADING.md](AUDIO-UNIT-LOADING.md) is a shorter page for a plugin's developer, on how the app loads an Audio Unit and asks for its state.
+
 Performance Bridge is not affiliated with or endorsed by the makers of the instruments named here,
 Melbourne Instruments, or RME.
 
