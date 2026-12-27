@@ -250,6 +250,34 @@ final class MacroPageDriverTests: XCTestCase {
         XCTAssertEqual(told.count, 1, "the new knob's name and position")
     }
 
+    /// The numbers of a page the app doesn't have say too that they run on, so the page is still followed once LEARN
+    /// has added it.
+    func testThePageIsFollowedAfterLearnAddsOne() {
+        var driver = ready(4)
+        for number in 9...16 { _ = driver.fromDevice(mapped(number, on: number - 9), now: 1) }
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 2)
+        _ = driver.offer(cutoff, value: 0.5)
+        _ = driver.fromDevice(learned(10), now: 3)
+        var assignments = KnobAssignments()
+        assignments.assign(cutoff, to: 10)
+        _ = driver.setLayout(assignments.layout(macroCount: 4, controls: [cutoff], revision: 1), labels: [])
+        XCTAssertEqual(driver.pageIndex, 1)
+        for number in 1...8 { _ = driver.fromDevice(mapped(number), now: 4) }
+        XCTAssertEqual(driver.pageIndex, 0, "back on the first page")
+        let sent = driver.fromDevice(.message(.learnMode(false)), now: 5).messages
+        XCTAssertTrue(sent.contains(.message(.dawSelectPlugin(index: 0, macroPage: 0, force: false))))
+    }
+
+    /// A knob learned says which page the device shows, also if the device sent nothing on the way there.
+    func testAKnobLearnedSaysWhichPageIsShown() {
+        var driver = ready(16)
+        for number in 9...16 { _ = driver.fromDevice(mapped(number, on: number - 9), now: 1) }
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 2)
+        _ = driver.offer(cutoff, value: 0.5)
+        _ = driver.fromDevice(learned(1), now: 3)
+        XCTAssertEqual(driver.pageIndex, 0)
+    }
+
     func testANameIsNotSentForAKnobNotYetAskedFor() {
         var driver = ready(12)
         _ = driver.fromDevice(.message(.macroPage(1)), now: 1)

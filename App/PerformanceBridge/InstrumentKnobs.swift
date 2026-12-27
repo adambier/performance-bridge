@@ -290,8 +290,8 @@ private struct ControlRow: View {
     }
 }
 
-/// Takes the up and down arrow keys typed in its window, which a text box would otherwise use to move the insertion
-/// point. SwiftUI's own way, `onKeyPress`, needs macOS 14.
+/// Takes the up and down arrow keys typed while its window is on screen, there or in the window it belongs to, which a
+/// text box would otherwise use to move the insertion point. SwiftUI's own way, `onKeyPress`, needs macOS 14.
 private struct ArrowKeys: NSViewRepresentable {
     /// Called with whether the key was the down arrow.
     let move: (Bool) -> Void
@@ -326,7 +326,8 @@ private struct ArrowKeys: NSViewRepresentable {
             guard isDown || isUp, let window, window.isVisible,
                   let target = event.window, target === window || target === window.parent,
                   event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
-                  (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+                  ![window, target].contains(where: { ($0.firstResponder as? NSTextView)?.hasMarkedText() == true })
+            else { return false }
             move?(isDown)
             return true
         }

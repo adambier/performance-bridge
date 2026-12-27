@@ -374,7 +374,10 @@ public struct MacroPageDriver: Sendable {
             guard kind == .knob, (0..<KnobLayout.maximumKnobs).contains(control), instrumentName != nil,
                   let taken = offered else { return Answer() }
             offered = nil
-            newPage = values.indices.contains(control) ? nil : control / Self.pageSize
+            // The device shows the knob's page, also where it sent nothing on the way there.
+            let page = control / Self.pageSize
+            newPage = page < layout.pageCount ? nil : page
+            if newPage == nil { pageIndex = page }
             return Answer(learned: LearnedKnob(knob: control, control: taken))
         case .message(.macroPage(let index)):
             // The device then asks for its eight knobs again (`asked` says with which numbers).
@@ -422,12 +425,12 @@ public struct MacroPageDriver: Sendable {
         let number = mapping.parameterIndex - 1, page = number / Self.pageSize
         guard mapping.kind == .knob, instrumentName != nil, number >= 0,
               number % Self.pageSize == mapping.control, number < KnobLayout.maximumKnobs else { return }
+        if page > 0 { numbersRunOn = true }
         guard page < layout.pageCount else {
             // A blank page that isn't in the app: a turn there must not move what the last page shown had.
             forgetKnobs()
             return
         }
-        if page > 0 { numbersRunOn = true }
         guard numbersRunOn, page != pageIndex else { return }
         pageIndex = page
         forgetKnobs()
