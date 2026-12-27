@@ -11,9 +11,9 @@ final class ArturiaNameRelayTests: XCTestCase {
     private func value(_ item: UInt8, _ value: UInt8, id: UInt8 = 1) -> [UInt8] {
         ArturiaMk3Message.knobValue(item: Int(item), value: Int(value), id: Int(id))
     }
-    private func preset(_ name: String, _ kind: String = "Classic Synth Keys", id: UInt8 = 1) -> [UInt8] {
+    private func preset(_ name: String, _ kind: String = "Classic Synth Keys", id: UInt8 = 1, picture: UInt8 = 34) -> [UInt8] {
         [0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x00, id, 0x04, 0x10, 0x00] + Array(name.utf8) + [0x00, 0x01, 0x00, 0x00, 0x03]
-            + Array(kind.utf8) + [0x00, 0x04, 0x00, 0x00, 0x05, 0x7F, 0x7F, 0x7F, 0x00, 0x06, 34, 0x00, 0xF7]
+            + Array(kind.utf8) + [0x00, 0x04, 0x00, 0x00, 0x05, 0x7F, 0x7F, 0x7F, 0x00, 0x06, picture, 0x00, 0xF7]
     }
     private func screen(_ name: String, _ valueText: String, value: UInt8, id: UInt8 = 1) -> [UInt8] {
         [0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x00, id, 0x04, 0x1C, 0x00] + Array(valueText.utf8) + [0x00, 0x01]
@@ -37,13 +37,13 @@ final class ArturiaNameRelayTests: XCTestCase {
     private let hostNames = ["Brightness", "Timbre", "Time", "Movement", "FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volume"]
 
     /// A relay in PLUGIN mode whose host has selected Analog Lab V and described its first page.
-    private func relayWithHost(pluginName: String = "Analog Lab V", page: Int = 0) -> ArturiaNameRelay {
+    private func relayWithHost(pluginName: String = "Analog Lab V", page: Int = 0, names: [String]? = nil) -> ArturiaNameRelay {
         var relay = ArturiaNameRelay()
         relay.isInPluginMode = true
         _ = relay.fromHost(RotoOutgoing.pluginCount(1).bytes, now: 0)
         _ = relay.fromHost(plugin(0, pluginName), now: 0)
         _ = relay.fromHost(select(0, page: page), now: 0)
-        for (offset, name) in hostNames.enumerated() {
+        for (offset, name) in (names ?? hostNames).enumerated() {
             _ = relay.fromHost(learn(offset + 1, ""), now: 0)
             _ = relay.fromHost(mapped(offset + 1, name), now: 0)
             _ = relay.fromHost(learn(offset + 1, name), now: 0)
@@ -380,5 +380,189 @@ final class ArturiaNameRelayTests: XCTestCase {
         relay.isInPluginMode = false
         XCTAssertEqual(connectPlugin(&relay).toDevice, [])
         XCTAssertEqual(relay.tick(now: 12).toInstrument, [])
+    }
+
+    // MARK: Names by the host's own names
+
+    func testFixedLabelInstrumentsMacrosGetTheirLabelsWithNoKeyLabPort() {
+        var relay = ArturiaNameRelay()
+        relay.hasKeyLabPort = false
+        relay.isInPluginMode = true
+        _ = relay.fromHost(plugin(0, "Memory V"), now: 0)
+        _ = relay.fromHost(select(0), now: 0)
+        // Memory V's host names have no space; Jup-8000 V's have one.
+        XCTAssertEqual(relay.fromHost(learn(1, "Macro1"), now: 0).message, learn(1, "Brightness"))
+        XCTAssertEqual(relay.fromHost(learn(4, "Macro4"), now: 0).message, learn(4, "Movement"))
+        XCTAssertEqual(relay.fromHost(learn(5, "Cutoff"), now: 0).message, learn(5, "Cutoff"), "other names are left")
+
+        // Analog Lab V selected with no KeyLab port: nothing is said of a port there isn't.
+        var lab = ArturiaNameRelay()
+        lab.hasKeyLabPort = false
+        lab.isInPluginMode = true
+        _ = lab.fromHost(plugin(0, "Analog Lab V"), now: 0)
+        _ = lab.fromHost(select(0), now: 0)
+        _ = lab.tick(now: 1)
+        XCTAssertEqual(lab.tick(now: 10).notes, [], "nothing is said of a KeyLab port there isn't")
+        lab.hasKeyLabPort = true
+        _ = lab.tick(now: 15)
+        XCTAssertEqual(lab.tick(now: 20).notes.count, 1, "with one, it is said")
+
+        for name in ArturiaNameRelay.fixedLabelInstruments {
+            var other = relayWithHost(pluginName: name, names: ["Macro 1", "Macro 2", "Macro 3", "Macro 4"])
+            XCTAssertEqual(other.fromHost(learn(2, "Macro 2"), now: 1).message, learn(2, "Timbre"), name)
+        }
+        // Another plugin keeps its names.
+        var other = relayWithHost(pluginName: "Mini V4", names: ["Macro 1"])
+        XCTAssertEqual(other.fromHost(learn(1, "Macro 1"), now: 1).message, learn(1, "Macro 1"))
+    }
+
+    /// Pigments on the KeyLab port (its id, 13, and its preset screen's number, 45), loaded with
+    /// "Hanging Threads", and the host's names for its macros and two effect slots.
+    private func relayWithPigments(hostNames names: [String]) -> ArturiaNameRelay {
+        var relay = relayWithHost(pluginName: "Pigments", names: names)
+        _ = relay.fromInstrument(connect(id: 13), now: 10)
+        for (item, real) in [0, 101, 0, 35, 64, 64, 64, 64, 69].enumerated() {
+            _ = relay.fromInstrument(value(UInt8(item), UInt8(real), id: 13), now: 10.2)
+        }
+        _ = relay.fromInstrument(preset("Hanging Threads", "Evolving Keys", id: 13, picture: 45), now: 10.6)
+        return relay
+    }
+
+    func testPigmentsNamesComeFromThePresetsFile() {
+        // The extension has been observed to cut a name to 12 characters: "FX A1 Dry/We".
+        var relay = relayWithPigments(hostNames: ["Macro 1", "Macro 2", "Macro 3", "Macro 4", "FX A1 Dry/We", "FX A2 Dry/We",
+                                                  "FX AUX1 Dry/", "FX B1 Bypass"])
+        XCTAssertEqual(relay.instrument, "Pigments")
+        let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        XCTAssertEqual(relay.presetToRead, preset)
+        XCTAssertEqual(relay.presetValues.macros, [0, 101, 0, 35])
+        XCTAssertEqual(relay.presetValues.volume, 69)
+        // Compressor in A1, Pitch Shift Delay in A2, B1 empty, Delay in AUX1; the fourth label empty.
+        let output = relay.setPresetFile(preset, macroLabels: ["Timbre", "Time", "Inharmonicity", ""],
+                                         effects: [1: 13, 2: 15, 4: 0, 7: 8])
+        XCTAssertNil(relay.presetToRead, "read once")
+        let wanted = RotoNameFit.fit(["Timbre", "Time", "Inharmonicity", "", "A1 Compressor", "A2 Pitch Shift Delay",
+                                      "AUX1 Delay", ""], to: [Int](repeating: 12, count: 8))
+        XCTAssertEqual(output.toDevice, [mapped(1, wanted[0]), mapped(2, wanted[1]), mapped(3, wanted[2]), mapped(5, wanted[4]),
+                                         mapped(6, wanted[5]), mapped(7, wanted[6])])
+        XCTAssertEqual(relay.fromHost(learn(4, "Macro 4"), now: 12).message, learn(4, "Macro 4"), "an empty label leaves the host's")
+        XCTAssertEqual(relay.fromHost(learn(8, "FX B1 Bypass"), now: 12).message, learn(8, "FX B1 Bypass"), "an empty slot too")
+        XCTAssertFalse(relay.isActive, "the asking is for Analog Lab V alone")
+        XCTAssertEqual(relay.tick(now: 15).toInstrument, [])
+
+        // Another preset: the last names stay while its file is read, then give way to its own.
+        let changed = loadPreset(&relay, "Welcome", "Template", values: [0, 0, 0, 0, 64, 64, 64, 64, 85], at: 20)
+        XCTAssertEqual(changed.toDevice, [], "no host names in between (seen for about 60 ms, 2026-11-30)")
+        XCTAssertEqual(relay.presetToRead?.name, "Welcome")
+        let welcome = ArturiaNameRelayPreset(instrument: "Pigments", name: "Welcome", kind: "Template")
+        XCTAssertEqual(relay.setPresetFile(welcome, macroLabels: ["Timbre", "Time", "Unison", "Reverb"], effects: [7: 8, 8: 1]).toDevice,
+                       [mapped(3, "Unison"), mapped(4, "Reverb"), mapped(5, "FX A1 Dry/We"), mapped(6, "FX A2 Dry/We")],
+                       "AUX1's Delay is unchanged; A1 and A2 are empty")
+
+        // A preset whose file is not read in time: the host's names come back after a second.
+        _ = loadPreset(&relay, "Glass", "Pad", values: [1, 2, 3, 4, 64, 64, 64, 64, 85], at: 30)
+        XCTAssertEqual(relay.tick(now: 30.9).toDevice, [], "still waiting")
+        XCTAssertEqual(relay.tick(now: 31.1).toDevice.prefix(2), [mapped(1, "Macro 1"), mapped(2, "Macro 2")])
+    }
+
+    func testThePluginListDescribedAgainKeepsTheNames() {
+        var relay = relayWithPigments(hostNames: ["Macro 1"])
+        let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        XCTAssertEqual(relay.setPresetFile(preset, macroLabels: ["Timbre", nil, nil, nil], effects: nil).toDevice, [mapped(1, "Timbre")])
+        // As seen when a page was added: the plugin count, then the plugin's details again, here
+        // with a tick between them.
+        XCTAssertEqual(relay.fromHost(RotoOutgoing.pluginCount(1).bytes, now: 20).output.toDevice, [])
+        XCTAssertEqual(relay.tick(now: 20.02).toDevice, [])
+        XCTAssertEqual(relay.fromHost(plugin(0, "Pigments"), now: 20.04).output.toDevice, [])
+        XCTAssertEqual(relay.fromHost(learn(1, "Macro 1"), now: 20).message, learn(1, "Timbre"))
+    }
+
+    func testALoadThatChangesFewValuesIsKnownByItsMark() {
+        // As seen with Pigments from "Welcome" to "1986 Lead Arp" (2026-11-30): the screen shown
+        // before, `03 0F`, three values, and then the loaded preset's screen 14 ms after `03 0F`.
+        var relay = relayWithPigments(hostNames: ["Macro 1"])
+        let first = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        _ = relay.setPresetFile(first, macroLabels: ["Timbre", nil, nil, nil], effects: nil)
+        _ = relay.fromInstrument(preset("Hanging Threads", "Evolving Keys", id: 13, picture: 45), now: 20)
+        _ = relay.fromInstrument(loadMark, now: 20.002)
+        for (item, real) in [(8, 92), (0, 57), (4, 104)] {
+            _ = relay.fromInstrument(value(UInt8(item), UInt8(real), id: 13), now: 20.004)
+        }
+        _ = relay.fromInstrument(preset("1986 Lead Arp", "Arpeggio", id: 13, picture: 45), now: 20.016)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+        XCTAssertEqual(relay.presetToRead?.name, "1986 Lead Arp")
+        // Another screen within 0.25 s of the same `03 0F` is not another load.
+        _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 20.1)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+
+        // A screen scrolled to later, with no `03 0F` just before it, is not a load.
+        _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 20.4)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+        // Nor is one 0.3 s after `03 0F` (later than any load's screen).
+        _ = relay.fromInstrument(loadMark, now: 30)
+        _ = relay.fromInstrument(preset("Hanging On", "Percussive Keys", id: 13, picture: 45), now: 30.3)
+        XCTAssertEqual(relay.presetName, "1986 Lead Arp")
+    }
+
+    func testTheAskingsMarkIsNotALoad() {
+        var relay = relayWithHost()
+        _ = connectPlugin(&relay)
+        // As seen: a question, then `03 0F` with no values and the same preset's screen marked as changed.
+        XCTAssertEqual(relay.tick(now: 11.2).toInstrument, [[0xB0, 74, 28]])
+        _ = relay.fromInstrument(loadMark, now: 11.21)
+        _ = relay.fromInstrument(preset("Classic Jun Keys*"), now: 11.21)
+        _ = relay.fromInstrument(screen("Brightness", "0.220", value: 28), now: 11.22)
+        // A preset scrolled to just after it is not a load.
+        _ = relay.fromInstrument(preset("Classic Keys"), now: 11.35)
+        XCTAssertEqual(relay.presetName, "Classic Jun Keys")
+    }
+
+    func testTheUsersChangeStaysMarkedAfterTheSamePresetsScreen() {
+        var relay = relayWithHost()
+        _ = connectPlugin(&relay)
+        _ = relay.fromInstrument(value(1, 62), now: 40)
+        _ = relay.fromInstrument(loadMark, now: 40.01)
+        _ = relay.fromInstrument(preset("Classic Jun Keys*"), now: 40.02)
+        XCTAssertTrue(relay.isChangedByUser)
+    }
+
+    func testALoadKnownByItsMarkAsksOnlyWithItsOwnValues() {
+        var relay = relayWithHost()
+        _ = connectPlugin(&relay)
+        for t in stride(from: 11.2, through: 14.0, by: 0.05) { _ = relay.tick(now: t) }
+        for item in 0..<8 { _ = relay.fromInstrument(screen("N\(item)", "1", value: 0), now: 14.0) }
+        _ = relay.fromInstrument(preset("Classic Jun Keys"), now: 20)
+        _ = relay.fromInstrument(loadMark, now: 20.002)
+        for (item, real) in [(8, 92), (2, 57), (4, 104)] { _ = relay.fromInstrument(value(UInt8(item), UInt8(real)), now: 20.004) }
+        _ = relay.fromInstrument(preset("Classic Keys"), now: 20.016)
+        XCTAssertEqual(relay.presetName, "Classic Keys")
+        var asked: [[UInt8]] = []
+        for t in stride(from: 20.4, through: 26.0, by: 0.05) { asked += relay.tick(now: t).toInstrument }
+        // Only the knobs whose values this preset reported (items 2 and 4), not the last preset's.
+        XCTAssertFalse(asked.isEmpty)
+        XCTAssertEqual(Set(asked.map { $0[2] }), [57, 104])
+    }
+
+    func testTheExtensionsFittedNamesAreRecognized() {
+        // As the extension sent them in docs/ARTURIA.md, test 16.
+        let forms = ArturiaNameRelay.receivedForms(of: ["FX A1 Dry/Wet": "A1 Compressor", "FX AUX1 Dry/Wet": "AUX1 Delay"])
+        XCTAssertEqual(forms["FX A1Dry/Wet"], "A1 Compressor")
+        XCTAssertEqual(forms["FXAUX1Dr/Wet"], "AUX1 Delay")
+        XCTAssertEqual(forms["FX A1 Dry/We"], "A1 Compressor", "cut")
+    }
+
+    func testPigmentsFileNamesNeedPigmentsOnBothSides() {
+        // The host has Pigments selected, but Analog Lab V is on the KeyLab port.
+        var relay = relayWithHost(pluginName: "Pigments", names: ["Macro 1"])
+        _ = connectPlugin(&relay)
+        XCTAssertNil(relay.presetToRead)
+        // Pigments is on the KeyLab port, and the host has another plugin selected.
+        var other = relayWithPigments(hostNames: ["Macro 1"])
+        _ = other.fromHost(plugin(1, "Mini V4"), now: 11)
+        _ = other.fromHost(select(1), now: 11)
+        _ = other.fromHost(learn(1, "Macro 1"), now: 11)
+        let preset = ArturiaNameRelayPreset(instrument: "Pigments", name: "Hanging Threads", kind: "Evolving Keys")
+        XCTAssertEqual(other.setPresetFile(preset, macroLabels: ["Timbre", nil, nil, nil], effects: nil).toDevice, [])
+        XCTAssertEqual(other.fromHost(learn(1, "Macro 1"), now: 12).message, learn(1, "Macro 1"))
     }
 }
