@@ -515,8 +515,8 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 - the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
   and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. macOS says that the
   warning will become an assertion. A scroll view with a lazy stack gave none, so the list for choosing a control is one since 2026-12-26, with
-  arrow keys of the app's own (`ControlSearch`): up and down select a row while the search box keeps the insertion point, and Return chooses it. It has not been compiled or
-  run on a Mac yet. Channel Layout in Settings still has a SwiftUI list. Whether the warning has ever come from it is not recorded;
+  arrow keys of the app's own (`ArrowKeys` catches them, and `ControlSearch` moves the selection): up and down select a row while the search box
+  keeps the insertion point, and Return chooses it. It has not been compiled or run on a Mac yet. Channel Layout in Settings still has a SwiftUI list. Whether the warning has ever come from it is not recorded;
 - a second page whose macros the preset names;
 - whether an assigned knob goes to its control's value after a preset change. The names were seen to follow (2026-12-26);
 - CONTROL LEARNED on a third page, and for a knob other than the third on the second. The count from the first page is an inference there;

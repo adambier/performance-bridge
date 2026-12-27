@@ -35,7 +35,8 @@ public struct ControlSearch: Equatable, Sendable {
         return text.isEmpty ? nil : found.first
     }
 
-    /// Searches again. A selected row stays selected while the search still finds it.
+    /// Searches again. A selected row stays selected while the search still finds it. Once a search leaves it
+    /// out, nothing is selected, also after the search is cleared.
     private mutating func search() {
         let control = selected.map { found[$0] }
         let words = text.split(whereSeparator: \.isWhitespace)

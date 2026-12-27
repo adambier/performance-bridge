@@ -202,7 +202,7 @@ private struct ControlChooser: View {
         }
         .padding(12)
         .frame(width: 300, height: 340)
-        .background(ArrowKeys { list.move(down: $0) })
+        .background(ArrowKeys { move(down: $0) })
         .onAppear { isSearching = true }
     }
 
@@ -218,15 +218,19 @@ private struct ControlChooser: View {
             .onAppear { if let row = list.selected { scroll.scrollTo(row) } }
             // Another search starts at its top, or at the selected row.
             .id(list.text)
-            .onChange(of: list.selected) { row in
-                guard let row else { return }
-                scroll.scrollTo(row)
-                // The insertion point stays in the search box, so VoiceOver is told which row is selected.
-                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-                    .announcement: list.found[row].name, .priority: NSAccessibilityPriorityLevel.high.rawValue
-                ])
-            }
+            .onChange(of: list.selected) { row in if let row { scroll.scrollTo(row) } }
         }
+    }
+
+    /// Moves the selection. The insertion point stays in the search box, so VoiceOver is told which row is selected.
+    private func move(down: Bool) {
+        var moved = list
+        moved.move(down: down)
+        list = moved
+        guard moved.selected != nil, let control = moved.chosen else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: control.name, .priority: NSAccessibilityPriorityLevel.high.rawValue
+        ])
     }
 }
 
@@ -247,6 +251,8 @@ private struct ControlRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // The arrow keys choose a row from the search box, so Tab doesn't stop at each one.
+        .focusable(false)
         .help(name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -260,6 +266,7 @@ private struct ArrowKeys: NSViewRepresentable {
 
     func makeNSView(context: Context) -> KeyView { KeyView() }
     func updateNSView(_ view: KeyView, context: Context) { view.move = move }
+    static func dismantleNSView(_ view: KeyView, coordinator: ()) { view.stop() }
 
     final class KeyView: NSView {
         var move: ((Bool) -> Void)?
@@ -267,10 +274,16 @@ private struct ArrowKeys: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 self?.take(event) == true ? nil : event
             }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
         }
 
         /// Whether the key was an arrow that moves the selection: not with a modifier key, and not while an input
