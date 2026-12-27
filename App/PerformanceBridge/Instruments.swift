@@ -353,7 +353,8 @@ final class InstrumentController: ObservableObject {
     /// the program on the app's port. It stays that way when the app opens again (Adam, 2026-12-26). Also for one that
     /// stopped by itself or didn't load. None, among the instruments, is for having no instrument.
     func unload() {
-        guard isWanted else { return }
+        // Also one that waits for the user because the app quit while loading it.
+        guard owner == .instruments else { return }
         setOwner(.program)
         close()
     }
@@ -673,7 +674,7 @@ struct InstrumentsView: View {
                         Button("Show Window") { instruments.showWindow() }
                             .disabled(instruments.status.phase != .loaded)
                     }
-                    if instruments.isWanted {
+                    if instruments.owner == .instruments {
                         // Apart from the others, so that a slip while playing doesn't silence the instrument.
                         Spacer(minLength: 24)
                         Button("Deactivate") { instruments.unload() }
@@ -759,7 +760,7 @@ struct InstrumentsView: View {
     private var state: (text: String, isProblem: Bool)? {
         let name = instruments.name
         if instruments.isHeld, instruments.owner == .instruments {
-            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t activated this time. To try again, click Activate.", true)
+            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t activated this time. To try again, click Activate. To let Bitwig Studio use PLUGIN mode, click Deactivate.", true)
         }
         switch instruments.status.phase {
         case .none: return nil

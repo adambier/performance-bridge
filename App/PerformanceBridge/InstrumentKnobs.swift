@@ -59,7 +59,7 @@ struct InstrumentKnobsView: View {
             .fixedSize(horizontal: false, vertical: true)
         rows
         if hasMissing {
-            Text("\(instruments.name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them or clear them.")
+            Text("\(instruments.name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them, or click Clear or Restore Macro.")
                 .font(.callout)
                 .foregroundStyle(Color.red)
                 .fixedSize(horizontal: false, vertical: true)
@@ -102,6 +102,8 @@ private struct KnobRow: View {
     /// What is in the name box while it differs from the knob's name.
     @State private var typed: String?
     @FocusState private var isTyping: Bool
+    /// Whether Escape ended the typing, so that nothing typed is kept.
+    @State private var isCanceled = false
 
     var body: some View {
         GridRow {
@@ -170,9 +172,17 @@ private struct KnobRow: View {
                 .accessibilityLabel("Name of knob \(spokenNumber)")
                 .focused($isTyping)
                 .onSubmit(rename)
-                // Escape takes back what was typed.
-                .onExitCommand { typed = nil }
-                .onChange(of: isTyping) { if !$0 { rename() } }
+                // Escape takes back what was typed and leaves the box, so that Undo then works on the knobs again.
+                .onExitCommand {
+                    isCanceled = isTyping
+                    typed = nil
+                    isTyping = false
+                }
+                .onChange(of: isTyping) { typing in
+                    guard !typing else { return }
+                    if isCanceled { typed = nil } else { rename() }
+                    isCanceled = false
+                }
                 .onChange(of: instruments.assignments[knob]) { _ in typed = nil }
         case .macro:
             Text(instruments.label(knob) ?? control)

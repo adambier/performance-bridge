@@ -185,7 +185,8 @@ struct SettingsWindowView: View {
             }
         }
         .padding(.top, 8)
-        .frame(width: 480)
+        // The Knobs list needs more room than the other tabs.
+        .frame(width: tab == .instruments ? 580 : 480)
         .onAppear { show(tab) }
         // The app chose the hardware controller by itself (BridgeModel.chooseControllerIfNeeded):
         // show it, unless the user has already picked another here.

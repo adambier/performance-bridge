@@ -68,7 +68,7 @@ an Instruments tab. Every setting there takes effect at once:
 
 - **Who has PLUGIN mode** isn't a setting. The app's instrument has it while it is active. With none active, a program on the virtual
   port "Performance Bridge" can have it, as with `--daw`. An instrument that quits by itself, stops responding, or doesn't load keeps it, so
-  that a fault while playing doesn't hand the knobs to that program. A checkbox, Host Instruments, decided it until 2026-12-26 (Adam:
+  that a fault while playing doesn't hand the knobs to that program. So does one that waits because the app quit while loading it, until it is deactivated in Settings. A checkbox, Host Instruments, decided it until 2026-12-26 (Adam:
   one switch instead of two). One that was off then is a deactivated instrument now.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or activates it when it isn't active. None is the last choice in the menu, since it silences the instrument.
@@ -426,9 +426,9 @@ In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, 
 chosen from a searchable list, renamed, or taken away again: a knob the user has assigned has a Restore Macro button where a macro belongs, and
 otherwise Clear. Restore All Macros… clears what is assigned over a macro, after asking, and is there only when something is (Adam, 2026-12-26).
 A name box shows the name the knob has, typed or not. A knob with a macro has no box, since its name follows the preset. No name box is selected
-as Settings opens, and Escape takes back what was typed.
+as Settings opens, and Escape takes back what was typed and leaves the box.
 
-Undo and Redo in the Edit menu work on every change to the knobs since the instrument was chosen, also one made with LEARN, and name it (e.g.,
+Undo and Redo in the Edit menu work on every change to the knobs since the instrument was chosen or the app was opened, also one made with LEARN, and name it (e.g.,
 "Undo Clear Knob 3"). They do so only in the Settings window and while the Knobs list is there, which then shows the knob's page, so that nothing out of sight is
 undone. Apple's HIG (Undo and redo) asks for the Edit menu, the name, and a visible result.
 
