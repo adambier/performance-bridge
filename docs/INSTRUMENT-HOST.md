@@ -64,9 +64,12 @@ was quit was not recorded.
 **The fixes from the review of stage A on a Mac (2026-12-26).** With commit `81c4f37` they compiled as they were, and the tests pass. `sbdev instrument`
 passed with Pigments and with Model D, so both took the audio format given before the engine's, and `--stop-process` passed with Pigments.
 
-- **`--unknown-process` failed** with Pigments 7.0.1 on macOS 27.2. macOS sent the next copy to the stopped process, and the call that loads an instrument
+- **`--unknown-process` failed at first** with Pigments 7.0.1 on macOS 27.2. macOS sent the next copy to the stopped process, and the call that loads an instrument
   held the main thread until that process was ended by hand, 168 s later. The load then failed with error −10875. The app makes the same
-  call, so it would freeze there too (an inference). The call has since been moved away from the main thread (section 3), which has not been run yet.
+  call, so it would have frozen there too (an inference). The call has since been moved away from the main thread (section 3).
+- **It passes with that change** (commit `d6f12f1`). The program went on, with a longest wait of 0.09 s. The load of the other copy was given up after 21 s. The audio left behind
+  had not stopped while the process was stopped, and it stopped once the process had ended. The next copy then loaded. Pigments and Model D with no
+  option, and Pigments with `--stop-process`, passed again too.
 - **Not run yet:** following the Mac's default output, quitting on SIGTERM, `--end-process` with these fixes, a new instrument's knobs waiting for its values on
   a Roto-Control, and a load dropped for another. Only the parts without Mac-only code have tests.
 
@@ -216,6 +219,7 @@ new one is told of the mode the device is in, as if the device had said it again
   with SIGSTOP. Whether one that hangs by itself holds the call too has not been tried. The app now makes that call away from the main thread. Where
   an instrument was left as it is, or an earlier load was never answered, it gives up any later load that takes more than 20 s, also one that is only
   slow, and says to quit the app and open it again. A load that answers after that is let go on the main thread. That a new copy of the app gets a process of its own there is an inference.
+  In `sbdev instrument` this has been observed to work with Pigments (2026-12-26). The pause did wait there until the stopped process had ended.
 - **An audio format that an instrument refuses.** The app gives the instrument the format itself before the engine does, and a refusal is
   shown as an error. That the engine would have ended the app over one is an inference: no instrument has been seen to refuse.
 - **A new instrument's knobs** keep their places until the app has read the instrument's first values. Until then a turn moves nothing. If the
@@ -291,8 +295,8 @@ the volume at 0. It checks that a note sounds, that a macro set reads back, that
 changed, and that a saved state restores the macro. `--end-process` also ends the instrument's process
 and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung. `--unknown-process` does the same
 and leaves the process alone, as if the app didn't know which one it was. Another copy may then load or be given up, but the program must go on, and
-one must load once the stopped process has ended. It failed with Pigments before the load was moved away from the main thread, and has not been run since.
-All but `--unknown-process` passed with these instruments, `--stop-process` with Pigments alone:[^check]
+one must load once the stopped process has ended. It failed with Pigments before the load was moved away from the main thread, and has passed since.
+All passed with these instruments, `--stop-process` and `--unknown-process` with Pigments alone:[^check]
 
 | Instrument | Macros | Process ended and loaded again |
 |---|---|---|
