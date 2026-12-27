@@ -39,7 +39,6 @@ a page that wasn't there yet, and PLUGIN mode following the active instrument in
 - A copy of an assignments file that holds more than the app can use (section 9).
 - An update with an instrument active. That it doesn't ask rests on Sparkle's notice that it is about to restart the app
   (`SUUpdaterWillRestartNotification`) coming before its request to quit, which has not been seen.
-- Quitting with Pigments active since build 789. In the test of build 806 it was deactivated first.
 - A Reload after an instrument that stopped answering without its process ending.
 - A load of a different instrument after a Reload, which no longer takes the first one's window place (a review, 2026-12-26).
 
@@ -544,6 +543,7 @@ shorter note, and Undo. With them went Host Instruments (section 1).[^session3] 
   by accident on page 1. Redo cleared that one again. A rename was undone too, and Escape in a name box brought back the old name.
 - **Deactivated,** with Bitwig Studio open, Pigments gave PLUGIN mode to Bitwig Studio's instrument. Activated, it had it again.
 - **Quit while deactivated and opened again,** the app left Pigments deactivated. Once it was activated, page 2 was there and its knob moved its control.
+- **Quit with Pigments active,** after the test, the app asked first, saved Pigments' state, and stopped its audio. The log shows no fault.
 
 **Left to do** (2026-12-26):
 
