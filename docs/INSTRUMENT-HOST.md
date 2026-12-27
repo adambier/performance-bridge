@@ -239,7 +239,7 @@ instrument, the output, the keyboards turned off, the buffer size, and the plugi
 - An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
   tab. That sets the state aside in a file beside the others ("… .discarded.plist"), which the app doesn't read back.
 - A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
-  note has been played for 2 s, or after 60 s of steady change, and when the instrument is closed.
+  note has been played for 2 s, or 60 s after the first unsaved change, and when the instrument is closed.
 - A file named "Instrument Setup Loading" is there while a setup loads. If the app finds it when it
   opens, it doesn't load the setup. It says so, in the Instruments tab, and waits for Load.
 - What the user has assigned to the knobs is in a file of its own, "Knob Assignments.plist" (section 9).
