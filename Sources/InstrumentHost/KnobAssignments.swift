@@ -184,6 +184,52 @@ public struct KnobAssignments: Codable, Equatable, Sendable {
     }
 }
 
+/// A change the user makes to the knobs, with its name for Undo in the Edit menu.
+public enum KnobChange: Equatable, Sendable {
+    /// Assigns a control to a knob.
+    case assign(PluginControl, Int)
+    /// Takes away what is assigned to a knob, so that a macro that belongs there comes back.
+    case clear(Int)
+    /// Gives an assigned knob another name.
+    case rename(Int, String)
+    /// Puts every macro back on its knob.
+    case restoreMacros
+
+    /// The assignments after the change, for an instrument with `macroCount` macros.
+    public func applied(to assignments: KnobAssignments, macroCount: Int) -> KnobAssignments {
+        var changed = assignments
+        switch self {
+        case .assign(let control, let knob): changed.assign(control, to: knob)
+        case .clear(let knob): changed.clear(knob)
+        case .rename(let knob, let name): changed.rename(knob, to: name)
+        case .restoreMacros: changed.restoreMacros(macroCount)
+        }
+        return changed
+    }
+
+    /// The change's name, to follow "Undo", with a knob's number as Settings shows it (e.g., "Clear Knob 3 on Page 2").
+    public func title(macroCount: Int) -> String {
+        switch self {
+        case .assign(_, let knob): return "Assign \(Self.name(knob))"
+        case .clear(let knob): return knob < macroCount ? "Restore Macro \(knob + 1)" : "Clear \(Self.name(knob))"
+        case .rename(let knob, _): return "Rename \(Self.name(knob))"
+        case .restoreMacros: return "Restore All Macros"
+        }
+    }
+
+    private static func name(_ knob: Int) -> String {
+        let number = "Knob \(knob % KnobLayout.pageSize + 1)"
+        return knob < KnobLayout.pageSize ? number : "\(number) on Page \(knob / KnobLayout.pageSize + 1)"
+    }
+}
+
+extension KnobAssignments {
+    /// The first knob whose assignment differs from `other`'s, to show where something changed.
+    public func firstDifference(from other: KnobAssignments) -> Int? {
+        (0..<KnobLayout.maximumKnobs).first { self[$0] != other[$0] }
+    }
+}
+
 /// The file of every instrument's assignments. It is apart from the setup's file, which an older version of
 /// the app can still read.
 public struct KnobAssignmentStore: Sendable {

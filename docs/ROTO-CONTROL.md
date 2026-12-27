@@ -75,6 +75,7 @@ words ("inference", "untested").
 [^test-24]: [Test 24](#test-24-2026-12-25-the-devices-own-learn-mode-on-a-macro-page) (2026-12-25), section 9;
     firmware 4.0.0.
 [^test-25]: [Test 25](#test-25-2026-12-26-the-second-page-and-learn-on-it) (2026-12-26), section 9; firmware not read again.
+[^test-26]: [Test 26](#test-26-2026-12-26-a-page-past-the-last-one) (2026-12-26), section 9; firmware not read again.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
@@ -278,7 +279,8 @@ track page, so which of the two filled the line with Bitwig is not known (sectio
 **What PLUGIN mode lacks.** The meter CCs are listed for MIX mode only, and the per-track screens
 and track paging are MIX-mode features.[^sysex-1.6]
 
-**Arrows and buttons on a macro page.**[^test-22] With a macro plugin of one page, the arrow buttons sent nothing.
+**Arrows and buttons on a macro page.**[^test-22] With a macro plugin of one page under Bitwig's hash, the arrow buttons sent nothing. Under a hash
+of the project's own, the right one went to a second page that the host had not given.[^test-26]
 With one that gave three pages, each press sent ROTO PAGE LEFT or RIGHT and the new page's index, and DAW SELECT PLUGIN
 with the force byte on put the device back on the middle page. With that plugin LEARN went on and off again
 by itself within 0.16 s (once), and a button that wasn't learned sent nothing.
@@ -1446,10 +1448,30 @@ kept outside this repository.
 
 - **Arrow buttons.** Each of 13 presses, seven right and six left, sent ROTO PAGE RIGHT or LEFT and, 23 to 33 ms later, CONTROL MAPPED for eight
   knobs, numbered 9 to 16 on the second page and 1 to 8 on the first. No press sent MACRO PLUGIN PAGE INDEX, which had come under Bitwig's
-  hash (tests 15 and 22). Whether the hash makes the difference is an inference.
+  hash (test 15) and, by the code of `macro steps`, under one of the project's own (test 22). What makes the difference is not known.
 - **LEARN** went on and off six times, each time by a press. It stayed on with two pages, for up to 151 s.
 - **CONTROL LEARNED** came six times. On the second page it gave the third knob as 10, counting from 0 on the first page, both times.
   On the first page it gave 2, 4, 1, and 7 for knobs 3, 5, 2, and 8.
 
 **Consequence.** A host has to take the page from the knobs' numbers where no index comes. The app didn't, so its second page stayed blank and
 LEARN there assigned nothing, until it was changed the same day (`docs/INSTRUMENT-HOST.md`, section 9).
+
+### Test 26 (2026-12-26): a page past the last one
+
+**Setup.** Adam's Roto-Control with build 806 of the app, run with `--log-relay`: Pigments as a macro plugin of one page (PLUGIN DETAILS with 1
+page) under the project's own hashes. What the screens showed is Adam's report. The logs are kept outside this repository.
+
+- **The right arrow button** on that one page sent ROTO PAGE RIGHT and then CONTROL MAPPED for eight knobs, numbered 9 to 16. The app answered
+  none of them, and all eight screens were dark (seen). It did so under two hashes, and neither was new to the device. The first had been used by earlier
+  builds. The second had been listed with two pages earlier in the same run, until an undo took the page away. So the device may have remembered a
+  second page from then. A hash that was never listed with two pages has not been tried.
+- The hashes that came with 9, 10, 11, and 16 were those of "Macro 9" and so on, by the scheme Bitwig's integration uses for 1 to 8.
+- **LEARN there** stayed on. The third knob took the control offered, twice in two tries, and CONTROL LEARNED gave it as 10.
+- **Afterward** the app listed the plugin with two pages under a new hash and sent DAW SELECT PLUGIN for the second page, with the force byte off. The
+  device sent CONTROL MAPPED for the learned control and then for 9 to 16. It showed the second page, with the learned name on the third knob (seen).
+- **The arrow buttons between two real pages** sent ROTO PAGE LEFT or RIGHT and the page's eight numbers, and no page index, as in test 25.
+- **Listed with one page again,** under the same hash and with the force byte on, the device went to the first page and asked for 1 to 8.
+
+**Consequence.** A host can't count on the device to stop at the last page it gave. In test 22, with one page, the arrows sent nothing. The app used
+Bitwig's hash then, so the hash may make the difference. A page remembered from an earlier listing may too. Both are inferences. How far past the
+last page the device goes was not tried.
