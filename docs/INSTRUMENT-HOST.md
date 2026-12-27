@@ -86,7 +86,7 @@ an Instruments tab. Every setting there takes effect at once:
   and in the menus as Reload Instrument (Adam, 2026-12-26): in the menu-bar icon's menu it takes the place of the item that shows the
   window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
   stopped answering, in 1.4 s, and in build 784 Reload Instrument in the menu-bar icon's menu did, in 1.3 s. Both times the second try after
-  error −10875 (section 3) was needed and worked (the logs). The window stayed closed, so Reload now opens it again where it was, if it
+  error −10875 (section 3) was needed and worked (the logs). The window stayed closed both times. Reload now opens it again where it was, if it
   was open. With build 786 and Ctrl-E's process stopped on purpose, Reload Instrument brought back the sound that was saved last and opened the
   window at the same place on the screen (checked by a script).
 - **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
