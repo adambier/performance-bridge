@@ -5,6 +5,8 @@ keyboards through an audio interface, and put its macros on the Roto-Control's P
 MIX mode stays on TotalMix FX. This is stage A of three. The feature is hidden unless it is turned on
 (section 1).
 
+[AUDIO-UNIT-LOADING.md](AUDIO-UNIT-LOADING.md) is a shorter page for a plugin's developer, on how the app loads an Audio Unit and asks for its state.
+
 Performance Bridge is not affiliated with or endorsed by the makers of the instruments named here,
 Melbourne Instruments, or RME.
 
@@ -29,16 +31,21 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** The new list for choosing a control for a knob, Undo, and the other changes to the Knobs list (section 9), and
-PLUGIN mode following the active instrument in place of Host Instruments (section 1). Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
-assignments file that holds more than the app can use (section 9).
+**Run on a Mac, but not yet by hand or with a Roto-Control (2026-12-26).** The new list for choosing a control for a knob, Undo, and the other changes to
+the Knobs list ("Left to do" in section 9), and PLUGIN mode following the active instrument in place of Host Instruments (section 1).
 
-**Run, but nothing reported yet (2026-12-26).** Nothing.
+**Not yet run on a Mac (2026-12-26).**
+
+- A copy of an assignments file that holds more than the app can use (section 9).
+- An update with an instrument active. That it doesn't ask rests on Sparkle's notice that it is about to restart the app
+  (`SUUpdaterWillRestartNotification`) coming before its request to quit, which has not been seen.
+- Deactivating or quitting with Pigments since build 789, and a Reload after an instrument that stopped answering without its process ending.
+- A load of a different instrument after a Reload, which no longer takes the first one's window place (a review, 2026-12-26).
 
 **Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
 and from the Instrument menu. The sound stopped, the app left the Dock, and the sound came back as it was (Adam's report). In the log its state was
-restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too; from where the app was quit was
-not recorded.
+restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too. Which way the app
+was quit was not recorded.
 
 - **Quitting,** with build 782 and Pigments. The question came each time, for Command-Q, for Quit in the Dock, and for Quit in the
   menu-bar icon's menu, and Cancel left everything working (Adam's report). A quit sent as macOS sends one at log-out went through without the question.
@@ -48,6 +55,14 @@ not recorded.
 - **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
   app's own list has "01 empty".
 - **Reload,** with builds 783, 784, and 786 and Ctrl-E (section 1).
+- **After a review,** with commit `b03968a` and Ctrl-E 1.1.5, run by a script with no hardware controller and no one at the controls. That
+  commit is build 795, but the copy that ran was built outside git and its log calls it build 1:
+  - Deactivate Instrument: the state was read in 92 ms, 459,821 bytes, while the app's main thread waited (section 3), and the log has no
+    notice that the instrument stopped answering. Quitting with the instrument active read the state the same way.
+  - Reload Instrument, after the window was moved and the plugin's process was ended: the window opened where it had been. It did
+    so too on a second Reload, after the process was ended again before the first Reload's window had opened.
+  - Settings then showed Reload and Reload Without Saved Sound. The second loaded the instrument without its state and kept the old state
+    in a file ending ".discarded.plist" (section 4).
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -82,7 +97,7 @@ an Instruments tab. Every setting there takes effect at once:
   and in the menus as Reload Instrument (Adam, 2026-12-26): in the menu-bar icon's menu it takes the place of the item that shows the
   window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
   stopped answering, in 1.4 s, and in build 784 Reload Instrument in the menu-bar icon's menu did, in 1.3 s. Both times the second try after
-  error −10875 (section 3) was needed and worked (the logs). The window stayed closed, so Reload now opens it again where it was, if it
+  error −10875 (section 3) was needed and worked (the logs). The window stayed closed both times. Reload now opens it again where it was, if it
   was open. With build 786 and Ctrl-E's process stopped on purpose, Reload Instrument brought back the sound that was saved last and opened the
   window at the same place on the screen (checked by a script).
 - **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
@@ -512,15 +527,19 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 **Left to do** (2026-12-26):
 
 - Swift's `auAudioUnit` and `audioUnit`, by which the app reaches a loaded plugin, are deprecated from macOS 27.0 in favor of `withAUAudioUnit` and
-  `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26.
+  `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26;
 - a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
 - the changes from the UI review of the Knobs section (Adam, 2026-12-26), which he had found hard to understand and where he had changed a knob by accident:
-  clearer column names, buttons only where they do something, a shorter note, and Undo. With them went Host Instruments (section 1). None of it has been compiled or run on a Mac yet;
+  clearer column names, buttons only where they do something, a shorter note, and Undo. With them went Host Instruments (section 1). In a copy of the app run
+  in the background with Ctrl-E, Restore Macro, undo, and redo worked, undo went to the page of the knob it changed, and a deactivated instrument stayed
+  deactivated after the app was quit and opened again (a build made after commit `0a2cedf`, 2026-12-26). Undo was called by the test there, not with Command-Z. Neither
+  Command-Z nor a Roto-Control has been tried;
 - the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
   and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. macOS says that the
   warning will become an assertion. A scroll view with a lazy stack gave none, so the list for choosing a control is one since 2026-12-26, with
   arrow keys of the app's own (`ArrowKeys` catches them, and `ControlSearch` moves the selection): up and down select a row while the search box
-  keeps the insertion point, and Return chooses it. It has not been compiled or run on a Mac yet. Channel Layout in Settings still has a SwiftUI list. Whether the warning has ever come from it is not recorded;
+  keeps the insertion point, and Return chooses it. In 40 openings of each list, 20 with 2301 rows and
+  20 with 18, the old one gave the warning 80 times and the new one never (2026-12-26). Channel Layout in Settings still has a SwiftUI list. Whether the warning has ever come from it is not recorded;
 - a second page whose macros the preset names;
 - whether an assigned knob goes to its control's value after a preset change. The names were seen to follow (2026-12-26);
 - CONTROL LEARNED on a third page, and for a knob other than the third on the second. The count from the first page is an inference there;
@@ -612,7 +631,7 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
     by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
     windows is Adam's report.
-[^ellipsis]: Apple Human Interface Guidelines, 2008 edition, "Using the Ellipsis Character", read in a [copy](https://leopard-adc.pepas.com/documentation/UserExperience/Conceptual/AppleHIGuidelines/XHIGText/XHIGText.html) on 2026-12-26. The current HIG (Menus) asks for an ellipsis where more information or a further choice is needed, and doesn't mention confirmations.
+[^ellipsis]: Apple Human Interface Guidelines, 2008 edition, "Using the Ellipsis Character", read in a [copy](https://leopard-adc.pepas.com/documentation/UserExperience/Conceptual/AppleHIGuidelines/XHIGText/XHIGText.html) on 2026-12-26. It names Quit and Close as commands without one, since they ask only in some cases. The current HIG (Menus) asks for an ellipsis where more information or a further choice is needed, and doesn't mention confirmations.
 [^activate]: Bitwig Studio's user guide, [Intro to Tracks](https://www.bitwig.com/userguide/latest/intro_to_tracks/) (Activate and Deactivate) and [Plug-in Handling and Options](https://www.bitwig.com/userguide/latest/vst_plug-in_handling_and_options) (Reload Plug-in); Apple, [About dynamic plug-in loading in Logic Pro for Mac](https://support.apple.com/en-us/101962); Ableton, [Working with Instruments and Effects](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) (Activator toggles). Read 2026-12-26, the first through a search summary.
 [^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.

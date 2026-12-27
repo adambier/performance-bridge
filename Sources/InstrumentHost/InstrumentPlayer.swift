@@ -154,6 +154,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     /// audio and the keyboards. `status` says how it went.
     public func load(_ setup: InstrumentSetup) {
         unload()
+        // The window's place is only for the instrument it showed.
+        if setup.instrument != self.setup.instrument { lastCorner = nil }
         guard let instrument = setup.instrument else { return }
         self.setup = setup
         savedState = setup.state
@@ -372,8 +374,8 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         watched.values.forEach { $0.cancel() }
         // The process IDs are kept, since macOS may use the same process for the next instrument.
         sizeObserver = nil
-        // Kept through a load that fails, so that the next try opens the window too.
-        if isLoaded {
+        // Kept through a load that fails, or that stops answering before its window is made, so that the next try opens the window too.
+        if isLoaded, opensAt == nil {
             lastCorner = window.flatMap { $0.isVisible || $0.isMiniaturized ? NSPoint(x: $0.frame.minX, y: $0.frame.maxY) : nil }
         }
         opensAt = nil

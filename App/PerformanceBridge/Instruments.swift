@@ -567,8 +567,8 @@ struct InstrumentMenuItems: View {
     }
 }
 
-/// What a menu of instruments holds: "None", the ones chosen last, then all of them in a submenu for
-/// each maker, with a check mark at the chosen one.
+/// What a menu of instruments holds: the ones chosen last, all of them in a submenu for each maker, and
+/// then "None", with a check mark at the chosen one.
 private struct InstrumentChoices: View {
     @ObservedObject var instruments: InstrumentController
 
@@ -721,8 +721,10 @@ struct InstrumentsView: View {
             note("While no instrument is active, Bitwig Studio can use the Roto-Control’s PLUGIN mode. In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
         }
         if instruments.canLoadWithoutSound {
-            note("If \(instruments.name) doesn’t load with its saved sound, activate it without that sound. The saved sound is then set aside.")
-            Button("Activate Without Saved Sound") { instruments.loadWithoutSound() }
+            // Reload where the button beside the instrument says Reload.
+            let verb = instruments.needsReload ? "Reload" : "Activate"
+            note("If \(instruments.name) doesn’t load with its saved sound, \(verb.lowercased()) it without that sound. The saved sound is then set aside.")
+            Button("\(verb) Without Saved Sound") { instruments.loadWithoutSound() }
         }
         if let problem = instruments.fileProblem { note(problem, isProblem: true) }
         if let problem = instruments.soundProblem { note(problem, isProblem: true) }
