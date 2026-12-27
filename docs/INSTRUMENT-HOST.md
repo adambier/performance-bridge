@@ -210,13 +210,15 @@ new one is told of the mode the device is in, as if the device had said it again
   its restored macro read 0, and setting a knob while its process was stopped held up the program (`sbdev instrument`,
   before this was corrected). So a version 3 instrument is now set from a queue of the app's own, and the main thread
   doesn't wait for one that is stuck.
-- **Names.** Where the state holds an Arturia preset with macro labels, those labels. CZ V's and DX7 V's preset
-  files spell the labels' fields in two other ways (`docs/ARTURIA.md`, section 4), and the app looks for all three.
-  That their states spell them as their files do is an inference, not checked with either instrument. Otherwise the names
+- **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
   the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
   macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
   if every macro with a name of its own starts with its own number, so that a name such as "2-Step" stays
   whole. It also takes off "Macros: ".
+- **CZ V's and DX7 V's labels.** Their preset files spell the labels' fields in two other ways
+  (`docs/ARTURIA.md`, section 4), and the app looks for all three. That their states spell them the same way,
+  and that the labels belong to the parameters "Macro 1" to "Macro 4", are inferences, not checked with
+  either instrument.
 - **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
   hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
   app reads them there (`AirteqPresetReader`). What it reads matched for five presets.[^airteq] If the state

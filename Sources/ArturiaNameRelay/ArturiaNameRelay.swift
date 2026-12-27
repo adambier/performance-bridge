@@ -581,7 +581,7 @@ public struct ArturiaNameRelay: Sendable {
 
     /// How long after `03 0F` another preset's screen is taken for a load when fewer than
     /// `burstItems` values (but at least one) came between them. In the logs of docs/ARTURIA.md,
-    /// tests 15 and 16, every load's screen came 13 to 64 ms after the load's `03 0F`, and no
+    /// tests 15 and 16, every load's screen came 6 to 64 ms after the load's `03 0F`, and no
     /// screen scrolled to came within 2 s of a `03 0F`.
     public static let markScreenSeconds: TimeInterval = 0.25
 

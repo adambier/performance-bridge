@@ -6,9 +6,11 @@ controller such as the Roto-Control can follow them. It records what has been fo
 evidence for each statement. The Performance Bridge app uses one part of it, the layout of a preset
 (section 4), and only in its unreleased instrument host ([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md)). The
 `ArturiaControl` library holds the message formats, `sbdev vport` is the probe, and `sbdev
-arturia` is a prototype that puts an instrument on the Roto-Control (test 2). It is written in this project's
-own words, and nothing from Arturia's files is copied here. This project is not affiliated with or
-endorsed by Arturia.
+arturia` is a prototype that puts an instrument on the Roto-Control (test 2).
+
+It is written in this project's own words, and nothing from Arturia's files is copied here beyond the
+few field names a program needs to read a preset. This project is not affiliated with or endorsed by
+Arturia.
 
 **The short answer.** Yes for Pigments, within limits. Pigments, finding a MIDI
 port named like one of Arturia's first KeyLab keyboards, reported changes to its macros to it as
@@ -314,10 +316,10 @@ the host's names from test 11):
 
 | Instruments | Names the host is given | What the files add |
 |---|---|---|
-| Pigments, Pure SUB | "Macro 1" to "Macro 4" | Each preset's own labels. |
-| CZ V, DX7 V | "Macro 1" to "Macro 4", and Brightness, Timbre, Time, and Movement | Each preset's own labels. |
+| Pigments, Pure SUB | "Macro 1" to "Macro 4" | Each preset's own labels (most of Pure SUB's presets share one set). |
+| CZ V, DX7 V | "Macro 1" to "Macro 4", and Brightness, Timbre, Time, and Movement | Each preset's own labels (empty in some of DX7 V's). |
 | Jup-8000 V | "Macro 1" to "Macro 4" | One set, Brightness, Timbre, Time, and Movement, in nearly every preset. |
-| Pure LoFi, SEM V3, Synthx V | "Macro1" to "Macro4" | The same one set, in nearly every preset. |
+| Pure LoFi, SEM V3, Synthx V | "Macro1" to "Macro4" | The same one set, in every or nearly every preset. |
 | Memory V | "Macro1" to "Macro4" | Nothing: the labels are empty in nearly every preset. Its window has been observed to show the same four names for one such preset. |
 | MiniFreak V | "Macro 1", "Macro 2", Brightness, and Timbre | Nothing: its files have no label fields. |
 
@@ -1208,7 +1210,7 @@ Lead Arp" and "Hanging Threads" were loaded in turn: each time the relay renamed
 change under "Changed since run 2" held.
 
 **Changed since run 3.** Another preset's screen within 0.25 s after the load's `03 0F` is a
-load, whatever the number of values. In the logs of tests 15 and 16, every load's screen came 13
+load, whatever the number of values. In the logs of tests 15 and 16, every load's screen came 6
 to 64 ms after the load's `03 0F`, and no screen scrolled to came within 2 s of a `03 0F`.
 
 **Run 4, at `0ece8ce`.** Pigments on the KeyLab port, with Bitwig connected. For "1986 Arp",
@@ -1227,32 +1229,35 @@ Pigments' until it was quit (seen).
 **Changed since runs 4 and 5.** A load known by its screen within 0.25 s also needs at least one value
 between `03 0F` and the screen. After the asking (Analog Lab V), the plugin sends `03 0F` with no
 values; without this, a preset scrolled to just after it would be taken for a load. Every load in
-the logs had at least three values there, and no `03 0F` after the asking had any within 0.25 s.
+the logs had at least two values there, and no `03 0F` after the asking had any within 0.25 s.
 Such a load asks only with the values the plugin reported for the new preset.
 
 **Run 6, at `33c7efa`, on firmware 4.0.0.** Pigments on the KeyLab port, with Bitwig connected.
 In 13 loads the relay read 13 files. One load of "1986 Lead Arp" sent three values: its screen
 came 15 ms after `03 0F`, and the relay read its file 13 ms after the screen (in the log). With
 the encoder, "1986 Arp" read "Timbre", "Time", "Delay", and "Noise", and "1986 Lead Arp" read
-"Timbre", "Time", "Noise", and "Chorus" (seen). The asking's `03 0F` (Analog Lab V) was not run.
+"Timbre", "Time", "Noise", and "Chorus" (seen). Analog Lab V was not run, so
+the `03 0F` that follows the asking is untested.
 
 ### Test 17 (2026-11-30): what Pigments' Audio Unit tells a host
 
 **Setup.** `sbdev auhost` (branch `au-probe`, with a `--state` option that saves the plugin's
-state) hosting Pigments 7.0.1's Audio Unit on Adam's Mac mini, with no audio running. Three
-states were saved: on opening, and after loading "Hanging Threads" and "1986 Lead Arp" in
-Pigments' window.
+state) hosting Pigments 7.0.1's Audio Unit on Adam's Mac mini, with no audio running. Four
+states were saved, and the first three were read: on opening, and after loading "Hanging Threads"
+and "1986 Lead Arp" in Pigments' window.
 
 - **Parameters.** The Audio Unit gave the host 2,301 parameters, none with a name the VST3's
   list lacks (test 11), and none of the VST3's 49 MPE parameters and 16 program-change
-  parameters. The macros are "Macro 1" to "Macro 4". 21 pairs of parameters share a name (e.g.,
-  "Unsync Rate"). The VST3's list has no two names alike, which fits the survey's tool having
+  parameters. The macros are "Macro 1" to "Macro 4". 16 names are shared by two or more
+  parameters, 37 parameters in all (e.g., four are named "Unsync Rate").
+  The VST3's list has no two names alike, which fits the survey's tool having
   merged same-name parameters (an inference, not checked).
 - **Names don't follow the preset.** Loading the two presets (90 and 379 values changed)
   changed no parameter's name, and the preset name the host is told stayed "Untitled".
-- **The state names the preset.** In all three states, the plugin's state held the whole
+- **The state names the preset.** Each of the three states read held the whole
   preset in the preset files' text serialization (section 4), with the preset's name and the
-  four macro labels. The labels matched Pigments' window (seen). The state also held the nine
+  four macro labels. For the two presets loaded, the labels matched Pigments'
+  window (seen). The state also held the nine
   effect slots.
 - **Effect slots.** The slots' values were steps of 1/23, as in files saved by 6.80 and later,
   in the files' order (bus A, bus B, the aux bus; two presets).

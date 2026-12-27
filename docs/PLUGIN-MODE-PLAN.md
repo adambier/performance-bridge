@@ -467,7 +467,8 @@ each "inference" or "guess" is marked.
    or NRPN through MIDI learn)? Not Pigments, by NRPN or by control changes 6 and 38
    (`docs/ARTURIA.md`, test 10); other pairs and the other instruments are untried. So the
    standalone path keeps its largest limit.
-5. How does a host learn which preset a plugin has loaded?
+5. How does a host learn which preset a plugin has loaded? For Pigments' Audio Unit, from the
+   state it gives a host (`docs/ARTURIA.md`, test 17).
 6. Is Performance Bridge in the audio path acceptable on stage?
 7. If a host, which plugin format? Audio Units are the cheapest to host on a Mac. Adam asks
    whether Audio Units are known to be less reliable or slower than other formats; see below.

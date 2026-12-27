@@ -2,8 +2,8 @@ import Foundation
 
 // Readers for three kinds of file Arturia's instruments install or keep, so that a controller can
 // show a control's name before the control is moved. Read-only, and pure: each takes a file's
-// contents. docs/ARTURIA.md, section 4, has what was read and how far it has been checked
-// (Pigments only, 2026-11-14); the formats are not published. Not affiliated with or endorsed by
+// contents. docs/ARTURIA.md, section 4, has what was read and how far it has been checked;
+// the formats are not published. Not affiliated with or endorsed by
 // Arturia.
 
 /// A search for a byte pattern, for the readers below.
