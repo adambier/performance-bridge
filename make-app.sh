@@ -159,6 +159,8 @@ SOURCES=(
     Sources/OSCCodec/*.swift
     Sources/TotalMixOSC/*.swift
     Sources/RotoControl/*.swift
+    Sources/ArturiaControl/*.swift
+    Sources/InstrumentHost/*.swift
     Sources/MIDITransport/*.swift
     Sources/UDPTransport/*.swift
     Sources/SurfaceCore/*.swift
@@ -187,6 +189,8 @@ for A in "${ARCHS[@]}"; do
         -framework AppKit \
         -framework SwiftUI \
         -framework CoreMIDI \
+        -framework AVFoundation \
+        -framework CoreAudioKit \
         -framework ServiceManagement \
         -F "$SPARKLE_DIR" \
         -framework Sparkle \

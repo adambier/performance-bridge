@@ -1,0 +1,624 @@
+# The instrument host: what was built, and what it relies on
+
+Performance Bridge can load one software instrument (an Audio Unit) itself, play it from MIDI
+keyboards through an audio interface, and put its macros on the Roto-Control's PLUGIN mode, while
+MIX mode stays on TotalMix FX. This is stage A of three. The feature is hidden unless it is turned on
+(section 1).
+
+[AUDIO-UNIT-LOADING.md](AUDIO-UNIT-LOADING.md) is a shorter page for a plugin's developer, on how the app loads an Audio Unit and asks for its state.
+
+Performance Bridge is not affiliated with or endorsed by the makers of the instruments named here,
+Melbourne Instruments, or RME.
+
+**How sure each statement is.** A statement about this project's own code needs no footnote. A
+statement about what macOS or a plugin does carries one: a prototype's runs,[^prototype] or this
+library's checks.[^check] Each was seen with the versions named there and may differ in others.
+Inferences are called inferences.
+
+**The review's changes on a Mac (2026-12-25).** They compiled as they were. With `sbdev instrument Pigments --stop-process`, a
+restart of the audio while the process was stopped was reported as "NOT RESPONDING" 10.0 s later, and the audio was
+neither stopped nor started in between. On the devices, with build 748 of the app, Pigments' sound, a preset change, and
+MIX and PLUGIN mode back and forth worked, and Airteq's macro names followed its presets (Adam's report). A note
+held on a keyboard stopped when that keyboard was turned off in Settings, and a knob turned as soon as another instrument
+(Pigments, after Airteq) had loaded in PLUGIN mode moved its macro without a jump (Adam's report). Leaving a stuck
+instrument whose process isn't known as it is has not been run at all.
+
+**The changes from the review of LEARN on a Mac (2026-12-26).** They compiled as they were, and the tests pass. `sbdev instrument --assign`
+passed with Pigments ("F1 Cutoff") and with Model D ("Cutoff Frequency"), a version 3 instrument that is now set away from the main
+thread. `--stop-process` passed with Pigments.
+
+**LEARN on the devices, second session (2026-12-26).** With builds 764 to 766, on two pages of knobs and with four instruments
+(section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
+assigned nothing.
+
+**Not yet run on a Mac (2026-12-26).**
+
+- A copy of an assignments file that holds more than the app can use (section 9).
+- An update with an instrument active. That it doesn't ask rests on Sparkle's notice that it is about to restart the app
+  (`SUUpdaterWillRestartNotification`) coming before its request to quit, which has not been seen.
+- Deactivating or quitting with Pigments since build 789, and a Reload after an instrument that stopped answering without its process ending.
+- A load of a different instrument after a Reload, which no longer takes the first one's window place (a review, 2026-12-26).
+
+**Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
+and from the Instrument menu. The sound stopped, the app left the Dock, and the sound came back as it was (Adam's report). In the log its state was
+restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too. Which way the app
+was quit was not recorded.
+
+- **Quitting,** with build 782 and Pigments. The question came each time, for Command-Q, for Quit in the Dock, and for Quit in the
+  menu-bar icon's menu, and Cancel left everything working (Adam's report). A quit sent as macOS sends one at log-out went through without the question.
+  When another program asked the app to quit while a third was in front, the question took no keys, also once the app was in front. In build 783 it did.
+  With build 786, Ctrl-E, and an OXI E16 as the hardware controller, the E16 went back to its own screen when the app was quit
+  from the menu-bar icon's menu (Adam's report). A Launch Control was not tried.
+- **The name LEARN shows,** with build 784 and Ctrl-E: the knob's screen showed the macro's name from the preset (Adam's report), where the
+  app's own list has "01 empty".
+- **Reload,** with builds 783, 784, and 786 and Ctrl-E (section 1).
+- **After a review,** with commit `b03968a` and Ctrl-E 1.1.5, run by a script with no hardware controller and no one at the controls. That
+  commit is build 795, but the copy that ran was built outside git and its log calls it build 1:
+  - Deactivate Instrument: the state was read in 92 ms, 459,821 bytes, while the app's main thread waited (section 3), and the log has no
+    notice that the instrument stopped answering. Quitting with the instrument active read the state the same way.
+  - Reload Instrument, after the window was moved and the plugin's process was ended: the window opened where it had been. It did
+    so too on a second Reload, after the process was ended again before the first Reload's window had opened.
+  - Settings then showed Reload and Reload Without Saved Sound. The second loaded the instrument without its state and kept the old state
+    in a file ending ".discarded.plist" (section 4).
+
+**Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
+(section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
+back late (section 3) have been checked with `sbdev instrument`, not on the devices. Assigning controls to the
+knobs (section 9) was built on 2026-12-24 and first used on the devices on 2026-12-25.
+
+## 1. Turning it on
+
+```bash
+defaults write org.biers.performancebridge showsInstruments -bool true
+```
+
+Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
+tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instrument.
+
+With it on, the menu has Show, Choose Instrument, Activate or Deactivate Instrument, and Host Instruments, and Settings has
+an Instruments tab. Every setting there takes effect at once:
+
+- **Host instruments** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
+  is loaded and the audio device opened only while it is on. While it is off, a program on the virtual
+  port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
+- **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
+  shows its window, or activates it when it isn't active. None is the last choice in the menu, since it silences the instrument.
+- **Activate Instrument and Deactivate Instrument,** one item whose label changes, in the menu-bar icon's menu and, while the app is in the Dock,
+  in an Instrument menu at the top of the screen (Adam, 2026-12-26). A deactivated instrument isn't loaded. It stays chosen, so that activating
+  it brings it back as it was, and the app activates it the next time it opens. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
+  for tracks and devices that stop running and keep their place and settings, and Logic Pro has inactive tracks.[^activate] "Turn Off" was
+  considered and left out: in Ableton Live a device that is turned off is bypassed and stays in place. The items say "Instrument", since "Deactivate Pigments" could be read as
+  giving up its license.
+- **Reload,** for an instrument that isn't responding, has quit unexpectedly, or couldn't be loaded. It is in Settings, in place of Activate,
+  and in the menus as Reload Instrument (Adam, 2026-12-26): in the menu-bar icon's menu it takes the place of the item that shows the
+  window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
+  stopped answering, in 1.4 s, and in build 784 Reload Instrument in the menu-bar icon's menu did, in 1.3 s. Both times the second try after
+  error −10875 (section 3) was needed and worked (the logs). The window stayed closed both times. Reload now opens it again where it was, if it
+  was open. With build 786 and Ctrl-E's process stopped on purpose, Reload Instrument brought back the sound that was saved last and opened the
+  window at the same place on the screen (checked by a script).
+- **Quitting** asks first while an instrument is active (Adam, 2026-12-26): Command-Q in the instrument's window quits the whole app, so the
+  hardware controller stops controlling TotalMix FX too, and Command-W, beside it, only closes the window. It asks wherever Quit is
+  chosen, but not when the user logs out, restarts, or shuts down, or when an update opens the app again. Apple's HIG (Alerts) advises
+  using alerts sparingly, and not for common actions that can be undone. This one is for a slip during a performance. The item is
+  "Quit Performance Bridge…" while it asks and has no ellipsis otherwise. An older edition of the HIG gives the ellipsis to a command that always
+  asks for confirmation (Restart, Shut Down, and Log Out) and not to one that sometimes does.[^ellipsis]
+- **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
+  opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
+  turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
+  Adam's report). Turning hosting on was not tried.
+- **The Dock and Command-Tab.** While an instrument is loaded, the app is in both, with its own icon, whether the
+  instrument's window is open or not (Adam, 2026-12-26). A click on the icon in the Dock shows that window when no
+  window of the app is open, and the icon stays when the window is closed again (build 777, Adam's report). With no
+  instrument loaded the app is only in the menu bar. In build 775 the icon was there only with the window, and left when
+  Pigments' window was closed (Adam's report). That could look as if the app had quit, though the instrument played on.
+  Apple's HIG says nothing about that for macOS, but advises against relying on the menu-bar icon (The menu bar),
+  which macOS hides when room is short.
+- **The Window menu** has an item with the instrument's name, which shows its window whether it is open, closed, or
+  minimized (Adam, 2026-12-26). It is dimmed until the instrument has loaded. Apple's HIG (The menu bar) keeps
+  commands for particular windows out of the View menu and puts them in the Window menu.
+- **The Help menu** has the Setup Guide and the Controls Guide, as the menu-bar icon's menu does (Adam, 2026-12-26). They take
+  the place of macOS's "Performance Bridge Help", since the app has no help book.
+- **Knobs,** while an instrument is loaded: what each of the Roto-Control's knobs controls and its name
+  (section 9).
+- **Output device, output channels, and buffer size.** A device that goes away is looked for every 2 s.
+- **Restart Audio.** Stops the app's audio and starts it again, for sound that is wrong while the audio
+  still counts as running. The instrument stays loaded as it is.
+- **MIDI Inputs.** Every MIDI source plays, also one connected later, except those turned off here. When one that has
+  played is turned off or goes away, the app lets go of the pedal and of all notes, also those held on another keyboard. The
+  Roto-Control's ports, the app's own port, and the port of the hardware controller in use are never
+  offered.
+
+## 2. How it is put together
+
+| Part | What it does |
+|---|---|
+| `InstrumentPlayer` | Loads the Audio Unit, watches its process, reads its state, and shows its window |
+| `InstrumentAudio`, `AudioOutputs` | The audio engine on a chosen device and pair of outputs, and the counts of overloads, late cycles, and gaps |
+| `KeyboardInput`, `KeyboardMessages` | MIDI from the keyboards; channel messages only, so no clock and no SysEx |
+| `HostedKnobs` | The values, texts, and names of what is on the knobs |
+| `KnobAssignments`, `KnobLayout` | What each knob controls, the user's assignments, and their file (pure) |
+| `MoveDetector` | Which control the user moved in the plugin's window (pure) |
+| `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
+| `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
+| `InstrumentNames`, `InstrumentSetup` | Names from a state; the saved setup, its file, and when to save (pure) |
+| `RotoSession` (in `BridgeEngine`) | Which of the two owners has PLUGIN mode |
+| `InstrumentController` (in the app) | Connects the player, the file, and the engine |
+
+The pure parts are tested on every platform. The rest is a placeholder outside macOS.
+
+**PLUGIN mode's two owners.** The app's instrument sits behind a `RotoRelay` of its own, so the rules
+that decide what a program on the port may send to the device decide it for the instrument too.
+`RotoSession` tells its page of every change of mode directly. What a program on the port is sent is
+unchanged from before there was an instrument: 3,000 random sessions gave the same bytes with this code and with the code
+before it (2026-12-24). It has not been run with Bitwig Studio since `docs/ROTO-CONTROL.md`, test 21. After a change of owner, the
+new one is told of the mode the device is in, as if the device had said it again.
+
+## 3. What it relies on
+
+- **A process of its own.** macOS loads an Audio Unit in a separate process when asked
+  (`loadOutOfProcess`), and `AUAudioUnit.isLoadedInProcess` says whether it did.[^prototype] When that
+  process ends, the host goes on running and the instrument gives no state. macOS's own notice has been
+  observed to come about 10 s late, so the app watches the process itself.[^prototype]
+- **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
+  them, "M1: …", and so on, up to sixteen.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
+  "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers]
+  Lie names its eight "MACRO PLUGIN 1" to "MACRO PLUGIN 8".[^survey] Where there is no "Macro 1", the
+  first parameters in a row whose names start with "Macros: ", as those of Chromaphone 3 and Ultra Analog
+  VA-3 do,[^survey] or else four in a row with the names an Arturia instrument gives its macros:
+  Brightness, Timbre, Time, and Movement, or one of four sets like it.[^named] They are
+  looked for before a saved state is restored, because a restored preset has been observed to give Serum
+  2's macros names of their own.[^prototype]
+- **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
+  pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
+  other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
+  given a blank name, on the guess that it would otherwise keep the first page's.
+- **Setting a macro.** Through `scheduleParameterBlock`. Pigments has been observed to keep its old value
+  when `AUParameter.value` alone is set.[^prototype]
+- **Reading a macro.** With `AudioUnitGetParameter`, which follows a preset change where
+  `AUParameter.value` has been observed not to.[^prototype]
+- **A value that reads back late.** Lie, Chromaphone 3, and Ultra Analog VA-3 have been observed in some
+  runs to take a value, which was then in their saved state, and to go on reporting the one before for
+  as long as the run lasted (up to 1 s). The cause is not known.[^late] The app keeps the value it set until
+  the plugin reports something other than it did before (`MacroReadings`), so that the knob isn't turned
+  back. While a plugin's reports are stuck, a macro moved in its own window doesn't reach the knob.
+- **A preset change.** Pigments and Serum 2 have been observed to send
+  `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
+  preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
+  early only where the state holds the preset's name and labels, and otherwise only for the name.
+- **An instrument that doesn't answer.** Ctrl-E 1.1.5 has six times been observed not to answer when asked for its
+  state after a preset change, 0.1 s to 20 s after it. What sets it off is described below. The first time the app waited for it and froze.[^hang] The app now asks away
+  from its main thread. It restores a saved state there too, and it stops or restarts the audio of a loaded instrument only
+  once the instrument has answered, since the audio engine waits for it. After 10 s without an answer it says that the instrument isn't responding, and
+  Reload loads it again as it was last saved. While closing, it waits 3 s at most. It ends the process of
+  an instrument that doesn't answer before letting it go, if it knows which process that is. The next
+  load, 0.04 s later, has once been observed to fail (error −10875) where one 8 s later worked, so a load
+  that fails within 5 s of that is tried again every 0.25 s. The failure did not come again in 10 loads
+  without anyone at the controls, so the second try was checked with failures made on purpose. It came twice more on
+  2026-12-26 (builds 783 and 784, Ctrl-E), and the second try worked.
+- **How the state is asked for.** `AUAudioUnit.fullState` is bridged to `kAudioUnitProperty_ClassInfo` for a version 2 instrument, but the two
+  have been observed to reach a plugin in a process of its own on different threads: the property on its main thread and `fullState` on
+  another. Asked for `fullState` with a sound of its maestro brass restored, Ctrl-E 1.1.5 stopped answering in 8 of 8 runs, and for `fullStateForDocument` in 2 of 2.
+  Asked for the property, it answered in 8 of 8.[^classinfo] So the app asks a version 2 instrument for the property (from build 789) and a version 3 one for
+  `fullState`. The saved state is the same: with Ctrl-E as it opens, Pigments, and Serum 2 the two were equal, in one comparison each.
+  With build 789, three maestro brass presets, "70_s horns" among them, were loaded and Ctrl-E went on working (Adam's report). It gave its state each time, in
+  about 0.1 s (the log).
+- **Version 3 Audio Units.** Model D 1.6.0 is one. `AudioUnitGetParameter` has been observed to refuse its
+  parameters' addresses (error −10878), so the app reads and sets a version 3 instrument through
+  `AUParameter` alone.[^assign]
+  Which version an instrument has is taken from macOS's list of installed plugins. The loaded copy doesn't say: Pigments,
+  a version 2 one, has been observed to be marked as version 3 once loaded in a separate process. Taken for version 3,
+  its restored macro read 0, and setting a knob while its process was stopped held up the program (`sbdev instrument`,
+  before this was corrected). So a version 3 instrument is now set from a queue of the app's own, and the main thread
+  doesn't wait for one that is stuck.
+- **Names.** Where the state holds an Arturia preset with macro labels, those labels. Otherwise the names
+  the plugin gives a host, read twice a second. Phase Plant and Surge XT have been observed to put each
+  macro's number in front of its name ("1: …", "M1: …").[^numbers] The app takes the numbers off, but only
+  if every macro with a name of its own starts with its own number, so that a name such as "2-Step" stays
+  whole. It also takes off "Macros: ".
+- **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
+  hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
+  app reads them there (`AirteqPresetReader`). What it reads matched for five presets.[^airteq] If the state
+  doesn't fit what was seen, the knobs keep "Macro 1" and "Macro 2".
+- **Adding an instrument whose names are only in its state.** Each such maker has a reader: a type that conforms to
+  `PresetReader`, listed in `PresetReaders.all`. It takes the state and gives the preset's name and its
+  macros' names, or nothing if it doesn't recognize the state. It also says whether presets can change without
+  a notice. There are two, for Arturia's instruments and for Airteq. An instrument that gives its names to
+  a host needs none.
+- **A preset change without a notice.** In two runs Airteq, loaded with a saved state, sent no notice for any of
+  its preset changes. In two runs in which it was loaded without one, it did.[^airteq] Whether the saved state makes the
+  difference is not known. So while Airteq's window is open, the app looks at its state once a second.
+  Each reading has been observed to take 1.8 to 10.2 ms. The names on the Roto-Control then kept up with the presets,
+  also with a chord held (build 738, Adam's report).
+- **Overloads.** The listener for them only counts and returns, since one that did more has been observed
+  to hold up the audio.[^prototype]
+- **Quitting.** The instrument is let go before the process ends. A program that called `exit` with one
+  loaded has been observed to abort;[^prototype] the app has been observed to quit with exit code 0.[^check]
+
+**Pigments and a host that isn't an app bundle.** Pigments 7.0.1 has been observed to crash in its own
+process while loading, every time, when the frontmost program was a host run as a bare executable (as
+`swift run PerformanceBridge` is) with a window open. The same build inside an app bundle loaded it
+while frontmost, with and without a bundle identifier.[^bare] The cause inside the plugin is not known.
+Use the bundle from `make-app.sh` to work on this feature.
+
+## 4. The saved setup
+
+`~/Library/Application Support/Performance Bridge/Instrument Setup.plist` holds one setup: the
+instrument, the output, the keyboards turned off, the buffer size, and the plugin's state.
+
+- Each instrument keeps its last state (Adam, 2026-12-26). When another is chosen, or None, the state of the one before goes to a file of its
+  own in the folder "Instrument States", named by the Audio Unit's codes. The instrument opens with it when it is chosen again.
+  With build 768, Pigments came back with an unsaved preset and cutoff after Model D had been chosen (Adam's report, 2026-12-26). The log shows
+  the state restored at the size it was saved with, twice for Pigments and once for Model D.
+- An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
+  tab. That sets the state aside in a file beside the others ("… .discarded.plist"), which the app doesn't read back.
+- A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
+  note has been played for 2 s, or 60 s after the first unsaved change, and when the instrument is closed.
+- A file named "Instrument Setup Loading" is there while a setup loads. If the app finds it when it
+  opens, it doesn't load the setup. It says so, in the Instruments tab, and waits for Load.
+- What the user has assigned to the knobs is in a file of its own, "Knob Assignments.plist" (section 9).
+- A setup file that can't be read is kept as "Instrument Setup (unreadable).plist".
+
+## 5. Checks without anyone at the controls
+
+`sbdev instrument NAME --device "BlackHole 2ch"` loads an instrument through the same library with
+the volume at 0. It checks that a note sounds, that a macro set reads back, that the buffer can be
+changed, and that a saved state restores the macro. `--end-process` also ends the instrument's process
+and loads it again, and `--stop-process` stops that process without ending it, as if the instrument hung.
+All passed with these, `--stop-process` with Pigments alone:[^check]
+
+| Instrument | Macros | Process ended and loaded again |
+|---|---|---|
+| Pigments 7.0.1 | 4 | passed |
+| Serum 2 2.1.5 | 8 | not tried |
+| MiniFreak V 5.1.2 | 2 | not tried |
+
+Pigments and MiniFreak V have been observed to give one overload in about the first 0.1 s after
+loading in some runs, and none later in these short runs, apart from the one at the moment the process
+was ended.
+
+**The overnight check.** On the night of 2026-12-23, 111 instruments (all those installed but Apple's
+and Elektron's) were loaded one after another, with no window and no sound output.[^survey] All 111 loaded,
+each in a separate process, and none hung or crashed.
+
+- The app found macros in 56. With the names added since, it finds them in 67.
+- Of the 56, 53 gave macro 1 back in a second copy given the first one's state. Phase Plant and Airteq did
+  not (section 7), and Massive X loaded a preset of its own over the value before the state was read.
+- In the other 44, no macros were recognized by name. Some may have controls that would serve.
+- Presets that only a plugin's own window can load were not covered.
+
+## 6. First session with the hardware
+
+2026-12-23, with a Roto-Control, a KeyLab 61 mk3, and a Digiface AES at 48,000 Hz with a buffer of 64
+samples.[^session]
+
+- **Sound.** Pigments, Serum 2, and Acid V played from the KeyLab (seen and in the logs).
+- **Both modes.** MIX mode controlled TotalMix FX and PLUGIN mode the instrument, back and forth.
+- **Both ways.** Knob 1 moved Pigments' first macro, and moving the macro in Pigments' window turned
+  knob 1.
+- **A preset change.** The knobs' names, the knobs' positions, and the preset's name on the MENU window
+  followed. In the logs the names were sent 0.117 to 0.132 s after the plugin's notice (11 changes, Pigments
+  and Serum 2).
+- **Hosting turned off.** The preset's name first stayed on the MENU window, since the Roto-Control keeps the
+  last one it was sent. The app now blanks it. The window then showed "---" on blue over an empty red
+  line. That the red is the color of the track last selected in MIX mode is an inference.
+- **Reopening.** The app loaded the instrument and restored its saved state each time it was reopened (6
+  times, in the logs).
+- **A signed build.** Signed with a Developer ID and the hardened runtime, with no entitlements, the app
+  loaded Pigments in its separate process and restored its preset (in the log; not listened to). It was
+  not notarized.
+- **More instruments.** The session went on with Ctrl-E, Phase Plant, Atoms, Zebra3, Animoog Z, Lympha,
+  Elastic OSC, Surge XT, Reaktor 6, Prophet 5, and Airteq. The second page of macros, Restart Audio, and
+  Ctrl-E's names for its macros worked on the devices.
+- **Overloads.** 273 in 37 runs of the audio: 3,248,284 cycles of 64 samples, about 72 minutes in all, much of it
+  without playing.[^overloads] 268 were with Ctrl-E: 204 were counted across the 7 minutes for which the app was
+  frozen (section 3), 59 while a diagnostic tool sampled its process, which had stopped answering, and 5 at other times. Zebra3
+  had 4 and Atoms 1, of which 3 came within 0.5 s of loading. The other instruments, Pigments and Serum 2
+  among them, had none.
+
+**Longer playing.** 2026-12-24, Pigments played from the KeyLab on the same devices, with presets changed in
+Pigments' window.[^longer]
+
+| Buffer | Time | Preset changes | Overloads |
+|---|---|---|---|
+| 64 samples | 16 minutes | 36 | 1 |
+| 128 samples | First 5 minutes | 10 | 0 |
+
+The one overload came at 15:08:48, 58.6 s after the audio started and 0.4 s after the last of 11 preset
+changes made within 1.5 s. The longest cycle took 3.7 ms of the 1.3 ms it had. The next 15 minutes at 64 samples had
+none.
+
+2026-12-25 and 26, at 128 samples, from the app's log: Pigments had 1 overload in 131,313 cycles and 4 in 11,588,301 (about
+8.6 hours, most of it without a preset change), and Serum 2 had 5 in a run that was still open when the log was read. Of the 10, 6 came within 0.6 s
+after a notice of a preset change. The other 4 had nothing logged near them. Their cause is not known. The last came at 04:15, hours
+after the last preset change.
+
+**The KeyLab's controls reach Pigments once.** What the KeyLab sent on its two ports was recorded
+while the app listened to neither and then to both.[^keylab]
+
+- With both turned off under MIDI Inputs, the KeyLab went on sending, and nothing it did reached
+  Pigments: keys, pitch bend, knobs, faders, and the main encoder (Adam's report, with the recording). So Pigments' own connection
+  delivered none of these. The mod wheel was not moved in this part.
+- With both turned on, a knob, a fader, the mod wheel, the main encoder, and its press each did what was expected.
+- The KeyLab sent one thing twice: a press of the main encoder, as control change 115 on both ports. The app plays
+  from both by default and passes on both. The one press made with both turned on loaded one preset.
+  Nothing else came from the "KeyLab 61 mk3 DAW" port.
+- In the KeyLab's DAW program, transport buttons, a fader, and a knob sent only control changes (20, 21, 22, 91, 105,
+  and 106), and only on the DAW port. The keys still used the MIDI port. No button made a sound in Pigments, and moving a fader while
+  a key was held did not change the pitch (Adam's report).
+
+So no port is left out by default. Without the DAW port, the DAW program's knobs and faders wouldn't reach
+the instrument. A keyboard whose DAW port sends notes or pitch bend for its buttons and faders would play the
+instrument with them, and that port can be turned off under MIDI Inputs. None has been tried.
+
+## 7. Open questions
+
+- why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
+  code that hides it. When it happens, and what brings it back, are not recorded;
+- whether the Roto-Control ever reports a knob's travel in PLUGIN mode when its motor moves it, as it has been observed to in MIX
+  mode. In a recording of its port on 2026-12-24, no knob report came within 1 s of any of the 25 times that it
+  asked for its knobs and the app gave their positions;
+- whether an instrument with an audio format that the engine refuses can end the app;
+- MPE;
+- whether Model D reports a touch for a control moved by hand (section 9);
+- looking for missed preset changes in every instrument, by asking only for the preset's name;
+- whether Ctrl-E 1.1.5 ever stops answering without being asked for `fullState` (section 3);
+- for the UI review: where Restart Audio belongs. It works (build 730 of the app, 2026-12-23), but it sits among
+  the settings and should be apart from them (Adam, 2026-12-23);
+- AAS Player's macros: it gives a host separate macros for each of three engines ("Chromaphone 3: Timbre",
+  "Multiphonics CV-3: Macro 1", …), and neither those names nor its state as it opens say which engine the
+  loaded sound uses,[^survey] so the app shows none;
+- why GForce Prophet 5 1.1.1's process ended about 20 s after it was loaded (build 730, 2026-12-23). macOS
+  ended it while it was drawing. The app stayed open, and the instrument loaded again. The process had held
+  another instrument before; whether that matters is not known;
+- why Airteq 1.0.2 did not restore a macro in a second copy given the first one's state;[^survey]
+- why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
+  set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
+- a notarized build, and one on another Mac.
+
+The app gives the instrument no tempo yet.
+
+## 8. Stepping presets
+
+A probe of how a host could go to an instrument's next or previous preset (2026-12-24). The app does none of this yet.
+All of it was observed with `sbdev presets`, which hosts the plugin without sound, except where the app is
+named.[^presets]
+
+| Way | Pigments 7.0.1 | Serum 2 2.1.5 |
+|---|---|---|
+| The Audio Unit's factory presets | 128 listed; choosing one changed only the name the host is given | The same |
+| The Audio Unit's user presets | Not supported | Not supported |
+| A parameter | "Next Preset" and "Previous Preset" are there, marked as not writable; setting them changed nothing | "Bank" changed only the name the host is given |
+| Program change | Works with a playlist | Loaded no preset |
+| A control change | Works once assigned in its window | Works once its settings file is edited |
+
+A note sounded in both, so MIDI reached them. Where a preset changed, the plugin sent its notice and the macros'
+names followed.
+
+**Pigments, program change.** With no playlist opened, program changes did nothing. Once a preset had been loaded
+from a playlist of two songs and four presets, programs 0 to 3 loaded the four in order, straight through both
+songs. All seven sent through the app did so, five with the preset browser open and two with it closed. The app had the new names
+0.12 s after each notice. Program 5, past the end, did nothing. A second copy given the state the app
+had saved followed all three sent to it, so the playlist comes back with the state. With a preset from another list loaded, program 0
+went back to the playlist's first.
+
+**Pigments, control change.** The down arrow beside the preset's name can be assigned in the MIDI tab of its settings
+(Learn). It was listed as "Next Preset". Only this arrow was tried.
+
+- In a list outside the playlist, four presses gave four new presets.
+- In the playlist, four of eleven presses did. Five of the others were on its last preset. The other two
+  were the first press after the assignment and the first after a program change; why they did nothing is not known.
+- The assignment belongs to Pigments' MIDI configuration. A second copy, opened before it was saved, didn't have it. The test took a number
+  that the configuration seems to have used for another control (an inference from its list), so it was
+  discarded at the end. After that the number changed no preset.
+
+**Serum 2, control change.** Its settings file has entries for stepping presets by control change, which were off on
+Adam's Mac. [Jamstik's support article](https://support.jamstik.com/hc/en-us/articles/36105116351373) describes them.
+With them on and two numbers entered, all ten presses changed the preset: six forward and four back, half of them
+with its window open. With the window closed, the first press went to the start of the list instead of
+the next preset. No way to set this in Serum 2's own window was found. The app must not write another
+program's settings, so a user would have to edit the file. The file was put back as it was after the test.
+
+**The Roto-Control's buttons** (`docs/ROTO-CONTROL.md`, test 22). With an instrument of one page the arrow buttons sent
+nothing. They did send with a stand-in that said it had three pages and was sent back to the middle one
+after each press. The buttons under the knobs send nothing on a macro page unless they were learned under the
+same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs the arrows for its pages.
+
+## 9. Assigning controls to knobs
+
+Any knob can be given a control of the loaded instrument, with a name of the user's choosing.
+
+1. With the Roto-Control in PLUGIN mode, press LEARN. The device shows its own learn screens.
+2. Turn the knob to assign, and move the control in the instrument's window. The knob's screen takes the control's name.
+3. Repeat for other knobs.
+4. Press LEARN again to finish. The other names come back, and each new knob goes to its control's position.
+
+In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on LEARN. There a control can be chosen from a searchable list, renamed, or
+cleared, and Reset Knobs to Macros… clears what is assigned over a macro, after asking (Adam, 2026-12-26; it was "Put Macros Back" until
+build 771). A name box shows the name the knob has, typed or not. No name box is selected as Settings opens.
+
+The app had an assigning mode of its own as well, Assign Knobs, with "Learning..." on the knob's screen. It was removed on
+2026-12-25: two ways to do one thing, which looked different on the device, were confusing next to a list that can always be
+changed (Adam).
+
+**The rules.**
+
+- One list, `KnobLayout`, says what each knob controls: a macro, an assigned control, or nothing. The macros have the
+  first knobs. Assigning over one replaces it, and clearing the knob brings it back.
+- Assignments belong to the instrument, not to the preset, and are in "Knob Assignments.plist". The Roto-Control stores
+  only what it learns with LEARN, which the app doesn't use again. A file that can't be read is kept under another name, never over an earlier one.
+  One with assignments this version can't use (e.g., for a knob past the last page) is copied before anything is saved.
+- A control is saved with its number and the name the plugin gave it as it opened, before a preset was
+  restored. Both must match. Where they don't, the knob is blank and the list says "not found", so that another
+  control isn't moved. This can't catch an update that swaps the numbers of two controls with the same name. None of the
+  lists in `docs/arturia-parameters/` has two such controls.
+- The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
+- There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
+  one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
+- The app knows which page the device shows by the numbers of the knobs it asks for. Under the project's own hashes the device has been
+  observed to number the second page's knobs 9 to 16 and to send no page index with an arrow button. Under Bitwig's it sent
+  the index, and the numbers were 1 to 8 on every page (`docs/ROTO-CONTROL.md`, tests 22 and 25). The app answers with the number it is asked for. From build 756, when
+  the page went to a hash of the project's own, until 2026-12-26 it answered only 1 to 8, so a second page would have stayed blank (an
+  inference: none was tried with those builds). Under Bitwig's hash before that, the second page worked (section 6).
+- A knob with a new control goes to the control's value. A value or turn from before the change is dropped. Its turns
+  count from the first one within 1,024 of 16,383 of the control's value, so the control moves by about 6% of its range
+  at most when the knob is first turned.
+
+**How LEARN works** (`docs/ROTO-CONTROL.md`, tests 23 and 24). Under the hash Bitwig's integration uses, pressing LEARN sent nothing, so the
+app lists its page under one of its own.
+
+- In learn mode a turned knob sends nothing. The app offers each control the user moves (LEARN PARAM), and the device answers with the knob
+  that took it, or not at all if none was turned. The app sends nothing else until LEARN is off.
+- After a knob was learned, the device asked for that knob alone under that hash. So the app lists the page under a new hash once
+  LEARN is off. The number in the hash is kept in the app's preferences (`instrumentPageRound`). If it is lost, the app
+  recognizes a hash that was used before by the parameter numbers it gave out, and goes on to the next.
+- The device counts a learned knob from the first page's first, so the second page's third knob is the eleventh
+  (`docs/ROTO-CONTROL.md`, test 25).
+- While LEARN is on, the knob's screen shows the name the plugin gives the control now (since 2026-12-26). Until build 774 it was the
+  name from when the plugin opened: "01 empty" for a macro of Ctrl-E's that the preset called "Timbre". The assignment still keeps that one.
+- The assignment itself is the app's.
+- If the instrument is changed or loaded again while LEARN is on, LEARN stays on at the device, and the new instrument's page
+  comes once it is off.
+- Not known: how many old hashes the device has room for. With Ctrl-E's two pages
+  LEARN stayed on until it was pressed again. A stand-in with three pages had LEARN go off by itself (`docs/ROTO-CONTROL.md`, test 22).
+
+**First use on the devices (2026-12-25).** Knobs 6 and 5 took "Env Amp Sustain" and "Wavetable 1 PM Amount", moved by hand in
+Pigments' window, with the mode since removed (Adam's report and the log). Knob 6's assignment was there
+again after the app was quit and reopened. With LEARN, knob 7 then took "Sample 1 Grain Size", and the names came back when LEARN was
+pressed again (Adam's report and the log of build 756).
+Knob 8 took "F2 Cutoff" from the list in Settings. Turning the knob moved the control, and moving the control in Pigments'
+window turned the knob (Adam's report, build 757).
+In the same run knob 5 took another control and knob 6 was cleared, with LEARN not used (the log). Adam probably did this in Settings, but
+he doesn't clearly remember it. The app now logs each change of an assignment.
+
+**Second session on the devices (2026-12-26).** Builds 764 to 766, with Ctrl-E 1.1.5, Model D 1.6.0, Serum 2 2.1.5, and Pigments
+7.0.1.[^session2] What the devices and windows showed is Adam's report. The rest is from the logs.
+
+- **The second page,** with Ctrl-E's 16 macros. It was blank at first (build 764) and showed "Macro 9" to "Macro 16" once the app followed the knobs' numbers
+  (build 765). A knob turned there moved its macro. A new preset's names were right on both pages. Neither preset named a
+  macro on page 2.
+- **LEARN on the second page.** It stayed on. In build 765 the knob showed LEARNED but the app assigned nothing. In build 766
+  knob 11 took its control.
+- **Two knobs in one press of LEARN:** knobs 3 and 5, over macros 3 and 5.
+- **A control moved before a knob was turned** was offered and drew no answer. Moved again once the knob had been turned, it was taken.
+- **Preset changes,** one with LEARN on and a knob turned, and one afterward: nothing was offered or assigned. The assigned knobs
+  took the new presets' names, apart from the one the user had named.
+- **Another instrument chosen while LEARN was on.** Model D, in which the app finds no macros, loaded in place of Ctrl-E. LEARN stayed on, and knob 2 took
+  "Cutoff Frequency" in the same press. Back in Ctrl-E, its assignments and the typed name were there again.
+- **Serum 2.** Knob 8 took "Filter 1 Freq", over a macro, and moved it.
+- **In Settings,** renaming a knob, clearing one, and Put Macros Back showed on the device. The list for choosing a control closed with Escape, narrowed
+  as letters were typed, and took the row that was clicked.
+- **The insertion point** was in the first name box as Settings opened, before anything was chosen. It was still there after a control was chosen from the list.
+- **Pigments' settings panel** opened in full and closed again. On 2026-12-24 it had been cut off, since the app's window
+  didn't follow the size the plugin asked for.[^presets]
+- **The `NSTableView` warning** about a "reentrant operation" did not come in the run of build 766, with one control chosen from
+  Ctrl-E's short list. It had been logged eight times in three earlier runs (builds 748, 756, and 757), and came four times in the run of build 772, with Pigments.
+
+**Left to do** (2026-12-26):
+
+- Swift's `auAudioUnit` and `audioUnit`, by which the app reaches a loaded plugin, are deprecated from macOS 27.0 in favor of `withAUAudioUnit` and
+  `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26;
+- Host Instruments may not be needed: deactivating the instrument could give PLUGIN mode to the program on the virtual port, and activating it
+  could take it back. To be looked at in the UI review below;
+- a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
+- a fuller UI review of the Knobs section in Settings, once this round of coding is done (Adam, 2026-12-26). He found it hard to
+  understand at first, also after the changes of build 772, which looked and worked as meant (his report). To look at: the note on LEARN, what
+  "Control" and "Name" mean, which rows can be changed, what the page numbers stand for, and Reset Knobs to Macros…, which is dimmed
+  while nothing is assigned over a macro and doesn't say why. He changed a knob by accident there, and nothing undoes that;
+- the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
+  and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. A scroll view with a
+  lazy stack gave none, but has no choosing with the arrow keys of its own. macOS says that the warning will become an assertion;
+- a second page whose macros the preset names;
+- whether an assigned knob goes to its control's value after a preset change. The names were seen to follow (2026-12-26);
+- CONTROL LEARNED on a third page, and for a knob other than the third on the second. The count from the first page is an inference there;
+- LEARN on a later page while an instrument with fewer pages loads. By a probe of the code, the app assigns nothing to a knob learned
+  there. What the device shows then has not been looked at;
+- a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
+- controls with a few fixed positions. The app offers every control as continuous;
+- how many learned hashes the device holds, and what it does past that;
+- MODE, the tape button, and unplugging while LEARN is on;
+- not part of LEARN: names in capitals that are too wide for a knob's screen. "GRANULARSOLO" (Serum 2's "GRANULAR SOLO", fitted to 12
+  characters) was cut off at both ends (Adam's photo, build 764, 2026-12-26). The fitting counts characters (`docs/NAME-FIT.md`), but the
+  screen's letters differ in width, and capitals are wide.
+
+**How the app knows which control was moved.** A host can be told in three ways: the parameter observer, the automation
+observer (touch, value, and release), and Audio Unit events.[^assign]
+
+| Instrument | One control set by the host | A control moved by hand | A preset change |
+|---|---|---|---|
+| Pigments 7.0.1 | Reported alone, with no touch | Three controls, each reported alone in all three ways, with a touch and a release | Nothing reported as moved |
+| Serum 2 2.1.5 | Reported alone, with no touch | Filter 1 Freq, reported in all three ways, with a touch and a release. Filter 1 Drive was moved in the same burst once | Not tried |
+| Model D 1.6.0 | Not tried | Cutoff Frequency was taken with LEARN on (build 766). In which of the ways it was reported was not recorded | Made by the host, a factory preset: 68 of 70 parameters at once, twice; the six listed each time had a touch, a value, and a release |
+
+So a touch alone proves nothing. `MoveDetector` waits 0.25 s after the first value and takes a control only if it is the only one that
+moved, or the only one touched among four at most. It takes nothing for 1 s after many have moved or after a preset
+notice, and it ignores what the app has set itself. A preset that
+reported its first control more than 0.25 s before the rest, with no notice, would have that control offered, and so would a control that a plugin moves
+by itself. None has been seen, and the device takes an offer only for a knob turned in learn mode. The app uses the two observers. The Audio Unit events told no more in
+these runs, and Model D refused one registration for each of its parameters.
+
+Parameters that the plugin marks as not writable, such as Pigments' "Next Preset", can't be assigned.
+
+**Checked without anyone at the controls.** `sbdev instrument NAME --assign CONTROL` puts a control on the first knob after the
+macros, sets it, and reads it back, also in a second copy given the first one's state. It passed with Pigments ("F1 Cutoff"), Serum 2 ("A Level"),
+and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a control moved by hand.[^assign]
+
+[^session]: Builds 715 to 723 of the app from `make-app.sh`, on macOS 27.2.1, with Pigments 7.0.1, Serum 2
+    2.1.5, Acid V 1.1.5, Kontrast 1.17.0, Mariana 1.2.0, Phase Plant 2.4.6, and Ctrl-E 1.1.5. Counted by a script over the seven logs. What
+    was seen on the devices is Adam's report.
+[^session2]: Builds 764 to 766 of the app on macOS 27.2.1, with a recording of what the Roto-Control sent (`sbdev midi`), counted by a
+    script. The touches in Serum 2 are from `sbdev presets --moves`, the same day. The logs are kept outside this repository.
+[^overloads]: Counted by a script over the ten logs of builds 715 to 730 of the app, 2026-12-23. The last
+    log overlaps the start of the overnight check by a few minutes. It has no overloads.
+[^longer]: Build 734 of the app, on macOS 27.2.1, with Pigments 7.0.1 and a Digiface AES at 48,000 Hz. Counted by
+    a script over its log: 720,995 cycles at 64 samples, and 1,203,618 at 128 samples (53.5 minutes, much of it
+    without playing, with 13 preset changes in all) and no overload.
+[^keylab]: The same run. `sbdev midi` recorded each of the KeyLab 61 mk3's ports, and a script counted the
+    messages. The DAW program was recorded separately, later in the same run. The program used before it
+    was not noted.
+[^airteq]: Airteq 1.0.2 in build 736 of the app, 2026-12-24, on macOS 27.2.1. Adam read the names in Airteq's window for
+    three of the presets. For the other two, the starting preset's own description says that its macro 1 is
+    linked to Air, and the last has the same names as the one before it. The notices are from the logs of
+    builds 730, 736 (loaded without a saved state), and 737 (loaded with one).
+[^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
+    the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
+    the names, or asking one question at a time, did not reliably prevent it.
+
+[^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
+    7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
+    [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
+[^check]: `sbdev instrument`, and a debug build of the app quit with Pigments loaded, 2026-12-23, on macOS
+    27.2.1, playing to BlackHole 2ch at 48,000 Hz with buffers of 64 and 128 samples.
+[^named]: Of the 89 products listed in `docs/arturia-parameters/`, 25 have been observed to have those four
+    names in a row and no "Macro 1" (e.g., Acid V 1.1.5). Read from the Audio Units on 2026-12-23: Piano V3
+    3.3.4 has Brightness, Timbre, Dynamics, and St. Width, Wurli V3 3.0.4 has Brightness, Slapback, Time, and
+    Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
+    Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference. The
+    eight Augmented instruments have Morph, Color, Time, and Motion, which Arturia's own controller files
+    assign as macros 1 to 4 (`docs/ARTURIA.md`).
+[^survey]: 111 instruments loaded one after another, each in its separate process, with no window and no sound
+    output, on the night of 2026-12-23 on macOS 27.2.1. The names are as the Audio Units gave them as they
+    opened.
+[^numbers]: Read from the Audio Units on 2026-12-23: Phase Plant 2.4.6 with a preset loaded, and Surge XT
+    1.3.4 and Ctrl-E 1.1.5 as they open. Ctrl-E's names after a preset change are from the log of build 728 of
+    the app, the same day, in which it also answered for its state after each of three notices.
+[^hang]: Builds 723 and 725 of the app, 2026-12-23, on macOS 27.2.1. With 723 the app froze. With 725, which
+    asks away from the main thread, it went on and said that Ctrl-E wasn't responding, and once more later in the same run. Samples of the
+    plugin's process showed the same picture both times: its main thread waiting inside Ctrl-E, and the
+    request for the state waiting inside UVI Player, which Ctrl-E had loaded. That the two wait for each
+    other, and that the request sets it off, are inferences. The fourth time, with build 783 on 2026-12-26, a sample showed the same picture. Also checked with
+    `sbdev instrument Pigments --stop-process`, which stops the plugin's process.
+[^classinfo]: 2026-12-26, on macOS 27.2.1, with a test program that loads Ctrl-E in a process of its own, restores a state that Logic Pro 13.0.1
+    had saved, and asks for it back, and with samples of the plugin's process. In Logic Pro, presets saved about 2 s after they were loaded did
+    not stop it (five tries, Adam's report). Neither the property nor `AudioUnitGetProperty` is marked as deprecated in the macOS SDK 27.3, whose
+    `AUAudioUnit.h` names the property as what `fullState` is bridged to.
+[^bare]: 2026-12-23, on macOS 27.2.1. As a bare executable with its window
+    open, no load worked (10 tries; it was confirmed to be in front in the 2 where that was recorded). As an app
+    bundle confirmed to be in front, one load worked with a bundle identifier and one without. With no
+    window open, the bare executable loaded it each time (6 tries).
+[^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
+    by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
+    windows is Adam's report.
+[^ellipsis]: Apple Human Interface Guidelines, 2008 edition, "Using the Ellipsis Character", read in a [copy](https://leopard-adc.pepas.com/documentation/UserExperience/Conceptual/AppleHIGuidelines/XHIGText/XHIGText.html) on 2026-12-26. It names Quit and Close as commands without one, since they ask only in some cases. The current HIG (Menus) asks for an ellipsis where more information or a further choice is needed, and doesn't mention confirmations.
+[^activate]: Bitwig Studio's user guide, [Intro to Tracks](https://www.bitwig.com/userguide/latest/intro_to_tracks/) (Activate and Deactivate) and [Plug-in Handling and Options](https://www.bitwig.com/userguide/latest/vst_plug-in_handling_and_options) (Reload Plug-in); Apple, [About dynamic plug-in loading in Logic Pro for Mac](https://support.apple.com/en-us/101962); Ableton, [Working with Instruments and Effects](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) (Activator toggles). Read 2026-12-26, the first through a search summary.
+[^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
+    loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.

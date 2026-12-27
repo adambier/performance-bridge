@@ -24,6 +24,9 @@ import Foundation
 //   ArturiaNameRelay   an Arturia plugin's own names put into a DAW integration's messages to the
 //                  Roto-Control (docs/PLUGIN-MODE-PLAN.md, section 10; a prototype for sbdev);
 //                  Foundation only
+//   InstrumentHost  an instrument the app hosts itself: its Audio Unit, the audio, MIDI in, its
+//                  window, and its state (macOS only; a placeholder elsewhere), and its macros on
+//                  the Roto-Control's PLUGIN mode (docs/INSTRUMENT-HOST.md)
 //   MIDITransport  a MIDI connection through CoreMIDI (macOS only; elsewhere it lists no ports and
 //                  throws), and the conversion between MIDI 1.0 bytes and CoreMIDI's packets
 //   UDPTransport   a small UDP socket for talking to TotalMix FX (POSIX on macOS and Linux; not yet
@@ -64,6 +67,7 @@ var targets: [Target] = [
     .target(name: "RotoRelay", dependencies: ["RotoControl"]),
     .target(name: "ArturiaRotoDriver", dependencies: ["RotoControl", "ArturiaControl"]),
     .target(name: "ArturiaNameRelay", dependencies: ["RotoControl", "ArturiaControl"]),
+    .target(name: "InstrumentHost", dependencies: ["RotoControl", "ArturiaControl"]),
     .target(name: "MIDITransport"),
     .target(name: "UDPTransport"),
     .target(name: "SurfaceCore", dependencies: ["OSCCodec", "TotalMixOSC"]),
@@ -72,8 +76,8 @@ var targets: [Target] = [
     .target(name: "OXIE16"),
     .target(name: "E16Driver", dependencies: ["OSCCodec", "TotalMixOSC", "OXIE16", "SurfaceCore"]),
     .target(name: "BridgeEngine", dependencies: ["OSCCodec", "TotalMixOSC", "RotoControl", "MIDITransport", "UDPTransport",
-                                                 "SurfaceCore", "RotoDriver", "RotoRelay", "LaunchControl", "LaunchControlDriver", "OXIE16", "E16Driver"]),
-    .executableTarget(name: "sbdev", dependencies: ["OSCCodec", "TotalMixOSC", "RotoControl", "LaunchControl", "ArturiaControl", "RotoRelay", "ArturiaRotoDriver", "ArturiaNameRelay", "MIDITransport", "UDPTransport",
+                                                 "SurfaceCore", "RotoDriver", "RotoRelay", "InstrumentHost", "LaunchControl", "LaunchControlDriver", "OXIE16", "E16Driver"]),
+    .executableTarget(name: "sbdev", dependencies: ["OSCCodec", "TotalMixOSC", "RotoControl", "LaunchControl", "ArturiaControl", "RotoRelay", "ArturiaRotoDriver", "ArturiaNameRelay", "InstrumentHost", "MIDITransport", "UDPTransport",
                                                    "SurfaceCore", "RotoDriver", "LaunchControlDriver", "OXIE16", "E16Driver"]),
 ]
 let products: [Product] = [
@@ -85,6 +89,7 @@ let products: [Product] = [
     .library(name: "RotoRelay", targets: ["RotoRelay"]),
     .library(name: "ArturiaRotoDriver", targets: ["ArturiaRotoDriver"]),
     .library(name: "ArturiaNameRelay", targets: ["ArturiaNameRelay"]),
+    .library(name: "InstrumentHost", targets: ["InstrumentHost"]),
     .library(name: "MIDITransport", targets: ["MIDITransport"]),
     .library(name: "UDPTransport", targets: ["UDPTransport"]),
     .library(name: "SurfaceCore", targets: ["SurfaceCore"]),
@@ -98,7 +103,7 @@ let products: [Product] = [
 
 // A first look at the menu-bar app, run with `swift run PerformanceBridge` (macOS only).
 if onMac {
-    targets.append(.executableTarget(name: "PerformanceBridge", dependencies: ["BridgeEngine", "TotalMixOSC", "SurfaceCore", "MIDITransport", "LaunchControl", "LaunchControlDriver", "E16Driver"],
+    targets.append(.executableTarget(name: "PerformanceBridge", dependencies: ["BridgeEngine", "InstrumentHost", "TotalMixOSC", "SurfaceCore", "MIDITransport", "LaunchControl", "LaunchControlDriver", "E16Driver"],
                                      path: "App/PerformanceBridge", resources: [.process("Resources")]))
 }
 
@@ -111,12 +116,13 @@ if includeTests {
     targets.append(.testTarget(name: "RotoRelayTests", dependencies: ["RotoRelay", "RotoControl"]))
     targets.append(.testTarget(name: "ArturiaRotoDriverTests", dependencies: ["ArturiaRotoDriver", "RotoControl", "ArturiaControl"]))
     targets.append(.testTarget(name: "ArturiaNameRelayTests", dependencies: ["ArturiaNameRelay", "RotoControl", "ArturiaControl"]))
+    targets.append(.testTarget(name: "InstrumentHostTests", dependencies: ["InstrumentHost", "RotoControl"]))
     targets.append(.testTarget(name: "MIDITransportTests", dependencies: ["MIDITransport", "RotoControl"]))
     targets.append(.testTarget(name: "UDPTransportTests", dependencies: ["UDPTransport"]))
     targets.append(.testTarget(name: "SurfaceCoreTests", dependencies: ["SurfaceCore", "TotalMixOSC", "OSCCodec"]))
     targets.append(.testTarget(name: "BridgeEngineTests", dependencies: ["BridgeEngine", "SurfaceCore", "TotalMixOSC", "OSCCodec", "UDPTransport",
                                                                    "LaunchControl", "LaunchControlDriver", "MIDITransport",
-                                                                   "RotoControl", "RotoDriver", "RotoRelay"]))
+                                                                   "RotoControl", "RotoDriver", "RotoRelay", "InstrumentHost"]))
     targets.append(.testTarget(name: "LaunchControlDriverTests", dependencies: ["LaunchControlDriver", "LaunchControl", "SurfaceCore", "TotalMixOSC", "OSCCodec"]))
     targets.append(.testTarget(name: "RotoDriverTests", dependencies: ["RotoDriver", "RotoControl", "SurfaceCore", "TotalMixOSC", "OSCCodec"]))
     targets.append(.testTarget(name: "OXIE16Tests", dependencies: ["OXIE16"]))

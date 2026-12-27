@@ -19,7 +19,7 @@ click one to go to its page, done or not. A finished page can still show its set
 Instructions**.
 
 It opens at the first step not done (or at the first note, once every check is done), by itself the first time the app runs; after
-that, choose **Setup Guide…** from the menu.
+that, choose **Setup Guide** from the menu.
 
 ## Step 1: Turn on Global OSC in TotalMix FX
 
@@ -217,7 +217,7 @@ Choose **Settings…** from the menu and open the **Channel Layout** tab.
 
 ## Step 6: Use the hardware controllers
 
-The app has the same, for every hardware controller: choose **Controls Guide…** from Performance Bridge's menu.
+The app has the same, for every hardware controller: choose **Controls Guide** from Performance Bridge's menu.
 
 Levels and pans go into Main Out's submix: the output TotalMix FX's control room assigns to Main Out,
 whichever it is. Set the outputs themselves (e.g., Main Out's volume and Speaker B) in TotalMix FX or with an

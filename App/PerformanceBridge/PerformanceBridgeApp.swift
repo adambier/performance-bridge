@@ -4,8 +4,8 @@
 // outgoing port and the Roto-Control's MIDI ports. make-app.sh builds the app bundle, with Sparkle.
 // The hardware controller is chosen in Settings → Connections. `--launch-control xl3`, `lc3`, or
 // `lc3-sim` (`LaunchControlSetting(arguments:)`) overrides it, e.g., for the Launch Control 3's
-// layout on an XL 3, which Settings doesn't offer. `--bitwig` publishes a MIDI port for Bitwig
-// Studio's Roto-Control controller, which then has PLUGIN mode; `--mix-to-bitwig` gives it MIX mode
+// layout on an XL 3, which Settings doesn't offer. `--daw` publishes a MIDI port for a
+// DAW's Roto-Control integration, which then has PLUGIN mode; `--mix-to-daw` gives it MIX mode
 // too; `--log-relay` prints what passes (docs/PLUGIN-MODE-PLAN.md, "In the app").
 
 import AppKit
@@ -31,8 +31,54 @@ import MIDITransport
 import Sparkle
 #endif
 
+/// What only an app delegate is told.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Shows the instrument's window, if one is loaded.
+    static var showInstrument: (() -> Void)?
+
+    /// A click on the app's icon in the Dock, where it is while an instrument is loaded, with no window open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { Self.showInstrument?() }
+        return hasVisibleWindows
+    }
+
+    /// What quitting would stop, for a question before it, or `nil` to quit without one.
+    static var quitWarning: (() -> String?)?
+    /// Set when an update is about to open the app again.
+    static var isUpdating = false
+    private var isAsking = false
+
+    /// Asks before quitting while an instrument is active (Adam, 2026-12-26). Command-Q in the instrument's window quits the
+    /// whole app, with the hardware controller, and is next to Command-W. Every way of quitting comes here. Logging out,
+    /// restarting, shutting down, and an update don't ask.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // macOS gives a reason with its request to quit only when the user logs out, restarts, or shuts down.
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        guard reason == nil, !Self.isUpdating, let warning = Self.quitWarning?() else { return .terminateNow }
+        guard !isAsking else { return .terminateCancel }
+        isAsking = true
+        defer { isAsking = false }
+        let alert = NSAlert()
+        alert.messageText = "Quit Performance Bridge?"
+        alert.informativeText = warning
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        // Another app can be in front when Quit is chosen in the Dock or in the menu-bar icon's menu.
+        sender.activate(ignoringOtherApps: true)
+        // When another program asks the app to quit, macOS can leave the other app in front. The question then had no keyboard,
+        // also once the app came to the front, so it takes it then.
+        let front = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { alert.window.makeKeyAndOrderFront(nil) }
+        }
+        defer { NotificationCenter.default.removeObserver(front) }
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+}
+
 @main
 struct PerformanceBridgeApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = BridgeModel()
 
     init() {
@@ -64,6 +110,79 @@ struct PerformanceBridgeApp: App {
                     .renderingMode(.template)
                     .accessibilityLabel("Performance Bridge, not connected")
             }
+        }
+        // The menu bar's own app menu, which shows while an instrument has the app in the Dock.
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Performance Bridge") {
+                    Windows.show("about", title: "About Performance Bridge") { AboutView() }
+                }
+            }
+            #if canImport(Sparkle)
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { AppUpdates.checkNow() }
+            }
+            #endif
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.showSettings() }
+                    .keyboardShortcut(",")
+            }
+            CommandGroup(replacing: .appTermination) {
+                if let instruments = model.instruments { QuitItem(instruments: instruments) } else { QuitItem.button(asks: false) }
+            }
+            CommandGroup(after: .windowArrangement) {
+                if let instruments = model.instruments { InstrumentWindowItem(instruments: instruments) }
+            }
+            // In place of "Performance Bridge Help": the app has no help book, and the guides are its help.
+            CommandGroup(replacing: .help) { GuideItems(model: model) }
+            // With the Instruments feature off the app is never in the Dock, so this menu never shows empty.
+            CommandMenu("Instrument") {
+                if let instruments = model.instruments {
+                    InstrumentActions(instruments: instruments)
+                    InstrumentReloadItem(instruments: instruments)
+                }
+            }
+        }
+    }
+}
+
+extension BridgeModel {
+    /// What quitting would stop while an instrument is active, or `nil` when none is. The hardware controller is named only
+    /// while it and TotalMix FX are connected.
+    var quitWarning: String? {
+        guard let instruments, instruments.isActive else { return nil }
+        let first = instruments.status.phase == .loading ? "\(instruments.name) hasn’t finished loading." : "\(instruments.name) will stop playing."
+        guard status.totalMixAnswering, let controller = connectedController else { return first }
+        return first + " The \(controller) will stop controlling TotalMix FX."
+    }
+
+    private var connectedController: String? {
+        if status.rotoConnected { return "Roto-Control" }
+        if status.launchControlConnected { return status.launchControlName }
+        return status.e16Connected ? "OXI E16" : nil
+    }
+}
+
+/// Quit, with an ellipsis while it asks first, as macOS's own Restart…, Shut Down…, and Log Out… have (Adam, 2026-12-26).
+struct QuitItem: View {
+    @ObservedObject var instruments: InstrumentController
+
+    var body: some View { Self.button(asks: instruments.isActive) }
+
+    static func button(asks: Bool) -> some View {
+        Button("Quit Performance Bridge" + (asks ? "…" : "")) { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}
+
+/// The two guides: in the menu-bar icon's menu, and in the menu bar's Help menu (Adam, 2026-12-26).
+struct GuideItems: View {
+    let model: BridgeModel
+
+    var body: some View {
+        Button("Setup Guide") { model.showSetup() }
+        Button("Controls Guide") {
+            Windows.show("controls", title: "Performance Bridge Controls Guide") { ControlsGuideView(model: model) }
         }
     }
 }
@@ -282,6 +401,8 @@ final class BridgeModel: ObservableObject {
     /// When the setup window opens by itself (SetupWatch in BridgeEngine).
     private var watch = SetupWatch(totalMixWorked: false, rotoWorked: false)
     private var watchTimer: Timer?
+    /// The instrument the app hosts itself, or `nil` with that feature off.
+    let instruments: InstrumentController? = InstrumentController.isOn ? InstrumentController() : nil
     @Published private(set) var engine: BridgeEngine
     /// Ports given on the command line (`--in-port`, `--out-port`), which win over the saved ones.
     let portOverrides: (incoming: UInt16?, outgoing: UInt16?)
@@ -347,6 +468,22 @@ final class BridgeModel: ObservableObject {
         engine = BridgeEngine(settings: Self.settings(SavedSettings.load(), overrides: portOverrides))
         watch = makeWatch()
         start()
+        // Every way of quitting that macOS announces comes through here (the menu-bar icon's menu, the app menu and the
+        // Dock while an instrument is loaded, logging out, an update). The hardware controllers must be told, or an
+        // E16 stays blank, and the instrument must be let go before the process ends.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.engine.stop()
+                self?.instruments?.quit()
+            }
+        }
+        AppDelegate.quitWarning = { [weak self] in self?.quitWarning }
+        if let instruments {
+            DispatchQueue.main.async { [weak self] in
+                instruments.openSaved()
+                if instruments.isHeld, instruments.owner == .instruments { self?.showSettings(.instruments) }
+            }
+        }
         watchTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkSetup() }
         }
@@ -454,7 +591,7 @@ final class BridgeModel: ObservableObject {
         }
         if watch.e16Worked, engine.settings.e16Enabled { UserDefaults.standard.set(true, forKey: e16WorkedKey) }
         chooseControllerIfNeeded()
-        let attention = watch.needsAttention(status: status, now: now)
+        let attention = watch.needsAttention(status: status, now: now) || instruments?.needsAttention == true
         if attention != needsAttention { needsAttention = attention }
         if let reason {
             switch reason {
@@ -516,6 +653,12 @@ final class BridgeModel: ObservableObject {
         settings.e16Enabled = settings.launchControl == nil && saved.controller == .e16
         settings.rotoEnabled = settings.launchControl == nil && !settings.e16Enabled
         settings.takeRotoHostOptions(from: CommandLine.arguments)
+        // With the app's own instrument, the port is there for the other choice too, so that a program
+        // can be set up for it once.
+        if InstrumentController.isOn {
+            settings.rotoHostPortName = BridgeSettings.defaultRotoHostPortName
+            settings.pluginModeOwner = InstrumentController.savedOwner
+        }
         if let brightness = UserDefaults.standard.object(forKey: e16BrightnessKey) as? Double {
             settings.e16Brightness = min(max(brightness, 0), 1)
         }
@@ -585,8 +728,10 @@ final class BridgeModel: ObservableObject {
                 // A stopped engine's last status is not wanted once a new engine has replaced it.
                 guard let self, let engine, self.engine === engine else { return }
                 self.status = status
+                self.instruments?.engineChanged(status)
             }
         }
+        instruments?.attach(engine)
         engine.start()
     }
 
@@ -654,7 +799,13 @@ struct MenuContent: View {
         if model.status.muteMasterOff {
             Text("Mute Master: Off")
         }
+        if let instruments = model.instruments {
+            InstrumentStatusLine(instruments: instruments)
+        }
         Divider()
+        if let instruments = model.instruments {
+            InstrumentMenuItems(instruments: instruments)
+        }
         // Order (Apple's HIG, Menus): what is used most first, related items grouped and separated;
         // then the rarely used items in the order of a Mac app menu: the Setup Guide (mostly at
         // first launch, Adam, 2026-10-31), About and Check for Updates, Settings, Quit. Labels in
@@ -664,10 +815,7 @@ struct MenuContent: View {
         // immediate update (Adam, 2026-11-07: "Refresh Channels from TotalMix FX" was unclear).
         Button("Update Hidden Channels") { model.engine.refresh() }
         Divider()
-        Button("Setup Guide…") { model.showSetup() }
-        Button("Controls Guide…") {
-            Windows.show("controls", title: "Performance Bridge Controls Guide") { ControlsGuideView(model: model) }
-        }
+        GuideItems(model: model)
         Button("About Performance Bridge") {
             Windows.show("about", title: "About Performance Bridge") { AboutView() }
         }
@@ -678,11 +826,8 @@ struct MenuContent: View {
         Button("Settings…") { model.showSettings() }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit Performance Bridge") {
-            model.engine.stop()
-            NSApplication.shared.terminate(nil)
-        }
-        .keyboardShortcut("q")
+        // The engine is stopped once the app does quit (`willTerminateNotification`), not here: the question can be canceled.
+        if let instruments = model.instruments { QuitItem(instruments: instruments) } else { QuitItem.button(asks: false) }
     }
 }
 
@@ -698,6 +843,9 @@ enum AppUpdates {
         if controller == nil {
             controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil,
                                                       userDriverDelegate: nil)
+            NotificationCenter.default.addObserver(forName: .SUUpdaterWillRestart, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { AppDelegate.isUpdating = true }
+            }
         }
     }
 

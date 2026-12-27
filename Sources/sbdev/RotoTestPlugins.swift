@@ -86,6 +86,27 @@ struct MacroTest {
     var wait: Bool
     /// The page the device last reported with MACRO PLUGIN PAGE INDEX.
     var page = 0
+    /// The preset number of `macro steps`, or `nil` for a plugin whose pages are pages.
+    var preset: Int?
+    /// Whether `macro learn` goes under a hash that isn't Bitwig's.
+    var usesOwnHash = false
+    /// Whether `macro learn` takes knobs to be assigned, switched by LEARN; `nil` for the other plugins.
+    var isAssigning: Bool?
+    /// Whether this is `macro native`.
+    var isNative = false
+    /// How many controls `macro native` has given.
+    var givenCount = 0
+    /// Counts the hashes `macro native` has used: a new one each time knobs were learned, since a stored
+    /// mapping ends the device's asking for all eight. It starts at the time, so that none was used before.
+    var nativeRound = Int(Date().timeIntervalSince1970)
+    /// The knobs learned since LEARN was turned on, with what each took.
+    var learned: [Int: String] = [:]
+    /// The knob turned last while `isAssigning`, from 0.
+    var chosenKnob: Int?
+    /// The buttons (0–7) learned on `macro steps`, with the parameter index each was learned to.
+    var stepButtons: [Int: Int] = [:]
+    /// The hash `macro steps` is sent under.
+    var stepsHash = RotoHash.of("sbdev macro steps", length: 8)
     /// Each page's eight names.
     var names: [[String]]
     /// Each page's eight positions (0–16383).
@@ -105,12 +126,71 @@ struct MacroTest {
         }
     }
 
+    /// `macro steps`: a plugin of one page of four macros that says it has three, so that the arrow
+    /// buttons send something. The middle page is shown, and all three are the same.
+    static var steps: MacroTest {
+        var test = MacroTest(pages: 3, wait: true)
+        test.page = 1
+        test.preset = 1
+        test.names = Array(repeating: ["Timbre", "Time", "Unison", "Reverb", "", "", "", ""], count: 3)
+        test.positions = Array(repeating: [3000, 6000, 9000, 12000, 0, 0, 0, 0], count: 3)
+        return test
+    }
+
+    /// `macro learn`: four macros and four knobs with blank names, to see what LEARN sends and whether a
+    /// blank knob reports its turns.
+    /// Under the hash of Bitwig's macro plugins, or under one of its own.
+    static func learn(ownHash: Bool) -> MacroTest {
+        var test = MacroTest(pages: 1, wait: true)
+        test.usesOwnHash = ownHash
+        test.names = [["Timbre", "Time", "Unison", "Reverb", "", "", "", ""]]
+        test.positions = [[3000, 6000, 9000, 12000, 0, 0, 0, 0]]
+        test.isAssigning = false
+        return test
+    }
+
+    /// `macro native`: the page of `macro learn` under another hash, on which the device's own learn mode is
+    /// left on and is given controls.
+    static var native: MacroTest {
+        var test = learn(ownHash: false)
+        test.isAssigning = nil
+        test.isNative = true
+        return test
+    }
+
+    /// The controls `macro native` gives, one after another: the odd ones with the macro flag.
+    static let givenNames = ["Cutoff", "Resonance", "Drive", "Attack", "Release", "Width"]
+    /// The parameter index of the first of them, past the macros'.
+    static let firstGiven = 111
+
+    /// LEARN PARAM's details for a given control, by its place in `givenNames`.
+    static func given(_ number: Int) -> RotoParameterDetails {
+        RotoParameterDetails(index: firstGiven + number, hash: .of("sbdev given \(number)", length: 6), name: givenNames[number],
+                             position: 8192, isMacro: number % 2 == 0)
+    }
+
     /// The page as an index into `names` and `positions` (the device's value, kept in range).
     var pageIndex: Int { min(max(page, 0), names.count - 1) }
 
     /// PLUGIN DETAILS for the plugin, at index 0.
     var details: RotoPluginDetails {
-        .macro(index: 0, name: Self.pluginName, pages: pages)
+        var details = RotoPluginDetails.macro(index: 0, name: Self.pluginName, pages: pages)
+        // A hash of its own, so that buttons learned on `macro steps` are not learned for
+        // Bitwig's macro plugins or the app's instruments.
+        if preset != nil { details.hash = stepsHash }
+        if isNative { details.hash = RotoHash.of("sbdev macro native \(nativeRound)", length: 8) }
+        if usesOwnHash { details.hash = RotoHash.of("sbdev macro learn", length: 8) }
+        return details
+    }
+
+    /// The parameter indexes of the two buttons of `macro steps`, Previous and Next: past the macros'.
+    static let stepIndexes = 101...102
+
+    /// LEARN PARAM's details for a button of `macro steps`: an ordinary parameter of two steps, so that
+    /// each press sends a value.
+    func stepParameter(_ index: Int) -> RotoParameterDetails {
+        let name = index == Self.stepIndexes.lowerBound ? "Previous" : "Next"
+        return RotoParameterDetails(index: index, hash: .of("sbdev step " + name, length: 6), name: name, position: 0, steps: 2)
     }
 
     /// LEARN PARAM's details for macro `number` (1–8) of the current page.

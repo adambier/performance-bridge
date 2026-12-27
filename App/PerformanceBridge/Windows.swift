@@ -42,13 +42,16 @@ enum Windows {
     }
 
     /// Brings the window named `id` forward if it is on screen, keeping its content, and says
-    /// whether it was (e.g., Setup Guide… from the menu keeps the page the guide is on).
+    /// whether it was (e.g., Setup Guide from the menu keeps the page the guide is on).
     static func front(_ id: String) -> Bool {
         guard let window = open[id], window.isVisible else { return false }
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         return true
     }
+
+    /// Selects no text box in the window named `id`.
+    static func selectNothing(_ id: String) { open[id]?.makeFirstResponder(nil) }
 
     /// Sets the title of the window named `id`, if it is open.
     static func setTitle(_ id: String, _ title: String) {
@@ -113,6 +116,8 @@ enum SettingsTab: String, Hashable {
     case connections
     /// The order of the channels on the surfaces.
     case channelLayout
+    /// The instrument the app hosts itself; only when that feature is on.
+    case instruments
 
     /// The tab's name, also the window's title while it shows (Apple's HIG, Settings: the title
     /// names the pane that is showing).
@@ -120,18 +125,23 @@ enum SettingsTab: String, Hashable {
         switch self {
         case .connections: return "Connections"
         case .channelLayout: return "Channel Layout"
+        case .instruments: return "Instruments"
         }
     }
 
     /// The tab shown last, which Settings… opens on (Apple's HIG, Settings: restore the pane
     /// viewed most recently).
     static var lastShown: SettingsTab {
-        get { UserDefaults.standard.string(forKey: "settingsTab").flatMap(SettingsTab.init(rawValue:)) ?? .connections }
+        get {
+            let tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap(SettingsTab.init(rawValue:)) ?? .connections
+            return tab == .instruments && !InstrumentController.isOn ? .connections : tab
+        }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "settingsTab") }
     }
 }
 
-/// The Settings window: Connections and Channel Layout, in tabs (Adam, 2026-10-31). The window
+/// The Settings window: Connections and Channel Layout, in tabs (Adam, 2026-10-31), and Instruments
+/// where that feature is on. The window
 /// fits the tab that is showing, as macOS settings windows do, rather than the taller of the two
 /// (Adam, 2026-10-31): only that tab's content is built, and the other is empty, since a tab view
 /// otherwise takes the size of its largest tab.
@@ -152,6 +162,11 @@ struct SettingsWindowView: View {
             pane(.channelLayout) { LayoutView(model: model) }
                 .tabItem { Text(SettingsTab.channelLayout.title) }
                 .tag(SettingsTab.channelLayout)
+            if let instruments = model.instruments {
+                pane(.instruments) { InstrumentsView(instruments: instruments) }
+                    .tabItem { Text(SettingsTab.instruments.title) }
+                    .tag(SettingsTab.instruments)
+            }
         }
         .padding(.top, 8)
         .frame(width: 480)

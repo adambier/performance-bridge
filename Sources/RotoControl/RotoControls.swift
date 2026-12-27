@@ -111,9 +111,11 @@ public enum RotoFeedback {
         return [status, first, min(left, 127), status, first + 1, min(right, 127)]
     }
 
-    /// The 14-bit position for a value from 0 to 1, rounded, as Bitwig's integration computes it.
+    /// The 14-bit position for a value from 0 to 1, rounded, as Bitwig's integration computes it; 0 for a
+    /// value that isn't a number.
     public static func position(_ fraction: Double) -> Int {
-        Int((min(max(fraction, 0), 1) * Double(RotoSysEx.maximum14Bit)).rounded())
+        guard !fraction.isNaN else { return 0 }
+        return Int((min(max(fraction, 0), 1) * Double(RotoSysEx.maximum14Bit)).rounded())
     }
 
     /// The value from 0 to 1 for a 14-bit position.
