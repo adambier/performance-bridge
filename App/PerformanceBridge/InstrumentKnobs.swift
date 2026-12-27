@@ -319,10 +319,12 @@ private struct ArrowKeys: NSViewRepresentable {
         }
 
         /// Whether the key was an arrow that moves the selection: not with a modifier key, and not while an input
-        /// method (e.g., for Japanese) is showing its own choices.
+        /// method (e.g., for Japanese) is showing its own choices. While the list is open, macOS has been observed to
+        /// send keys to the Settings window, the parent of the list's own (macOS 27.2.1, 2026-12-26).
         private func take(_ event: NSEvent) -> Bool {
             let isDown = event.keyCode == 125, isUp = event.keyCode == 126
-            guard isDown || isUp, let window, event.window === window,
+            guard isDown || isUp, let window, window.isVisible,
+                  let target = event.window, target === window || target === window.parent,
                   event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
                   (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
             move?(isDown)
