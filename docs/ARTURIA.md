@@ -3,7 +3,8 @@
 This is a working reference for one question: whether a program can control Arturia's standalone
 instruments (Pigments, MiniFreak V, the V Collection) in both directions, so that a motorized
 controller such as the Roto-Control can follow them. It records what has been found, with the
-evidence for each statement. Nothing in the Performance Bridge app uses it yet; the
+evidence for each statement. The Performance Bridge app uses one part of it, the layout of a preset
+(section 4), and only in its unreleased instrument host ([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md)). The
 `ArturiaControl` library holds the message formats, `sbdev vport` is the probe, and `sbdev
 arturia` is a prototype that puts an instrument on the Roto-Control (test 2). It is written in this project's
 own words, and nothing from Arturia's files is copied here. This project is not affiliated with or
@@ -277,7 +278,9 @@ it knows which control changes were its own questions (test 15).
 Read on Adam's Mac on 2026-11-14, read-only.[^files-3] `ArturiaParameterFiles`, `ArturiaPresetFile`,
 and `ArturiaPresetMatch` (in `Sources/ArturiaControl/`) read them, and `sbdev arturia-files` prints
 what they give. Used by `sbdev arturia` and `sbdev relay`, for Pigments; with `sbdev arturia` on
-the device, the names showed before any knob was turned, for four presets (test 9).[^test-9]
+the device, the names showed before any knob was turned, for four presets (test 9).[^test-9] The
+instrument host reads the same layout with `ArturiaPresetFile`, from an Audio Unit's state instead of
+a file ([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md), section 3).
 
 **A control's parameter.** An instrument's `resources/plugin.prefmidi.xml` has a "KeyLab" set of
 assignments, each a control change number and a parameter number, and its
@@ -1255,5 +1258,6 @@ Pigments' window.
   in the files' order (bus A, bus B, the aux bus; two presets).
 
 So a host that reads an Audio Unit's state after a preset change can learn the preset's name,
-its labels, and its effects, with no preset file and no asking. One instrument and one format:
-the VST3's state and the other instruments are untested.
+its labels, and its effects, with no preset file and no asking. This test covered one instrument
+in one format. Other instruments' Audio Units have been read since
+([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md)).
