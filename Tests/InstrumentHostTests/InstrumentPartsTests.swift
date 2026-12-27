@@ -114,7 +114,9 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Volume"] + macros), [2, 3, 4, 5], "all four, in a row")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Timbre", "Dynamics", "St. Width"]), [0, 1, 2, 3])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Morph", "Color", "Time", "Motion", "FX A"]), [1, 2, 3, 4])
-        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre", "Time", "Movement", "Chorus Type"]), [1, 2, 3, 4], "Clavinet V")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre", "Time", "Key Release Noise"]), [1, 2, 3], "Clavinet V")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre", "Time"]), [1, 2, 3], "at the end of the list")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre"]), [])
         XCTAssertEqual(InstrumentMacros.indices(in: ["MIDI Mode", "Timbre", "Drive/Reed", "Tremolo", "Vibrato", "Vibrato On/Off"]),
                        [1, 2, 3, 4], "VOX Continental V2")
         XCTAssertEqual(InstrumentMacros.indices(in: macros + ["Macro 1", "Macro 2"]), [4, 5], "\"Macro 1\" first")

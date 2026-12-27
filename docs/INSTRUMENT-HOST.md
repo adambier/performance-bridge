@@ -188,7 +188,7 @@ new one is told of the mode the device is in, as if the device had said it again
   "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers]
   Lie names its eight "MACRO PLUGIN 1" to "MACRO PLUGIN 8".[^survey] Where there is no "Macro 1", the
   first parameters in a row whose names start with "Macros: ", as those of Chromaphone 3 and Ultra Analog
-  VA-3 do,[^survey] or else four in a row with the names an Arturia instrument gives its macros:
+  VA-3 do,[^survey] or else those in a row with the names an Arturia instrument gives its macros:
   Brightness, Timbre, Time, and Movement, or one of six sets like it.[^named] They are
   looked for before a saved state is restored, because a restored preset has been observed to give Serum
   2's macros names of their own.[^prototype]
@@ -684,9 +684,10 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
     Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference. The
     eight Augmented instruments have Morph, Color, Time, and Motion, which Arturia's own controller files
-    assign as macros 1 to 4 (`docs/ARTURIA.md`). Clavinet V has Tone, Timbre, Time, and Movement, and VOX
-    Continental V2 has Timbre, Drive/Reed, Tremolo, and Vibrato. Both are from those lists (read from the VST3
-    versions), and each instrument's own mapping file names its four macros the same way (read 2026-12-27).
+    assign as macros 1 to 4 (`docs/ARTURIA.md`). VOX Continental V2 2.13.4 has Timbre,
+    Drive/Reed, Tremolo, and Vibrato, as its own mapping file names its macros. Clavinet V 1.13.4 has Tone,
+    Timbre, and Time, and after them a second "Key Release Noise". Its mapping file names a fourth macro,
+    Movement, which isn't among the parameters it gives a host. Both were read from the Audio Units on 2026-12-27.
 [^survey]: 111 instruments loaded one after another, each in its separate process, with no window and no sound
     output, on the night of 2026-12-23 on macOS 27.2.1. The names are as the Audio Units gave them as they
     opened.
