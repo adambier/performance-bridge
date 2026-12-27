@@ -98,6 +98,8 @@ public struct MacroPageDriver: Sendable {
     private var needsList = false
     /// The control offered last, and how many the device has taken since LEARN was pressed.
     private var offered: PluginControl?, learnedCount = 0
+    /// The page of a knob learned past the last page there is, until the layout that has it comes.
+    private var newPage: Int?
     /// The page the knobs show, from 0.
     public private(set) var pageIndex = 0
     /// Whether the Roto-Control is in PLUGIN mode, as the owner last said.
@@ -162,7 +164,7 @@ public struct MacroPageDriver: Sendable {
         presetName = nil
         names = Self.fitted([], layout)
         (values, texts, untold, unsettled) = ([], [], [], [])
-        offered = nil
+        (offered, newPage) = (nil, nil)
         resize()
         untold = Set(values.indices.filter { layout[$0].isUsed })
         forgetKnobs()
@@ -177,7 +179,7 @@ public struct MacroPageDriver: Sendable {
         pageIndex = 0
         presetName = nil
         (names, values, texts, untold, unsettled) = ([], [], [], [], [])
-        offered = nil
+        (offered, newPage) = (nil, nil)
         resize()
         forgetKnobs()
         return listed()
@@ -190,6 +192,7 @@ public struct MacroPageDriver: Sendable {
         guard instrumentName != nil else { return [] }
         let old = layout, pages = layout.pageCount
         layout = new
+        defer { newPage = nil }
         resize()
         let changed = (0..<values.count).filter { old[$0] != new[$0] }
         untold.formUnion(changed)
@@ -201,7 +204,7 @@ public struct MacroPageDriver: Sendable {
 
     /// Lists the plugin again with its new number of pages. The page is forced, as the one shown may be gone.
     private mutating func pagesChanged() -> [MacroPageMessage] {
-        pageIndex = min(pageIndex, layout.pageCount - 1)
+        pageIndex = min(newPage ?? pageIndex, layout.pageCount - 1)
         forgetKnobs()
         return listed(force: true)
     }
@@ -369,8 +372,14 @@ public struct MacroPageDriver: Sendable {
             isSpoiled = true
             learnedCount += 1
             // The knob is counted from the first page's first: 10 for the second page's third knob (observed 2026-12-26).
-            guard kind == .knob, values.indices.contains(control), instrumentName != nil, let taken = offered else { return Answer() }
+            // One past the last page adds its page, once the layout with it comes.
+            guard kind == .knob, (0..<KnobLayout.maximumKnobs).contains(control), instrumentName != nil,
+                  let taken = offered else { return Answer() }
             offered = nil
+            // The device shows the knob's page, also where it sent nothing on the way there.
+            let page = control / Self.pageSize
+            newPage = page < layout.pageCount ? nil : page
+            if newPage == nil { pageIndex = page }
             return Answer(learned: LearnedKnob(knob: control, control: taken))
         case .message(.macroPage(let index)):
             // The device then asks for its eight knobs again (`asked` says with which numbers).
@@ -417,8 +426,13 @@ public struct MacroPageDriver: Sendable {
     private mutating func followPage(of mapping: RotoControlMapping) {
         let number = mapping.parameterIndex - 1, page = number / Self.pageSize
         guard mapping.kind == .knob, instrumentName != nil, number >= 0,
-              number % Self.pageSize == mapping.control, page < layout.pageCount else { return }
+              number % Self.pageSize == mapping.control, number < KnobLayout.maximumKnobs else { return }
         if page > 0 { numbersRunOn = true }
+        guard page < layout.pageCount else {
+            // A blank page that isn't in the app: a turn there must not move what the last page shown had.
+            forgetKnobs()
+            return
+        }
         guard numbersRunOn, page != pageIndex else { return }
         pageIndex = page
         forgetKnobs()

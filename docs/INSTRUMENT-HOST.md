@@ -31,12 +31,15 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
+**The Knobs list on the devices, third session (2026-12-26).** With build 806 and Pigments: the new list for choosing a control for a knob, Undo, LEARN on
+a page that wasn't there yet, and PLUGIN mode following the active instrument in place of Host Instruments (sections 1 and 9).
+
 **Not yet run on a Mac (2026-12-26).**
 
 - A copy of an assignments file that holds more than the app can use (section 9).
 - An update with an instrument active. That it doesn't ask rests on Sparkle's notice that it is about to restart the app
   (`SUUpdaterWillRestartNotification`) coming before its request to quit, which has not been seen.
-- Deactivating or quitting with Pigments since build 789, and a Reload after an instrument that stopped answering without its process ending.
+- A Reload after an instrument that stopped answering without its process ending.
 - A load of a different instrument after a Reload, which no longer takes the first one's window place (a review, 2026-12-26).
 
 **Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
@@ -93,17 +96,18 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
 tab, no menu item, no virtual MIDI port (unless `--daw` is given), and no instrument.
 
-With it on, the menu has Show, Choose Instrument, Activate or Deactivate Instrument, and Host Instruments, and Settings has
+With it on, the menu has Show, Choose Instrument, and Activate or Deactivate Instrument, and Settings has
 an Instruments tab. Every setting there takes effect at once:
 
-- **Host instruments** (who has PLUGIN mode), a checkbox, on by default. It is in the menu too. The instrument
-  is loaded and the audio device opened only while it is on. While it is off, a program on the virtual
-  port "Performance Bridge" can have PLUGIN mode, as with `--daw`.
+- **Who has PLUGIN mode** isn't a setting. The app's instrument has it while it is active. With none active, a program on the virtual
+  port "Performance Bridge" can have it, as with `--daw`. An instrument that quits by itself, stops responding, or doesn't load keeps it, so
+  that a fault while playing doesn't hand the knobs to that program. So does one that waits because the app quit while loading it, until it is deactivated in Settings. A checkbox, Host Instruments, decided it until 2026-12-26 (Adam:
+  one switch instead of two). One that was off then is a deactivated instrument now.
 - **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
   shows its window, or activates it when it isn't active. None is the last choice in the menu, since it silences the instrument.
 - **Activate Instrument and Deactivate Instrument,** one item whose label changes, in the menu-bar icon's menu and, while the app is in the Dock,
-  in an Instrument menu at the top of the screen (Adam, 2026-12-26). A deactivated instrument isn't loaded. It stays chosen, so that activating
-  it brings it back as it was, and the app activates it the next time it opens. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
+  in an Instrument menu at the top of the screen (Adam, 2026-12-26). Settings has a button for each. A deactivated instrument isn't loaded. It stays chosen, so that activating
+  it brings it back as it was, and it stays deactivated when the app opens again. One that quit by itself or didn't load can be deactivated too. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
   for tracks and devices that stop running and keep their place and settings, and Logic Pro has inactive tracks.[^activate] "Turn Off" was
   considered and left out: in Ableton Live a device that is turned off is bypassed and stays in place. The items say "Instrument", since "Deactivate Pigments" could be read as
   giving up its license.
@@ -121,9 +125,9 @@ an Instruments tab. Every setting there takes effect at once:
   "Quit Performance Bridge…" while it asks and has no ellipsis otherwise. An older edition of the HIG gives the ellipsis to a command that always
   asks for confirmation (Restart, Shut Down, and Log Out) and not to one that sometimes does.[^ellipsis]
 - **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
-  opens once the instrument has loaded. It doesn't open by itself when the app opens or when hosting is
-  turned on. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
-  Adam's report). Turning hosting on was not tried.
+  opens once the instrument has loaded. It doesn't open by itself when the app opens or an instrument is
+  activated. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
+  Adam's report).
 - **The Dock and Command-Tab.** While an instrument is loaded, the app is in both, with its own icon, whether the
   instrument's window is open or not (Adam, 2026-12-26). A click on the icon in the Dock shows that window when no
   window of the app is open, and the icon stays when the window is closed again (build 777, Adam's report). With no
@@ -156,6 +160,7 @@ an Instruments tab. Every setting there takes effect at once:
 | `KeyboardInput`, `KeyboardMessages` | MIDI from the keyboards; channel messages only, so no clock and no SysEx |
 | `HostedKnobs` | The values, texts, and names of what is on the knobs |
 | `KnobAssignments`, `KnobLayout` | What each knob controls, the user's assignments, and their file (pure) |
+| `ControlSearch` | The searchable list of controls to choose from, and its arrow keys (pure) |
 | `MoveDetector` | Which control the user moved in the plugin's window (pure) |
 | `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
 | `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
@@ -469,9 +474,10 @@ with its window open. With the window closed, the first press went to the start 
 the next preset. No way to set this in Serum 2's own window was found. The app must not write another
 program's settings, so a user would have to edit the file. The file was put back as it was after the test.
 
-**The Roto-Control's buttons** (`docs/ROTO-CONTROL.md`, test 22). With an instrument of one page the arrow buttons sent
-nothing. They did send with a stand-in that said it had three pages and was sent back to the middle one
-after each press. The buttons under the knobs send nothing on a macro page unless they were learned under the
+**The Roto-Control's buttons** (`docs/ROTO-CONTROL.md`, test 22). With an instrument of one page, under Bitwig's hash,
+which the app then used, the arrow buttons sent nothing. They did send with a stand-in that said it had three pages and was sent
+back to the middle one after each press. Under a hash of the project's own the right one has since been observed to go to a second
+page past an instrument's one (test 26). The buttons under the knobs send nothing on a macro page unless they were learned under the
 same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs the arrows for its pages.
 
 ## 9. Assigning controls to knobs
@@ -483,9 +489,15 @@ Any knob can be given a control of the loaded instrument, with a name of the use
 3. Repeat for other knobs.
 4. Press LEARN again to finish. The other names come back, and each new knob goes to its control's position.
 
-In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on LEARN. There a control can be chosen from a searchable list, renamed, or
-cleared, and Reset Knobs to Macros… clears what is assigned over a macro, after asking (Adam, 2026-12-26; it was "Put Macros Back" until
-build 771). A name box shows the name the knob has, typed or not. No name box is selected as Settings opens.
+In Settings, Instruments, the Knobs list shows a page of eight knobs at a time, under a note on both ways to assign them. There a control can be
+chosen from a searchable list, renamed, or taken away again: a knob the user has assigned has a Restore Macro button where a macro belongs, and
+otherwise Clear. Restore All Macros… clears what is assigned over a macro, after asking, and is there only when something is (Adam, 2026-12-26).
+A name box shows the name the knob has, typed or not. A knob with a macro has no box, since its name follows the preset. No name box is selected
+as Settings opens, and Escape takes back what was typed and leaves the box.
+
+Undo and Redo in the Edit menu work on every change to the knobs since the instrument was chosen or the app was opened, also one made with LEARN, and name it (e.g.,
+"Undo Clear Knob 3"). They do so only in the Settings window and while the Knobs list is there, which then shows the knob's page, so that nothing out of sight is
+undone. Apple's HIG (Undo and redo) asks for the Edit menu, the name, and a visible result.
 
 The app had an assigning mode of its own as well, Assign Knobs, with "Learning..." on the knob's screen. It was removed on
 2026-12-25: two ways to do one thing, which looked different on the device, were confusing next to a list that can always be
@@ -503,8 +515,10 @@ changed (Adam).
   control isn't moved. This can't catch an update that swaps the numbers of two controls with the same name. None of the
   lists in `docs/arturia-parameters/` has two such controls.
 - The knob shows the name the user typed, or else the plugin's own, shortened as other names are.
-- There are up to four pages of eight. Another page comes only when the ones before are full. Settings then offers an empty
-  one, and the Roto-Control has it once something is on it. LEARN alone can't add a page.
+- There are up to four pages of eight. Settings offers another page, an empty one, only when the ones before are full, and the Roto-Control
+  has it once something is on it. A knob learned on a page that isn't there yet adds the page (since build 806).
+  The device has been observed to go to such a page with its right arrow button while the app gave it one page, and to show it dark
+  (`docs/ROTO-CONTROL.md`, test 26). Before build 806 the app dropped a knob learned there without a sign (Adam, 2026-12-26, with Pigments).
 - The app knows which page the device shows by the numbers of the knobs it asks for. Under the project's own hashes the device has been
   observed to number the second page's knobs 9 to 16 and to send no page index with an arrow button. Under Bitwig's it sent
   the index, and the numbers were 1 to 8 on every page (`docs/ROTO-CONTROL.md`, tests 22 and 25). The app answers with the number it is asked for. From build 756, when
@@ -564,25 +578,37 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 - **The `NSTableView` warning** about a "reentrant operation" did not come in the run of build 766, with one control chosen from
   Ctrl-E's short list. It had been logged eight times in three earlier runs (builds 748, 756, and 757), and came four times in the run of build 772, with Pigments.
 
+**Third session on the devices (2026-12-26).** Build 806, with Pigments 7.0.1 and the changes from the UI review of the Knobs section, which
+Adam had found hard to understand and where he had changed a knob by accident: clearer column names, buttons only where they do something, a
+shorter note, and Undo. With them went Host Instruments (section 1).[^session3] What the devices and windows showed is Adam's report. The rest is from the logs.
+
+- **The arrow keys** moved the selection in the list of controls. In build 804 they had done nothing: while the list is open, macOS has been observed to send keys to
+  the Settings window, not to the list's own, and the app took them only from the list's.
+- **LEARN on a new page,** with Pigments' one page shown. Knob 3 on the dark second page took "Env Amp Decay", and "Env Amp Attack" in a second try. Once LEARN was
+  off, the device had two pages and was on the second, the knob moved its control, and Settings had a Page 2 with it. The arrow buttons then moved between the two pages.
+- **Undo and Redo** by Command-Z and Shift-Command-Z. Two undos took away the knob learned on page 2, and the page with it, and brought back a knob cleared
+  by accident on page 1. Redo cleared that one again. A rename was undone too, and Escape in a name box brought back the old name.
+- **Deactivated,** with Bitwig Studio open, Pigments gave PLUGIN mode to Bitwig Studio's instrument. Activated, it had it again.
+- **Quit while deactivated and opened again,** the app left Pigments deactivated. Once it was activated, page 2 was there and its knob moved its control.
+- **Quit with Pigments active,** after the test, the app asked first, saved Pigments' state, and stopped its audio. The log shows no fault.
+
 **Left to do** (2026-12-26):
 
 - Swift's `auAudioUnit` and `audioUnit`, by which the app reaches a loaded plugin, are deprecated from macOS 27.0 in favor of `withAUAudioUnit` and
   `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26;
-- Host Instruments may not be needed: deactivating the instrument could give PLUGIN mode to the program on the virtual port, and activating it
-  could take it back. To be looked at in the UI review below;
 - a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
-- a fuller UI review of the Knobs section in Settings, once this round of coding is done (Adam, 2026-12-26). He found it hard to
-  understand at first, also after the changes of build 772, which looked and worked as meant (his report). To look at: the note on LEARN, what
-  "Control" and "Name" mean, which rows can be changed, what the page numbers stand for, and Reset Knobs to Macros…, which is dimmed
-  while nothing is assigned over a macro and doesn't say why. He changed a knob by accident there, and nothing undoes that;
 - the `NSTableView` warning. A small test window with a SwiftUI list of 2301 rows, and none of the app's code, gave it when the list opened
-  and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. A scroll view with a
-  lazy stack gave none, but has no choosing with the arrow keys of its own. macOS says that the warning will become an assertion;
+  and when a search was cleared; so does one of 18 rows, less often. Closing the list later (build 764) was therefore no fix. macOS says that the
+  warning will become an assertion. A scroll view with a lazy stack gave none, so the list for choosing a control is one since 2026-12-26, with
+  arrow keys of the app's own (`ArrowKeys` catches them, and `ControlSearch` moves the selection): up and down select a row while the search box
+  keeps the insertion point, and Return chooses it. In 40 openings of each list, 20 with 2301 rows and
+  20 with 18, the old one gave the warning 80 times and the new one never (2026-12-26). Channel Layout in Settings still has a SwiftUI list. Whether the warning has ever come from it is not recorded;
 - a second page whose macros the preset names;
+- a real press of Return in the list of controls;
 - whether an assigned knob goes to its control's value after a preset change. The names were seen to follow (2026-12-26);
-- CONTROL LEARNED on a third page, and for a knob other than the third on the second. The count from the first page is an inference there;
-- LEARN on a later page while an instrument with fewer pages loads. By a probe of the code, the app assigns nothing to a knob learned
-  there. What the device shows then has not been looked at;
+- LEARN on the third and fourth pages, and for a knob other than the third on the second. The count from the first page is an inference there;
+- LEARN on a later page while an instrument with fewer pages loads. By a probe of the code, a knob learned there is
+  assigned in the new instrument and its page is added (since build 806). It has not been tried on the devices;
 - a button under a knob turned to while LEARN is on. The app assigns knobs only, and what the device shows then has not been looked at;
 - controls with a few fixed positions. The app offers every control as continuous;
 - how many learned hashes the device holds, and what it does past that;
@@ -618,6 +644,8 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     was seen on the devices is Adam's report.
 [^session2]: Builds 764 to 766 of the app on macOS 27.2.1, with a recording of what the Roto-Control sent (`sbdev midi`), counted by a
     script. The touches in Serum 2 are from `sbdev presets --moves`, the same day. The logs are kept outside this repository.
+[^session3]: Build 806 of the app on macOS 27.2.1, opened twice with `--log-relay`, which logs the messages between the app and the Roto-Control. The logs
+    are kept outside this repository. Which window the arrow keys were sent to is from a log of build 804, the same day.
 [^overloads]: Counted by a script over the ten logs of builds 715 to 730 of the app, 2026-12-23. The last
     log overlaps the start of the overnight check by a few minutes. It has no overloads.
 [^longer]: Build 734 of the app, on macOS 27.2.1, with Pigments 7.0.1 and a Digiface AES at 48,000 Hz. Counted by

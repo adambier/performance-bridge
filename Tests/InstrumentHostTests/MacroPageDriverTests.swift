@@ -243,7 +243,68 @@ final class MacroPageDriverTests: XCTestCase {
         _ = driver.offer(cutoff, value: 0.5)
         XCTAssertEqual(driver.fromDevice(learned(10), now: 3).learned, LearnedKnob(knob: 10, control: cutoff))
         _ = driver.offer(cutoff, value: 0.5)
-        XCTAssertNil(driver.fromDevice(learned(16), now: 4).learned, "there is no third page")
+        XCTAssertNil(driver.fromDevice(learned(KnobLayout.maximumKnobs), now: 4).learned, "there is no fifth page")
+    }
+
+    func testAKnobTurnedOnAPageThatIsNotThereMovesNothing() {
+        var driver = ready(4)
+        for number in 1...8 { _ = driver.fromDevice(mapped(number, on: number - 1), now: 1) }
+        XCTAssertNotNil(driver.fromDevice(.control(.knob(0, position: 100)), now: 2).turn)
+        for number in 9...16 { XCTAssertEqual(driver.fromDevice(mapped(number, on: number - 9), now: 3), .init()) }
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 200)), now: 4).turn, "not the first page's knob")
+        _ = driver.fromDevice(mapped(1, on: 0), now: 5)
+        XCTAssertNotNil(driver.fromDevice(.control(.knob(0, position: 100)), now: 6).turn, "back on the first page")
+    }
+
+    /// A knob learned on a page the app doesn't have yet adds the page, which is listed and shown once LEARN is off.
+    /// Until 2026-12-26 it was dropped, with the device showing it as learned.
+    func testAKnobLearnedPastTheLastPageAddsItsPage() {
+        var driver = ready(4)
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 1)
+        _ = driver.offer(cutoff, value: 0.5)
+        XCTAssertEqual(driver.fromDevice(learned(9), now: 2).learned, LearnedKnob(knob: 9, control: cutoff))
+        XCTAssertEqual(driver.pageIndex, 0, "the page isn't there yet")
+        XCTAssertEqual(driver.fromDevice(.control(.touch(1, touched: true)), now: 2), .init())
+        var assignments = KnobAssignments()
+        assignments.assign(cutoff, to: 9)
+        let layout = assignments.layout(macroCount: 4, controls: [cutoff], revision: 1)
+        XCTAssertEqual(layout.pageCount, 2)
+        XCTAssertEqual(driver.setLayout(layout, labels: []), [], "nothing while LEARN is on")
+        XCTAssertEqual(driver.pageIndex, 1)
+        let sent = driver.fromDevice(.message(.learnMode(false)), now: 3).messages
+        XCTAssertTrue(sent.contains(.message(.dawSelectPlugin(index: 0, macroPage: 1, force: false))))
+        XCTAssertTrue(sent.contains { if case .message(.pluginDetails(let details)) = $0 { return details.macroPages == 2 } else { return false } })
+        _ = driver.fromDevice(mapped(10, on: 1), now: 4)
+        let told = driver.setValues([Double](repeating: 0.5, count: 10), texts: [String](repeating: "", count: 10), revision: 1, now: 5)
+        XCTAssertEqual(told.count, 1, "the new knob's name and position")
+    }
+
+    /// The numbers of a page the app doesn't have say too that they run on, so the page is still followed once LEARN
+    /// has added it.
+    func testThePageIsFollowedAfterLearnAddsOne() {
+        var driver = ready(4)
+        for number in 9...16 { _ = driver.fromDevice(mapped(number, on: number - 9), now: 1) }
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 2)
+        _ = driver.offer(cutoff, value: 0.5)
+        _ = driver.fromDevice(learned(10), now: 3)
+        var assignments = KnobAssignments()
+        assignments.assign(cutoff, to: 10)
+        _ = driver.setLayout(assignments.layout(macroCount: 4, controls: [cutoff], revision: 1), labels: [])
+        XCTAssertEqual(driver.pageIndex, 1)
+        for number in 1...8 { _ = driver.fromDevice(mapped(number), now: 4) }
+        XCTAssertEqual(driver.pageIndex, 0, "back on the first page")
+        let sent = driver.fromDevice(.message(.learnMode(false)), now: 5).messages
+        XCTAssertTrue(sent.contains(.message(.dawSelectPlugin(index: 0, macroPage: 0, force: false))))
+    }
+
+    /// A knob learned says which page the device shows, also if the device sent nothing on the way there.
+    func testAKnobLearnedSaysWhichPageIsShown() {
+        var driver = ready(16)
+        for number in 9...16 { _ = driver.fromDevice(mapped(number, on: number - 9), now: 1) }
+        _ = driver.fromDevice(.message(.learnMode(true)), now: 2)
+        _ = driver.offer(cutoff, value: 0.5)
+        _ = driver.fromDevice(learned(1), now: 3)
+        XCTAssertEqual(driver.pageIndex, 0)
     }
 
     func testANameIsNotSentForAKnobNotYetAskedFor() {
