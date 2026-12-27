@@ -3,6 +3,10 @@
 **Performance Bridge** is a macOS menu-bar app that connects hardware controllers to RME TotalMix FX
 bidirectionally through TotalMix FX's Global OSC interface.
 
+> **On this branch (`learn`):** a feature in development lets the app load a software instrument (an Audio Unit). It is off until you
+> turn it on. [`docs/AUDIO-UNIT-LOADING.md`](docs/AUDIO-UNIT-LOADING.md) says how to do that, how the app loads an instrument, and how it
+> asks for its state.
+
 With Melbourne Instruments' Roto-Control, its motorized knobs turn in real time with the TotalMix
 FX faders, with detents and other haptics, and channel names and colors are carried over.
 
