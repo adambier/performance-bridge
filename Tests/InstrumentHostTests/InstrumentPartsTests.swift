@@ -35,6 +35,28 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertNil(PresetReaders.read(["data": Data([1, 2, 3])]))
     }
 
+    func testEmptyLabelsGetTheInstrumentsOwnDefaults() {
+        func labels(_ subtype: String?, _ given: [String?]) -> [String?]? {
+            var text = "22 serialization::archive 10 0 7 0 7 9 Test Tone"
+            for (index, label) in given.enumerated() {
+                guard let label else { continue }
+                // Filled up with 0 bytes, as Memory V's have been observed to be.
+                let filled = label + String(repeating: "\0", count: 20 - label.utf8.count)
+                text += " 11 Macro\(index + 1)_Name 20 \(filled)"
+            }
+            var state: [String: Any] = ["Controller State": Data((text + " 0 ").utf8)]
+            state["subtype"] = subtype.map { $0.utf8.reduce(0) { $0 << 8 | Int($1) } }
+            return preset(in: state)?.macroLabels
+        }
+        let empty = ["", "", "", ""], defaults = ["Brightness", "Timbre", "Time", "Movement"]
+        for subtype in ["JUP8", "MemV", "PrLF", "PSUB", "SEM3", "STHX"] { XCTAssertEqual(labels(subtype, empty), defaults, subtype) }
+        XCTAssertEqual(labels("MemV", ["Shine", "", "  ", "Grit"]), ["Shine", "Timbre", "Time", "Grit"], "a preset's own come first")
+        XCTAssertEqual(labels("MemV", [nil, nil, nil, nil]), [nil, nil, nil, nil], "labels that aren't there are unknown")
+        XCTAssertEqual(labels("Dx71", empty), [nil, nil, nil, nil], "DX7 V shows \"Macro 1\" and so on")
+        XCTAssertEqual(labels(nil, empty), [nil, nil, nil, nil])
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro1", "Macro2", "Macro3", "Macro4"], labels: labels("MemV", empty) ?? []), defaults)
+    }
+
     /// A state laid out as Airteq's has been observed to be, with made-up contents.
     private func airteqState(_ macros: [[String]], maker: String = "Airteq 1.0", cut: Int = 0) -> [String: Any] {
         func number(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
@@ -92,6 +114,9 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Volume"] + macros), [2, 3, 4, 5], "all four, in a row")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Timbre", "Dynamics", "St. Width"]), [0, 1, 2, 3])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Morph", "Color", "Time", "Motion", "FX A"]), [1, 2, 3, 4])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre", "Time", "Movement", "Chorus Type"]), [1, 2, 3, 4], "Clavinet V")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["MIDI Mode", "Timbre", "Drive/Reed", "Tremolo", "Vibrato", "Vibrato On/Off"]),
+                       [1, 2, 3, 4], "VOX Continental V2")
         XCTAssertEqual(InstrumentMacros.indices(in: macros + ["Macro 1", "Macro 2"]), [4, 5], "\"Macro 1\" first")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Stereo Width", "Reverb Level", "Algorithm"]), [])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Brightness", "Timbre", "Time"]), [])

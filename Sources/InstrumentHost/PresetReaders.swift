@@ -40,6 +40,20 @@ enum PresetReaders {
 enum ArturiaPresetReader: PresetReader {
     static let missesNotices = false
 
+    /// The Audio Unit subtypes of the instruments whose interface files name the four macros
+    /// `defaultLabels` where a preset leaves its labels empty: Jup-8000 V, Memory V, Pure LoFi, Pure SUB,
+    /// SEM V3, and Synthx V. The other instruments checked name them "Macro 1" to "Macro 4" there
+    /// (docs/INSTRUMENT-HOST.md).
+    static let subtypesWithDefaultLabels = ["JUP8", "MemV", "PrLF", "PSUB", "SEM3", "STHX"]
+    /// The names those instruments give macros without a label.
+    static let defaultLabels = ["Brightness", "Timbre", "Time", "Movement"]
+
+    /// Whether the state is from one of `subtypesWithDefaultLabels`.
+    private static func hasDefaultLabels(_ state: [String: Any]) -> Bool {
+        guard let subtype = state["subtype"] as? Int else { return false }
+        return subtypesWithDefaultLabels.contains { $0.utf8.reduce(0) { $0 << 8 | Int($1) } == subtype }
+    }
+
     static func preset(in state: [String: Any]) -> InstrumentStatePreset? {
         let file: ArturiaPresetFile?
         switch state["Controller State"] {
@@ -48,11 +62,15 @@ enum ArturiaPresetReader: PresetReader {
         default: file = nil
         }
         guard let file else { return nil }
-        return InstrumentStatePreset(name: file.name.isEmpty ? nil : file.name,
-                                     // Some instruments have been observed to fill a label up with spaces.
-                                     macroLabels: file.macroLabels.map {
-                                         let label = $0?.trimmingCharacters(in: .whitespaces) ?? ""
-                                         return label.isEmpty ? nil : label
-                                     })
+        let defaults = hasDefaultLabels(state) ? defaultLabels : []
+        let labels = file.macroLabels.enumerated().map { index, label -> String? in
+            // A label that isn't in the state at all is unknown, and gets no default.
+            guard let label else { return nil }
+            // Some instruments have been observed to fill a label up with spaces.
+            let trimmed = label.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty { return trimmed }
+            return index < defaults.count ? defaults[index] : nil
+        }
+        return InstrumentStatePreset(name: file.name.isEmpty ? nil : file.name, macroLabels: labels)
     }
 }

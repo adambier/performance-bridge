@@ -26,6 +26,8 @@ public enum InstrumentMacros {
         ["Brightness", "Slapback", "Time", "Movement"],
         ["Brightness", "Drive", "Time", "Vibrato"],
         ["Morph", "Color", "Time", "Motion"],
+        ["Tone", "Timbre", "Time", "Movement"],
+        ["Timbre", "Drive/Reed", "Tremolo", "Vibrato"],
     ]
 
     /// What two of Applied Acoustics Systems' instruments have been observed to put in front of their
