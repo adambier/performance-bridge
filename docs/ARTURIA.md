@@ -3,11 +3,14 @@
 This is a working reference for one question: whether a program can control Arturia's standalone
 instruments (Pigments, MiniFreak V, the V Collection) in both directions, so that a motorized
 controller such as the Roto-Control can follow them. It records what has been found, with the
-evidence for each statement. Nothing in the Performance Bridge app uses it yet; the
+evidence for each statement. The Performance Bridge app uses one part of it, the layout of a preset
+(section 4), and only in its unreleased instrument host ([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md)). The
 `ArturiaControl` library holds the message formats, `sbdev vport` is the probe, and `sbdev
-arturia` is a prototype that puts an instrument on the Roto-Control (test 2). It is written in this project's
-own words, and nothing from Arturia's files is copied here. This project is not affiliated with or
-endorsed by Arturia.
+arturia` is a prototype that puts an instrument on the Roto-Control (test 2).
+
+It is written in this project's own words, and nothing from Arturia's files is copied here beyond the
+few field names a program needs to read a preset. This project is not affiliated with or endorsed by
+Arturia.
 
 **The short answer.** Yes for Pigments, within limits. Pigments, finding a MIDI
 port named like one of Arturia's first KeyLab keyboards, reported changes to its macros to it as
@@ -276,8 +279,10 @@ it knows which control changes were its own questions (test 15).
 
 Read on Adam's Mac on 2026-11-14, read-only.[^files-3] `ArturiaParameterFiles`, `ArturiaPresetFile`,
 and `ArturiaPresetMatch` (in `Sources/ArturiaControl/`) read them, and `sbdev arturia-files` prints
-what they give. Used so far only by `sbdev arturia`, for Pigments; on the device the names showed
-before any knob was turned, for four presets (test 9).[^test-9]
+what they give. Used by `sbdev arturia` and `sbdev relay`, for Pigments; with `sbdev arturia` on
+the device, the names showed before any knob was turned, for four presets (test 9).[^test-9] The
+instrument host reads the same layout with `ArturiaPresetFile`, from an Audio Unit's state instead of
+a file ([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md), section 3).
 
 **A control's parameter.** An instrument's `resources/plugin.prefmidi.xml` has a "KeyLab" set of
 assignments, each a control change number and a parameter number, and its
@@ -303,7 +308,46 @@ followed by its value. It holds the preset's name, a "Subtype" or "Type", the fo
 `Macro1_Name` to `Macro4_Name` (padded with 0 bytes in some instruments' files, empty where the
 preset keeps the default), and, in Pigments' files, the macros' values and the master volume.
 One file from each of nine other instruments had the labels the same way; MiniFreak V's had
-none.
+none. CZ V's files name the labels `Macro1Name` and DX7 V's `Macro 1 Name` (read 2026-11-30, in
+all their factory presets).
+
+What the host is given for the macros, and what the factory presets' files add (read 2026-11-30;
+the host's names from test 11):
+
+| Instruments | Names the host is given | What the files add |
+|---|---|---|
+| Pigments, Pure SUB | "Macro 1" to "Macro 4" | Each preset's own labels (most of Pure SUB's presets share one set). |
+| CZ V, DX7 V | "Macro 1" to "Macro 4", and Brightness, Timbre, Time, and Movement | Each preset's own labels (empty in some of DX7 V's). |
+| Jup-8000 V | "Macro 1" to "Macro 4" | One set, Brightness, Timbre, Time, and Movement, in nearly every preset. |
+| Pure LoFi, SEM V3, Synthx V | "Macro1" to "Macro4" | The same one set, in every or nearly every preset. |
+| Memory V | "Macro1" to "Macro4" | Nothing: the labels are empty in nearly every preset. Its window has been observed to show the same four names for one such preset. |
+| MiniFreak V | "Macro 1", "Macro 2", Brightness, and Timbre | Nothing: its files have no label fields. |
+
+Where an instrument gives the host both sets of names (CZ V and DX7 V), which set Bitwig puts
+on its remote-controls pages has not been checked.
+
+**A preset's effects.** Read on 2026-11-30 in all 9,392 of Pigments' factory presets. Pigments'
+nine effect slots (bus A's three, bus B's three, and the aux bus's three, in that order) are the
+parameters `FX1_ModuleType` to `FX9_ModuleType`. Each one's value is the slot's effect's number
+divided by the number of effects the version that saved the file knew, and 0 for an empty slot.
+The number of effects rose from 13, in files saved before version 1.90, to 23, in files saved by
+6.80 and later. The file gives the version after a 9- or 10-digit number near its start. In
+files of every version, each number points to the same effect, judged by which effect's own
+settings differ from their usual values when a slot holds it (Reverb, 1, and Delay, 8, don't
+stand out that way; both were seen in Pigments' window).
+
+`ArturiaEffects` has the numbers and a name for each. Eight names were seen in Pigments' window,
+in three presets (1 Reverb, 2 Param EQ, 6 Chorus, 8 Delay, 12 Bitcrusher, 13 Compressor, 15
+Pitch Shift Delay, and 19 Distortion). The others follow the order of Pigments' host parameters
+and the settings that change with each number in the files. 16's name is the one Memory V's
+window gives the effect its files store the same way; Pigments' own names for these have not
+been seen. Numbers 3, 4, and 5 appear almost only in files saved before version 3.2 and are left
+unnamed: Pigments 7.0.1 has been observed to show a slot holding 5 as a distortion, so what
+Pigments calls them now is not known.
+
+Pigments' host parameters don't say which effect a slot holds: "FX A1 Dry/Wet" and "FX A1
+Bypass" have the same names whatever the slot holds, and `sbdev relay` renames them from the
+loaded preset's file.
 
 An instrument's text gives the preset's name cut to 15 characters ("Hang Me Some Me" for "Hang
 Me Some Melodies") and, as its third field, the preset's subtype (three Pigments presets) or
@@ -391,7 +435,7 @@ when the app quit, not when a preset loaded, so it can't say what is loaded now.
     parameters are "P2 Param0" to "P2 Param19" (test 11). If a Multi renames them and a preset
     of one part doesn't (an inference, not seen), a host could tell the two by name.
 15. Are the Audio Unit's and the standalone app's parameter lists the same as the VST3's
-    (test 11)?
+    (test 11)? For Pigments' Audio Unit, nearly (test 17); the standalone app's is untried.
 16. What decides which KeyLab port a plugin takes when it loads? With a real KeyLab 61 mk3 and
     a virtual port of another size's name both present, it took the virtual one in thirteen loads
     of fourteen (tests 12 to 15). The one exception was the first load after the tool that
@@ -1119,3 +1163,106 @@ pattern: `03 0F 01 01 01 00`, the values, then the loaded preset's screen. A que
 again and the plugin gives no answer to one sent too soon after its last answer. Some fitted
 preset names read badly ("City ofDemns", "Clan deBanli"); a preset's name now joins its small
 words with a capital ("CityOfDemons", `4c6644b`).
+
+### Test 16 (2026-11-30): renaming by the host's own names, through the relay
+
+**Setup.** Bitwig Studio, Roto-Control firmware 3.3.0 (runs 1 to 4), and a build of the extension that fits
+names to 12 characters (as the names it sent show). `sbdev relay` at `96ce524`: run 1 with no
+KeyLab, run 2 with `--keyboard "KeyLab 61 mk3 MIDI"`. Their logs are kept outside this
+repository. "Seen" is Adam's report.
+
+**Run 1: Memory V, with no KeyLab port.** With "Triangle Tape Synth" loaded (seen), the host
+described Memory V's first page as "Macro1" to "Macro4" and four levels (three oscillators and
+noise). The relay renamed the four macros "Brightness", "Timbre", "Time", and "Movement" as the
+host described them and left the other four as they were (seen).
+
+**Run 2: Pigments on the KeyLab port.**
+
+- Memory V, still selected when the relay started again, got the same four names.
+- Pigments, added to another track, took the relay's KeyLab port. Its first preset screen named
+  "Welcome" ("Template") with the number 45, so the relay took it for Pigments. Two factory files
+  are named "Welcome": the type chose one and its labels named the macros "Timbre", "Time",
+  "Unison", and "Reverb" about 0.1 s after the screen.
+- "Hanging Threads", loaded next, had its file read 60 ms after its screen: "Timbre", "Time",
+  "Inharmonicty" (fitted), and "Delay", with the extension's "Env Amp Atk", "Env Amp Dec",
+  "Env Amp Sus", and "Env Amp Rel" after them (seen).
+- None of Pigments' default pages has its effects' Dry/Wet or Bypass (seen). On a page built in
+  Bitwig with "FX A1 Dry/Wet", "FX AUX1 Dry/Wet", and "FX B1 Bypass", the extension sent the
+  first two as "FX A1Dry/Wet" and "FXAUX1Dr/Wet". The relay showed "A1 Comp Mix" and
+  "AUX1DelayMix", and "FX B1 Bypass", an empty slot, kept its name (seen).
+- Twice the relay sent the host's names between two sets of its own (in the log): for 60 ms at
+  the load of "Hanging Threads", until its file was read, and for 21 ms when the host described
+  its plugins again after the page was added.
+
+**Changed since run 2.** At another preset, the last preset's names stay until the new file is
+read (at most 1 s), and the plugins described again no longer bring back the host's names. "Mix"
+is left out of a Dry/Wet knob's name, since a knob that sets the amount of wet already implies
+the mix (Adam, 2026-11-30). As `RotoNameFit` fits them, these would now read "A1 Comp" (from "A1
+Compressor") and "AUX1 Delay"; no run has shown them yet.
+
+**Run 3, at `287b1a8`.** Pigments on the KeyLab port. Bitwig was not yet talking to the relay for
+the first three loads. For "1986 Lead Arp", loaded from "Welcome", the plugin sent `03 0F`, only
+three values, and the preset's screen 14 ms after `03 0F`. With fewer than five values, the relay
+did not take it for a load and read no file for it. It read the files of the next two, "Hanging
+On" and "Hanging Threads", which sent five and seven values. Then, with Bitwig connected, "1986
+Lead Arp" and "Hanging Threads" were loaded in turn: each time the relay renamed only knobs 3 and
+4 (the presets share "Timbre" and "Time"), with no host names in between (seen). So the first
+change under "Changed since run 2" held.
+
+**Changed since run 3.** Another preset's screen within 0.25 s after the load's `03 0F` is a
+load, whatever the number of values. In the logs of tests 15 and 16, every load's screen came 6
+to 64 ms after the load's `03 0F`, and no screen scrolled to came within 2 s of a `03 0F`.
+
+**Run 4, at `0ece8ce`.** Pigments on the KeyLab port, with Bitwig connected. For "1986 Arp",
+loaded from "Welcome", the plugin sent `03 0F`, four values, and the preset's screen 13 ms after
+`03 0F`. The relay took it for a load, read its file 17 ms after the screen, and renamed knobs 3
+and 4 "Delay" and "Noise" (in the log).
+
+**Run 5, at `0ece8ce`, on Roto-Control firmware 4.0.0.** The device reported firmware 4.0.0
+and SysEx API 1.6, the same API as on 3.3.0. Pigments on the KeyLab port, with Bitwig connected.
+In 22 loads the relay read 22 files. Two loads of "Hang Me Some Melodies" sent only two values,
+and their screens came 18 and 20 ms after `03 0F`. For "Iron Tremors" the knobs read "Depth",
+"Time", "Static", and "Space" (seen). The standalone Memory V, left running on the real KeyLab,
+had been answering the encoder too, so the KeyLab's screen alternated between its preset and
+Pigments' until it was quit (seen).
+
+**Changed since runs 4 and 5.** A load known by its screen within 0.25 s also needs at least one value
+between `03 0F` and the screen. After the asking (Analog Lab V), the plugin sends `03 0F` with no
+values; without this, a preset scrolled to just after it would be taken for a load. Every load in
+the logs had at least two values there, and no `03 0F` after the asking had any within 0.25 s.
+Such a load asks only with the values the plugin reported for the new preset.
+
+**Run 6, at `33c7efa`, on firmware 4.0.0.** Pigments on the KeyLab port, with Bitwig connected.
+In 13 loads the relay read 13 files. One load of "1986 Lead Arp" sent three values: its screen
+came 15 ms after `03 0F`, and the relay read its file 13 ms after the screen (in the log). With
+the encoder, "1986 Arp" read "Timbre", "Time", "Delay", and "Noise", and "1986 Lead Arp" read
+"Timbre", "Time", "Noise", and "Chorus" (seen). Analog Lab V was not run, so
+the `03 0F` that follows the asking is untested.
+
+### Test 17 (2026-11-30): what Pigments' Audio Unit tells a host
+
+**Setup.** `sbdev auhost` (branch `au-probe`, with a `--state` option that saves the plugin's
+state) hosting Pigments 7.0.1's Audio Unit on Adam's Mac mini, with no audio running. Four
+states were saved, and the first three were read: on opening, and after loading "Hanging Threads"
+and "1986 Lead Arp" in Pigments' window.
+
+- **Parameters.** The Audio Unit gave the host 2,301 parameters, none with a name the VST3's
+  list lacks (test 11), and none of the VST3's 49 MPE parameters and 16 program-change
+  parameters. The macros are "Macro 1" to "Macro 4". 16 names are shared by two or more
+  parameters, 37 parameters in all (e.g., four are named "Unsync Rate").
+  The VST3's list has no two names alike, which fits the survey's tool having
+  merged same-name parameters (an inference, not checked).
+- **Names don't follow the preset.** Loading the two presets (90 and 379 values changed)
+  changed no parameter's name, and the preset name the host is told stayed "Untitled".
+- **The state names the preset.** Each of the three states read held the whole
+  preset in the preset files' text serialization (section 4), with the preset's name and the
+  four macro labels. For the two presets loaded, the labels matched Pigments'
+  window (seen). The state also held the nine
+  effect slots.
+- **Effect slots.** The slots' values were steps of 1/23, as in files saved by 6.80 and later,
+  in the files' order (bus A, bus B, the aux bus; two presets).
+
+So a host that reads an Audio Unit's state after a preset change can learn the preset's name,
+its labels, and its effects, with no preset file and no asking. This test covered one instrument
+in one format. Other instruments' Audio Units have been read since
+([INSTRUMENT-HOST.md](INSTRUMENT-HOST.md)).

@@ -475,7 +475,7 @@ public struct ArturiaRotoDriver: Sendable {
 
     /// The instruments by the number in their preset screen (`ArturiaMk3Message.preset`), each
     /// seen in one preset: the mk3's format does not name the instrument otherwise.
-    public static let instrumentsByPicture: [Int: String] = [45: "Pigments", 22: "Augmented VOICES", 59: "Memory"]
+    public static let instrumentsByPicture = ArturiaMk3Message.instrumentsByPicture
 
     /// One message in the mk3's format.
     private mutating func mk3Message(_ message: [UInt8], now: TimeInterval) -> [ArturiaRotoDeviceMessage] {
