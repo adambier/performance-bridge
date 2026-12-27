@@ -69,9 +69,14 @@ passed with Pigments and with Model D, so both took the audio format given befor
   call, so it would have frozen there too (an inference). The call has since been moved away from the main thread (section 3).
 - **It passes with that change** (commit `d6f12f1`). The program went on, with a longest wait of 0.09 s. The load of the other copy was given up after 21 s. The audio left behind
   had not stopped while the process was stopped, and it stopped once the process had ended. The next copy then loaded. Pigments and Model D with no
-  option, and Pigments with `--stop-process`, passed again too.
-- **Not run yet:** following the Mac's default output, quitting on SIGTERM, `--end-process` with these fixes, a new instrument's knobs waiting for its values on
-  a Roto-Control, and a load dropped for another. Only the parts without Mac-only code have tests.
+  option, and Pigments with `--stop-process`, passed again too, and so did Pigments with `--end-process`.
+- **Quitting on SIGTERM** (the app, build 804 at commit `f5a92e0`, with Pigments playing to System output). The app quit within a second, both when `make-app.sh`
+  was run again and on `kill -TERM`. Each time it read the instrument's state first ("closing" in the log), saved its setup, and showed no question.
+- **Following the Mac's default output** (the same build). When the default changed from a Digiface AES to BlackHole 2ch, the sound moved within 1 s, and
+  it moved back within 2 s once the default was put back. On the way back the log gave the reason as "the audio isn’t running". An inference:
+  Core Audio's engine had stopped by itself at the change, before the app's next look.
+- **Not run yet:** a new instrument's knobs waiting for its values on a Roto-Control, and a load dropped for another. Only the parts without Mac-only
+  code have tests.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
