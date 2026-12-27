@@ -18,7 +18,8 @@ let instrumentCheckUsage = """
       --stop-process  then stop the instrument's process without ending it, as one that hangs, and see
                       that this program goes on, says so, and can load it again
       --unknown-process  the same, as if this program didn't know which process is the instrument's: it is
-                      left as it is, and its audio must stop
+                      left as it is, this program must go on, and once the process has ended it can be
+                      loaded again
       --assign NAME   put the control called NAME on the first knob after the macros, and set and read it
       --window        show the plugin's window while it runs
       --list          list the instruments installed, and quit
@@ -37,6 +38,8 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
     private var leftAudioStopped = false
     /// The processes that this program stopped with SIGSTOP and must end itself.
     private var stopped: [Int32] = []
+    /// Why a load failed that may fail.
+    private var allowedFailure: String?, allowsFailure = false
     private var beat: Timer?, lastBeat = 0.0, longestWait = 0.0
     private var peak: Float = 0
     private var lastValues: [Double] = []
@@ -64,6 +67,7 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         player.onState = { [unowned self] in setup.state = $0 }
         player.onStatus = { [unowned self] status in
             switch status.phase {
+            case .failed(let reason) where allowsFailure: allowedFailure = reason
             case .failed(let reason):
                 stopped.forEach { kill($0, SIGKILL) }
                 fail(reason)
@@ -207,18 +211,32 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Lets the stuck instrument go without ending its process, and loads another copy.
+    /// Lets the stuck instrument go without ending its process, and loads another copy. macOS may put that one in the
+    /// stopped process, so it may fail, but this program must go on. (Setting
+    /// up a copy that loads takes a part of a second on the main thread, so up to 2 s count as going on.)
     private func leaveProcess() {
-        let left = player.processIDs, began = uptime()
+        (allowsFailure, longestWait) = (true, 0)
         player.load(setup)
-        expect(uptime() - began < 1, String(format: "leaving it took %.1f s", uptime() - began))
-        after(6) { [self] in
-            expect(leftAudioStopped, "the audio left behind has stopped")
+        after(23) { [self] in
+            expect(longestWait < 2, String(format: "this program went on while another copy loaded (longest wait %.3f s)", longestWait))
             let phase = player.status.phase
-            expect(phase == .loaded, phase == .loading ? "another copy loaded (still loading: macOS may have put it in the stopped process)" : "another copy loaded")
+            expect(phase == .loaded || allowedFailure?.contains("didn’t load") == true,
+                   phase == .loaded ? "another copy loaded" : "it says why no other copy loaded (\(allowedFailure ?? "still \(phase)"))")
+            say("the audio left behind has \(leftAudioStopped ? "" : "not ")stopped while the process is stopped")
             // This program stopped it, so it would stay.
-            left.forEach { kill($0, SIGKILL) }
-            finish()
+            stopped.forEach { kill($0, SIGKILL) }
+            stopped = []
+            // macOS has been observed to refuse a load right after a process was ended.
+            after(8) { [self] in
+                expect(leftAudioStopped, "the audio left behind has stopped")
+                allowedFailure = nil
+                player.load(setup)
+                after(6) { [self] in
+                    expect(player.status.phase == .loaded, "it loads once that process has ended" + (allowedFailure.map { " (\($0))" } ?? ""))
+                    expect(longestWait < 2, String(format: "this program went on (longest wait %.3f s)", longestWait))
+                    finish()
+                }
+            }
         }
     }
 

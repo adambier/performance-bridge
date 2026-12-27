@@ -191,7 +191,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private func instantiate(_ instrument: InstrumentID, _ code: AudioComponentDescription) {
         let load = generation
         processes.began(load, running: PluginProcess.running())
-        AVAudioUnit.instantiate(with: code, options: asksForSeparateProcess ? .loadOutOfProcess : []) { [weak self] unit, error in
+        let finished: @Sendable (AVAudioUnit?, (any Error)?) -> Void = { [weak self] unit, error in
             // Kept alive until the main thread has it.
             let result = LoadResult(unit: unit, problem: error.map(Self.reason))
             DispatchQueue.main.async {
@@ -217,6 +217,20 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
                     }
                     self.loaded(unit)
                 }
+            }
+        }
+        // In the app's own process (only for comparing) it is loaded where a host usually does.
+        guard asksForSeparateProcess else { return AVAudioUnit.instantiate(with: code, options: [], completionHandler: finished) }
+        // Away from the main thread, on a queue of its own: macOS may use the process of an instrument that was left as it
+        // is, and the call has been observed to wait until that process was ended.
+        DispatchQueue(label: "Performance Bridge instrument load", qos: .userInitiated).async {
+            AVAudioUnit.instantiate(with: code, options: .loadOutOfProcess, completionHandler: finished)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + LoadCheck.seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, load == self.generation, self.unit == nil,
+                      let reason = LoadCheck.problem(instrument.name, stuck: Self.abandoned.count + self.processes.unanswered(before: load)) else { return }
+                self.fail(reason)
             }
         }
     }

@@ -404,6 +404,18 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(pending.current, [30], "but may be the next one's")
     }
 
+    func testALoadIsGivenUpOnlyWhereAnotherIsStuck() {
+        XCTAssertNil(LoadCheck.problem("Pigments", stuck: 0), "it may only be slow")
+        XCTAssertEqual(LoadCheck.problem("Pigments", stuck: 1)?.hasPrefix("Pigments didn’t load."), true)
+        var processes = InstrumentProcesses()
+        processes.began(1, running: [])
+        XCTAssertEqual(processes.unanswered(before: 1), 0, "the load itself doesn't count")
+        processes.began(2, running: [7])
+        XCTAssertEqual(processes.unanswered(before: 2), 1)
+        processes.dropped(1, running: [7])
+        XCTAssertEqual(processes.unanswered(before: 2), 0)
+    }
+
     func testAProcessLeftByAFailedLoadCounts() {
         var processes = InstrumentProcesses()
         processes.began(1, running: [])

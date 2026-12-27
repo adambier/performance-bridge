@@ -15,7 +15,8 @@ Performance Bridge is not affiliated with or endorsed by the makers of the plugi
 
 1. **Find the plugin** (`load`). `AVAudioUnitComponentManager` gives the component. Its `isV3AudioUnit` flag says whether the plugin is
    version 2 or 3.
-2. **Load it in a process of its own** (`instantiate`). The app calls `AVAudioUnit.instantiate(with:options:)` with `.loadOutOfProcess`.
+2. **Load it in a process of its own** (`instantiate`). The app calls `AVAudioUnit.instantiate(with:options:)` with `.loadOutOfProcess`,
+   away from its main thread.
 3. **Restore the saved state, if there is one** (`loaded`). The app sets `AUAudioUnit.fullState` from a background queue, for version 2 and
    version 3 alike.
 4. **Listen for changes** (`watchChanges`). The app adds a listener for `kAudioUnitProperty_PresentPreset` and an observer on the parameter
