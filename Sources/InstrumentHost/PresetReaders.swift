@@ -42,7 +42,7 @@ enum ArturiaPresetReader: PresetReader {
 
     /// The Audio Unit subtypes of the instruments whose interface files name the four macros
     /// `defaultLabels` where a preset leaves its labels empty: Jup-8000 V, Memory V, Pure LoFi, Pure SUB,
-    /// SEM V3, and Synthx V. The other instruments checked name them "Macro 1" to "Macro 4" there
+    /// SEM V3, and Synthx V. DX7 V, CZ V, Pigments, and MiniFreak V name them "Macro 1" to "Macro 4" there
     /// (docs/INSTRUMENT-HOST.md).
     static let subtypesWithDefaultLabels = ["JUP8", "MemV", "PrLF", "PSUB", "SEM3", "STHX"]
     /// The names those instruments give macros without a label.

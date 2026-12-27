@@ -205,11 +205,13 @@ new one is told of the mode the device is in, as if the device had said it again
   as long as the run lasted (up to 1 s). The cause is not known.[^late] The app keeps the value it set until
   the plugin reports something other than it did before (`MacroReadings`), so that the knob isn't turned
   back. While a plugin's reports are stuck, a macro moved in its own window doesn't reach the knob.
-- **A value that gets lost.** Memory V, Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and Synthx V have been observed to lose a value that is
-  scheduled right after a MIDI message, each time it was tried. The value arrives when it comes before the message or 3 ms
-  after it. Pigments, four other Arturia instruments, and four other makers' took it either way. Whether the cause is in the
-  instruments or in how macOS hands them the two is not known.[^lost] The app can't tell this from a late report, so it
-  sends the value again, up to five times, while the plugin's report stays as it was.
+- **A value that gets lost.** Memory V, Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and Synthx V have been observed to lose a
+  value that is scheduled right after a MIDI message, each time it was tried: they kept the old one. The value arrives
+  when it comes before the message or 3 ms after it. Pigments, four other Arturia instruments, and three from other
+  makers took it either way. Whether the cause is in the instruments or in how macOS passes the message and the value
+  on is not known.[^lost] The app can't tell a lost value from a late report. It therefore sends the value again, up to
+  five times, once for each reading, while the plugin reports the value from before the turn or one that the
+  turn has passed. This also goes for assigned controls, so one that springs back by itself may be set more than once.
 - **A preset change.** Pigments and Serum 2 have been observed to send
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
@@ -277,8 +279,9 @@ new one is told of the mode the device is in, as if the device had said it again
   presets leave the labels empty. Its window then shows names of its own: Brightness, Timbre, Time, and
   Movement.[^defaults] The app shows those four where a label is empty, for Memory V and for the five other
   instruments whose interface files have the same defaults: Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and
-  Synthx V. It knows them by the Audio Unit's subtype, which the state holds. For DX7 V, CZ V, Pigments, and
-  MiniFreak V the files have "Macro 1" to "Macro 4", as the knobs do.
+  Synthx V. It knows them by the Audio Unit's subtype, which the state holds. For DX7 V, CZ V, and
+  Pigments the files have "Macro 1" to "Macro 4", as the knobs do. MiniFreak V's have the same four, but its
+  parameter list has only "Macro 1" and "Macro 2".
 - **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
   hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
   app reads them there (`AirteqPresetReader`). What it reads matched for five presets.[^airteq] If the state
@@ -678,10 +681,12 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
 [^lost]: 2026-12-27, on macOS 27.2.1, with a test program that loads one instrument in a process of its own, plays it to
-    BlackHole 2ch with a buffer of 64 samples, and reads the value back 0.06 s after each set, 25 times for each order. The six
-    took 0 of 25 values scheduled right after a control change, and 25 of 25 scheduled alone, before it, 3 ms after it, or
-    sent again 0.02 s later. The ones that took it either way: Pigments, Acid V, Buchla Easel V, Clavinet V,
-    VOX Continental V2, Vital, Surge XT, Serum 2, and Manis Iteritas.
+    BlackHole 2ch with a buffer of 64 samples, and reads the value back 0.06 s after each set, 20 times for each order. The
+    six took 0 of 20 values scheduled right after a note-off and 0 of 20 right after a control change. They took all
+    20 scheduled alone, before the note-off, 3 ms after it, or sent again 0.02 s later. The ones that took it either way:
+    Pigments, Acid V, Buchla Easel V, Clavinet V, VOX Continental V2, Vital, Serum 2, and Manis Iteritas. Runs in which
+    the audio didn't start were left out and made again. `sbdev instrument` sets macro 1 right after a note-off. Without the
+    value sent again, Memory V's second copy had the old value in most runs. With it, the copy had the new one in all of them.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).

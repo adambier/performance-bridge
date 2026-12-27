@@ -18,12 +18,16 @@ struct MacroReadings {
     /// How many times a value is sent again while the plugin's report stays as it was, and how many are left for each.
     private static let resends = 5
     private var resendsLeft: [Int]
+    /// The values set before the last one that the plugin may still report on its way to it, at most `maximumPassed` for each.
+    private static let maximumPassed = 32
+    private var passed: [[Double]]
 
     /// Makes readings for `count` macros, with nothing reported or set.
     init(count: Int) {
         reported = [Double?](repeating: nil, count: count)
         set = reported
         resendsLeft = [Int](repeating: 0, count: count)
+        passed = [[Double]](repeating: [], count: count)
     }
 
     /// Readings for another list of controls: each keeps what is known of the one at that place in this
@@ -35,6 +39,7 @@ struct MacroReadings {
             next.reported[index] = reported[place]
             next.set[index] = set[place]
             next.resendsLeft[index] = resendsLeft[place]
+            next.passed[index] = passed[place]
         }
         return next
     }
@@ -42,6 +47,7 @@ struct MacroReadings {
     /// The app has set a macro.
     mutating func didSet(_ macro: Int, to value: Double) {
         guard set.indices.contains(macro) else { return }
+        passed[macro] = set[macro].map { (passed[macro] + [$0]).suffix(Self.maximumPassed) } ?? []
         set[macro] = value
         resendsLeft[macro] = Self.resends
     }
@@ -60,7 +66,9 @@ struct MacroReadings {
         let before = reported[macro]
         reported[macro] = now
         guard let value = set[macro] else { return now }
-        if abs(now - value) < Self.tolerance || (before != nil && before != now) {
+        // A value from earlier in the same turn is the plugin catching up, not a change of its own.
+        let isCatchingUp = passed[macro].contains { abs(now - $0) < Self.tolerance }
+        if abs(now - value) < Self.tolerance || (before != nil && before != now && !isCatchingUp) {
             set[macro] = nil
             return now
         }

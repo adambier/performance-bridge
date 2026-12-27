@@ -174,6 +174,20 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertNil(readings.valueToResend(5), "no such macro")
     }
 
+    func testTheLastValueOfATurnIsSentAgainWhenOnlyTheOneBeforeArrived() {
+        var readings = MacroReadings(count: 1)
+        _ = readings.value(0, reported: 0.2)
+        for value in [0.3, 0.4, 0.5] { readings.didSet(0, to: value) }
+        XCTAssertEqual(readings.value(0, reported: 0.4), 0.5, "the plugin is on its way")
+        XCTAssertEqual(readings.valueToResend(0), 0.5)
+        XCTAssertEqual(readings.value(0, reported: 0.5), 0.5)
+        XCTAssertNil(readings.valueToResend(0))
+        XCTAssertEqual(readings.value(0, reported: 0.4), 0.4, "moved in the plugin after the turn")
+        for value in [0.6, 0.7] { readings.didSet(0, to: value) }
+        XCTAssertEqual(readings.value(0, reported: 0.9), 0.9, "a value not in the turn is the plugin's")
+        XCTAssertNil(readings.valueToResend(0))
+    }
+
     func testAPluginThatReportsLateIsSentAValueOnlyAFewTimes() {
         var readings = MacroReadings(count: 1)
         _ = readings.value(0, reported: 0.2)
