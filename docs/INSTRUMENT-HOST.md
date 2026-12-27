@@ -29,15 +29,21 @@ thread. `--stop-process` passed with Pigments.
 (section 9). It found two faults on the second page, both fixed that day: the page stayed blank, and LEARN there
 assigned nothing.
 
-**Not yet run on a Mac (2026-12-26).** Loading an instrument without its saved state, which is then set aside (section 4), and a copy of an
-assignments file that holds more than the app can use (section 9).
+**Not yet run on a Mac (2026-12-26).**
 
-**Run, but nothing reported yet (2026-12-26).** Nothing.
+- Loading an instrument without its saved state, which is then set aside (section 4).
+- A copy of an assignments file that holds more than the app can use (section 9).
+- An update with an instrument active. That it doesn't ask rests on Sparkle's notice that it is about to restart the app
+  (`SUUpdaterWillRestartNotification`) coming before its request to quit, which has not been seen.
+- Deactivating or quitting with a version 2 instrument since build 789. The app's main thread then waits up to 3 s while the property is asked
+  for on another thread (section 3), and no run of that is recorded.
+- A second Reload after one whose instrument stopped answering before its window opened. The window's place is now kept for it, and
+  is no longer kept for a different instrument (a review, 2026-12-26).
 
 **Run and reported (2026-12-26).** With build 781 and Pigments: letting the instrument go and bringing it back, from the menu-bar icon's menu
 and from the Instrument menu. The sound stopped, the app left the Dock, and the sound came back as it was (Adam's report). In the log its state was
-restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too; from where the app was quit was
-not recorded.
+restored both times at the size it was saved with. After the app was quit and opened again it was restored that way too. Which way the app
+was quit was not recorded.
 
 - **Quitting,** with build 782 and Pigments. The question came each time, for Command-Q, for Quit in the Dock, and for Quit in the
   menu-bar icon's menu, and Cancel left everything working (Adam's report). A quit sent as macOS sends one at log-out went through without the question.
@@ -503,7 +509,7 @@ he doesn't clearly remember it. The app now logs each change of an assignment.
 **Left to do** (2026-12-26):
 
 - Swift's `auAudioUnit` and `audioUnit`, by which the app reaches a loaded plugin, are deprecated from macOS 27.0 in favor of `withAUAudioUnit` and
-  `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26.
+  `withAudioUnit`, which exist only from macOS 27.0 (macOS SDK 27.3). They work, and the app needs them for macOS 13 to 26;
 - Host Instruments may not be needed: deactivating the instrument could give PLUGIN mode to the program on the virtual port, and activating it
   could take it back. To be looked at in the UI review below;
 - a mark on the menu-bar icon when an instrument has no sound. It has one now only when the instrument quit, didn't load, or isn't responding;
@@ -605,7 +611,7 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^presets]: 2026-12-24, on macOS 27.2.1, with Pigments 7.0.1 and Serum 2 2.1.5, each in a process of its own. Counted
     by a script over the logs of `sbdev presets` and of build 738 of the app. What was seen in the plugins'
     windows is Adam's report.
-[^ellipsis]: Apple Human Interface Guidelines, 2008 edition, "Using the Ellipsis Character", read in a [copy](https://leopard-adc.pepas.com/documentation/UserExperience/Conceptual/AppleHIGuidelines/XHIGText/XHIGText.html) on 2026-12-26. The current HIG (Menus) asks for an ellipsis where more information or a further choice is needed, and doesn't mention confirmations.
+[^ellipsis]: Apple Human Interface Guidelines, 2008 edition, "Using the Ellipsis Character", read in a [copy](https://leopard-adc.pepas.com/documentation/UserExperience/Conceptual/AppleHIGuidelines/XHIGText/XHIGText.html) on 2026-12-26. It names Quit and Close as commands without one, since they ask only in some cases. The current HIG (Menus) asks for an ellipsis where more information or a further choice is needed, and doesn't mention confirmations.
 [^activate]: Bitwig Studio's user guide, [Intro to Tracks](https://www.bitwig.com/userguide/latest/intro_to_tracks/) (Activate and Deactivate) and [Plug-in Handling and Options](https://www.bitwig.com/userguide/latest/vst_plug-in_handling_and_options) (Reload Plug-in); Apple, [About dynamic plug-in loading in Logic Pro for Mac](https://support.apple.com/en-us/101962); Ableton, [Working with Instruments and Effects](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) (Activator toggles). Read 2026-12-26, the first through a search summary.
 [^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.
