@@ -200,19 +200,27 @@ new one is told of the mode the device is in, as if the device had said it again
   - Brightness and Timbre have been observed to change the sound of the preset it opens with. With "Macro 1" and "Macro 2",
     in either place, the change was no larger than between two notes played alike, so what they do there is not
     settled.
-  - Setting any of the eight from a host has been observed to change that one alone among the values the host reads. Whether
-    a macro turned in MiniFreak V's window reaches these four has not been checked.
+  - Setting any of the eight from a host has been observed to leave the other seven as they were. The rest of the list was
+    not compared. Whether a macro turned in MiniFreak V's window reaches these four has not been checked.
 - **Analog Lab V's two parts.** It has been observed to give a host twenty parameters for part 1 ("P1 …"), twenty for
   part 2 ("P2 …"), and then four more. A preset has one part or, as a Multi, two.[^two-parts]
   - With one part, the preset's macros are the second, fourth, sixth, and eighth of part 1, and their names follow the
     preset (e.g., "P1 Color", "P1 Morph", "P1 Time", "P1 Motion"). The app shows them without "P1 ".
   - With two, the preset's own macros are the four after part 2 (`docs/ROTO-CONTROL.md`, test 18). The app puts those on
     the knobs instead.
-  - The names don't tell which kind is loaded. After a Multi, a preset with one part has been observed to leave part 2's
-    names and the names of the four as they were. Part 2's values do: all twenty were 0 with each of four presets with
-    one part, and not with either of two Multis. The app reads them twice a second. That this holds for every
-    preset is an inference.
-  - Run on five presets, the app's code chose the right four each time, and the first two of them changed the sound.
+  - The names are no sure sign of which kind is loaded. After a Multi, a preset with one part has been observed to leave part 2's
+    names and the names of the four as they were, though in Bitwig Studio part 2's names changed back
+    (`docs/ROTO-CONTROL.md`, test 19). Part 2's values tell the two apart: all twenty were 0 with each of four presets with
+    one part, and not with either of two Multis. That they do for every preset is an inference.
+  - The app reads part 2's values ten times a second, so a turn made within about 0.1 s of a preset change can still reach the
+    macros of the kind before. It leaves out any that it has set itself or that is on a knob, since a user can
+    assign those too, and one that was set with a one-part preset loaded has been observed to keep its value. The twenty reads
+    took 0.01 ms on average.
+  - Run on five presets and then on six, the app's code for finding and reading the macros chose the right four each time, also
+    for one Multi straight after another and with a part 2 control set on a knob. In four of the five the sound was measured with the first two macros turned: the first changed it in all four, and the second in
+    three. The second's change in the fourth was about as small as between two notes played alike.
+  - Not yet run in the app or on the Roto-Control: the switch between the two sets of knobs, a preset chosen in Analog Lab V's
+    window, and a saved Multi restored.
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
   pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
   other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
@@ -697,11 +705,12 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     presets of the other five, the labels were empty in 10 of Jup-8000 V's, 5 of Synthx V's, 1 of Pure LoFi's,
     and none of SEM V3's and Pure SUB's. The names were seen in Memory V's window for one preset
     (`docs/ARTURIA.md`, section 4), and not in the other five's.
-[^two-parts]: 2026-12-28, on macOS 27.2.1, two runs of a test program that loads one instrument in a process of its own
-    with no window and no sound output, and reads its parameters' names and values. The second run used the app's code for the
-    knobs (`InstrumentMacros` and `HostedKnobs`) and measured the level and brightness of a note rendered to memory with a parameter
-    at 0.05 and at 0.95. MiniFreak V 5.1.2, as it opened and with two factory presets. Analog Lab V 5.12.6, as it opened
-    and with five factory presets put in its state in turn, three with one part and two Multis.
+[^two-parts]: 2026-12-28, on macOS 27.2.1, with three test programs, each run once, the first two with each instrument and the third with Analog Lab V. Each loads the instrument in
+    a process of its own, with no window and no sound output, and reads and sets some of its parameters. The second and third used the
+    app's code for finding and reading the macros (`InstrumentMacros` and `HostedKnobs`). The second measured the level and brightness of a note
+    rendered to memory with a parameter at 0.05 and at 0.95. MiniFreak V 5.1.2, as it opened and, in the second, with two
+    factory presets. Analog Lab V 5.12.6, as it opened and with factory presets put in its state in turn: three with one part
+    and two Multis in the first and third, and the same but for one with one part in the second.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.

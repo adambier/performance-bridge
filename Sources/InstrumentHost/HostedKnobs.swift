@@ -19,6 +19,8 @@ final class HostedKnobs: @unchecked Sendable {
     private let parts: (both: [AUParameter], second: [AUParameter])?
     /// Whether the preset used part 2 when last read; only on the knobs' own queue.
     private var usesPart2 = false
+    /// What the app has set since the instrument was loaded, under the lock: such a value says nothing of the preset.
+    private var setByApp: Set<AUParameterAddress> = []
     private let schedule: AUScheduleParameterBlock
     private let isVersion3: Bool
     private let queue = DispatchQueue(label: "Performance Bridge knobs", qos: .userInteractive)
@@ -68,8 +70,8 @@ final class HostedKnobs: @unchecked Sendable {
     }
 
     /// Starts reading: values and texts every 20 ms while `setFast(true)`, and otherwise four times a
-    /// second; the plugin's names twice a second, reported when they change. Both closures are
-    /// called on the knobs' own queue. The values come with the revision they belong to.
+    /// second; the plugin's names twice a second, reported when they change. Whether part 2 is in use is read ten
+    /// times a second, so that few turns reach the macros of the preset before. Both closures are called on the knobs' own queue. The values come with the revision they belong to.
     func start(onValues: @escaping @Sendable ([Double], [String], Int) -> Void, onNames: @escaping @Sendable (Names) -> Void) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
@@ -77,7 +79,8 @@ final class HostedKnobs: @unchecked Sendable {
             guard let self else { return }
             self.ticks += 1
             if self.fast || self.ticks % 12 == 1, let read = self.read(), !self.closed { onValues(read.values, read.texts, read.revision) }
-            if self.ticks % 25 == 1, let names = self.names(), names != self.lastNames {
+            let hasOtherParts = self.ticks % 5 == 1 && self.readParts()
+            if hasOtherParts || self.ticks % 25 == 1, let names = self.names(), names != self.lastNames {
                 self.lastNames = names
                 onNames(names)
             }
@@ -118,6 +121,7 @@ final class HostedKnobs: @unchecked Sendable {
         guard fraction.isFinite, span.isFinite, span > 0 else { return nil }
         let share = min(max(fraction, 0), 1), value = parameter.minValue + AUValue(share) * span
         readings.didSet(knob, to: share)
+        setByApp.insert(parameter.address)
         if isVersion3 {
             // Not here: setting through `AUParameter` has been observed to wait for a process that is stopped
             // (docs/INSTRUMENT-HOST.md, section 3), and this is the main thread, with the lock.
@@ -210,14 +214,23 @@ final class HostedKnobs: @unchecked Sendable {
         return (values, texts, revision)
     }
 
+    /// Reads whether the preset uses part 2, and says whether that changed.
+    private func readParts() -> Bool {
+        guard let parts else { return false }
+        lock.lock()
+        // One on a knob may have been set before the instrument was last closed, and be in its saved state.
+        let own = setByApp.union(parameters.compactMap { $0?.address })
+        lock.unlock()
+        let second = parts.second.filter { !own.contains($0.address) }, values = second.compactMap { value(of: $0) }
+        // Where a value can't be read, what was known before stays.
+        guard values.count == second.count else { return false }
+        let before = usesPart2
+        usesPart2 = InstrumentMacros.usesPart2(values)
+        return usesPart2 != before
+    }
+
     private func names() -> Names? {
-        var macros = macros
-        if let parts {
-            let values = parts.second.compactMap { value(of: $0) }
-            // Where a value can't be read, what was known before stays.
-            if values.count == parts.second.count { usesPart2 = InstrumentMacros.usesPart2(values) }
-            if usesPart2 { macros = parts.both }
-        }
+        let macros = usesPart2 ? parts?.both ?? macros : macros
         lock.lock()
         let isMacro = Set(macros.map(\.address)), assigned = parameters.compactMap { $0 }.filter { !isMacro.contains($0.address) }
         lock.unlock()

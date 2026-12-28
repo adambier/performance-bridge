@@ -59,7 +59,11 @@ public enum InstrumentMacros {
             let second = (start + partSize)..<(start + 2 * partSize)
             guard names[start..<second.lowerBound].allSatisfy({ $0.hasPrefix(partPrefix) }),
                   names[second].allSatisfy({ $0.hasPrefix("P2 ") }) else { continue }
-            return Parts(first: [1, 3, 5, 7].map { start + $0 }, both: Array(second.upperBound..<(second.upperBound + 4)), second: second)
+            let both = second.upperBound..<(second.upperBound + 4)
+            // As a VST3 it has more of part 1 after the twenty, and more of part 2 (docs/arturia-parameters). In that
+            // order these wouldn't be the ones meant.
+            guard !names[both].contains(where: { $0.hasPrefix("P2 ") }) else { return nil }
+            return Parts(first: [1, 3, 5, 7].map { start + $0 }, both: Array(both), second: second)
         }
         return nil
     }

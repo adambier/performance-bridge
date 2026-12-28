@@ -663,16 +663,18 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         guard let partMacros, names.areOfBothParts != before else { return }
         macroParameters = names.areOfBothParts ? partMacros.both : partMacros.first
         log("the preset has \(names.areOfBothParts ? "two parts" : "one part")")
-        layOut(macroCount: status.macroCount, macrosChanged: true)
+        layOut(macroCount: status.macroCount)
         let labels = labels
         shownPreset?.labels = labels
         onLayout?(layout, labels)
     }
 
-    private func layOut(macroCount: Int, macrosChanged: Bool = false) {
-        let new = assignments.layout(macroCount: macroCount, controls: controls, revision: layout.revision)
-        guard macrosChanged || new != layout || new.contents.isEmpty else { return }
-        layout = KnobLayout(new.contents, revision: layout.revision + 1)
+    private func layOut(macroCount: Int) {
+        let new = assignments.layout(macroCount: macroCount, controls: controls, macroSet: pluginNames.areOfBothParts ? 1 : 0,
+                                     revision: layout.revision)
+        guard new != layout || new.contents.isEmpty else { return }
+        layout = new
+        layout.revision += 1
         knobs?.setParameters(layout.contents.map { content in
             switch content {
             case .macro(let macro): return macroParameters[macro]

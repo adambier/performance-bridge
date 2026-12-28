@@ -143,6 +143,10 @@ final class InstrumentPartsTests: XCTestCase {
             XCTAssertEqual(InstrumentMacros.indices(in: names), [6, 8, 10, 12])
             XCTAssertEqual(InstrumentMacros.indices(in: names, maximum: 2), [6, 8])
         }
+        // The order of its VST3: more of each part after the twenty. The numbered four are found as before.
+        let vst3 = (0..<24).map { "P1 Param\($0)" } + (0..<20).map { "P2 Param\($0)" } + ["P2 Volume", "P2 Pan", "P2 Active", "P2 Send"] + numbers
+        XCTAssertNil(InstrumentMacros.parts(in: vst3))
+        XCTAssertEqual(InstrumentMacros.indices(in: vst3), [48, 49, 50, 51])
         // Cut off before the four, one part short, and other instruments.
         XCTAssertNil(InstrumentMacros.parts(in: Array(analogLabNames(part1: named, both: numbers).prefix(48))))
         XCTAssertNil(InstrumentMacros.parts(in: (0..<60).map { "P1 Param\($0)" }))
