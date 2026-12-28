@@ -79,8 +79,12 @@ passed with Pigments and with Model D, so both took the audio format given befor
 - **Following the Mac's default output** (the same build). When the default changed from a Digiface AES to BlackHole 2ch, the sound moved within 1 s, and
   it moved back within 2 s once the default was put back. On the way back the log gave the reason as "the audio isn’t running". An inference:
   Core Audio's engine had stopped by itself at the change, before the app's next look.
-- **Not run yet:** a new instrument's knobs waiting for its values on a Roto-Control, and a load dropped for another. Only the parts without Mac-only
-  code have tests.
+- **A new instrument's knobs on the Roto-Control (2026-12-28)** (the app, build 847, which also holds the DAW connection from a branch of its own).
+  When Memory V was chosen after Pigments, the first knob turned from about 3 o'clock to noon, where Memory V's saved value puts it, and stopped
+  there without going to 0 first (Adam's report).
+- **A load dropped for another (2026-12-28)** (the same build). Serum 2 was chosen about 2 s after Ctrl-E, before Ctrl-E's audio had started (macOS's
+  log). Serum 2 loaded and played, and its first knob moved its first macro (Adam's report). Ctrl-E's process ended when Serum 2 was chosen, and
+  Ctrl-E's saved sound stayed as it was. For this and the knobs above, only the parts without Mac-only code have automated tests.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
@@ -188,8 +192,8 @@ is in, as if the device had said it again.
   "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers]
   Lie names its eight "MACRO PLUGIN 1" to "MACRO PLUGIN 8".[^survey] Where there is no "Macro 1", the
   first parameters in a row whose names start with "Macros: ", as those of Chromaphone 3 and Ultra Analog
-  VA-3 do,[^survey] or else four in a row with the names an Arturia instrument gives its macros:
-  Brightness, Timbre, Time, and Movement, or one of four sets like it.[^named] They are
+  VA-3 do,[^survey] or else those in a row with the names an Arturia instrument gives its macros:
+  Brightness, Timbre, Time, and Movement, or one of six sets like it.[^named] They are
   looked for before a saved state is restored, because a restored preset has been observed to give Serum
   2's macros names of their own.[^prototype]
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
@@ -205,6 +209,13 @@ is in, as if the device had said it again.
   as long as the run lasted (up to 1 s). The cause is not known.[^late] The app keeps the value it set until
   the plugin reports something other than it did before (`MacroReadings`), so that the knob isn't turned
   back. While a plugin's reports are stuck, a macro moved in its own window doesn't reach the knob.
+- **A value that gets lost.** Memory V, Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and Synthx V have been observed to lose a
+  value that is scheduled right after a MIDI message, each time it was tried: they kept the old one. The value arrives
+  when it comes before the message or 3 ms after it. Pigments, four other Arturia instruments, and three from other
+  makers took it either way. Whether the cause is in the instruments or in how macOS passes the message and the value
+  on is not known.[^lost] The app can't tell a lost value from a late report. It therefore sends the value again, up to
+  five times, once for each reading, while the plugin reports the value from before the turn or one that the
+  turn has passed. This also goes for assigned controls, so one that springs back by itself may be set more than once.
 - **A preset change.** Pigments and Serum 2 have been observed to send
   `kAudioUnitProperty_PresentPreset` at each change made in their windows.[^prototype] The app reads the
   preset once the notices have stopped for 0.1 s, and again after 1 s. It asks for the whole state this
@@ -268,6 +279,13 @@ is in, as if the device had said it again.
   (`docs/ARTURIA.md`, section 4), and the app looks for all three. That their states spell them the same way,
   and that the labels belong to the parameters "Macro 1" to "Macro 4", are inferences, not checked with
   either instrument.
+- **Presets with empty labels.** Memory V gives a host only "Macro1" to "Macro4", and 301 of its 302 factory
+  presets leave the labels empty. Its window then shows names of its own: Brightness, Timbre, Time, and
+  Movement.[^defaults] The app shows those four where a label is empty, for Memory V and for the five other
+  instruments whose interface files have the same defaults: Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and
+  Synthx V. It knows them by the Audio Unit's subtype, which the state holds. For DX7 V, CZ V, and
+  Pigments the files have "Macro 1" to "Macro 4", as the knobs do. MiniFreak V's have the same four, but its
+  parameter list has only "Macro 1" and "Macro 2".
 - **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
   hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
   app reads them there (`AirteqPresetReader`). What it reads matched for five presets.[^airteq] If the state
@@ -658,10 +676,21 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     three of the presets. For the other two, the starting preset's own description says that its macro 1 is
     linked to Air, and the last has the same names as the one before it. The notices are from the logs of
     builds 730, 736 (loaded without a saved state), and 737 (loaded with one).
+[^defaults]: Read on 2026-12-27 in the installed instruments' interface and factory preset files, and in a state of
+    Memory V 1.0.0 that the app had saved, with "Zouk Lead" loaded and all four labels empty. In the factory
+    presets of the other five, the labels were empty in 10 of Jup-8000 V's, 5 of Synthx V's, 1 of Pure LoFi's,
+    and none of SEM V3's and Pure SUB's. The names were seen in Memory V's window for one preset
+    (`docs/ARTURIA.md`, section 4), and not in the other five's.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
-
+[^lost]: 2026-12-27, on macOS 27.2.1, with a test program that loads one instrument in a process of its own, plays it to
+    BlackHole 2ch with a buffer of 64 samples, and reads the value back 0.06 s after each set, 20 times for each order. The
+    six took 0 of 20 values scheduled right after a note-off and 0 of 20 right after a control change. They took all
+    20 scheduled alone, before the note-off, 3 ms after it, or sent again 0.02 s later. The ones that took it either way:
+    Pigments, Acid V, Buchla Easel V, Clavinet V, VOX Continental V2, Vital, Serum 2, and Manis Iteritas. Runs in which
+    the audio didn't start were left out and made again. `sbdev instrument` sets macro 1 right after a note-off. Without the
+    value sent again, Memory V's second copy had the old value in most runs. With it, the copy had the new one in all of them.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
@@ -673,7 +702,10 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     Movement, and both give the same four as macro labels in their state. B-3 V2 2.9.5 has Brightness,
     Drive, Time, and Vibrato. Its state gave no labels, so that those are its macros is an inference. The
     eight Augmented instruments have Morph, Color, Time, and Motion, which Arturia's own controller files
-    assign as macros 1 to 4 (`docs/ARTURIA.md`).
+    assign as macros 1 to 4 (`docs/ARTURIA.md`). VOX Continental V2 2.13.4 has Timbre,
+    Drive/Reed, Tremolo, and Vibrato, as its own mapping file names its macros. Clavinet V 1.13.4 has Tone,
+    Timbre, and Time, and after them a second "Key Release Noise". Its mapping file names a fourth macro,
+    Movement, which isn't among the parameters it gives a host. Both were read from the Audio Units on 2026-12-27.
 [^survey]: 111 instruments loaded one after another, each in its separate process, with no window and no sound
     output, on the night of 2026-12-23 on macOS 27.2.1. The names are as the Audio Units gave them as they
     opened.

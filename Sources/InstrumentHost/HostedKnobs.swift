@@ -188,6 +188,10 @@ final class HostedKnobs: @unchecked Sendable {
                 return nil
             }
             let fraction = readings.value(knob, reported: reported)
+            // Under the lock, so that it can't follow a newer value from `set`.
+            if !isVersion3, !isClosed, span > 0, span.isFinite, let again = readings.valueToResend(knob) {
+                schedule(AUEventSampleTimeImmediate, 0, parameter.address, parameter.minValue + AUValue(again) * span)
+            }
             lock.unlock()
             if fraction != reported { value = parameter.minValue + AUValue(fraction) * span }
             values.append(fraction)
