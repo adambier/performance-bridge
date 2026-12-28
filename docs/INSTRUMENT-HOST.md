@@ -81,7 +81,7 @@ passed with Pigments and with Model D, so both took the audio format given befor
   Core Audio's engine had stopped by itself at the change, before the app's next look.
 - **A new instrument's knobs on the Roto-Control (2026-12-28)** (the app, build 847, which also holds the DAW connection from a branch of its own).
   When Memory V was chosen after Pigments, the first knob turned from about 3 o'clock to noon, where Memory V's saved value puts it, and stopped
-  there (Adam's report). That it didn't go to 0 first is an inference from that report.
+  there without going to 0 first (Adam's report).
 - **A load dropped for another (2026-12-28)** (the same build). Serum 2 was chosen about 2 s after Ctrl-E, before Ctrl-E's audio had started (macOS's
   log). Serum 2 loaded and played, and its first knob moved its first macro (Adam's report). Ctrl-E's process ended when Serum 2 was chosen, and
   Ctrl-E's saved sound stayed as it was. For this and the knobs above, only the parts without Mac-only code have automated tests.
