@@ -79,8 +79,12 @@ passed with Pigments and with Model D, so both took the audio format given befor
 - **Following the Mac's default output** (the same build). When the default changed from a Digiface AES to BlackHole 2ch, the sound moved within 1 s, and
   it moved back within 2 s once the default was put back. On the way back the log gave the reason as "the audio isn’t running". An inference:
   Core Audio's engine had stopped by itself at the change, before the app's next look.
-- **Not run yet:** a new instrument's knobs waiting for its values on a Roto-Control, and a load dropped for another. Only the parts without Mac-only
-  code have tests.
+- **A new instrument's knobs on the Roto-Control (2026-12-28)** (the app, build 847, which also holds the DAW connection from a branch of its own).
+  When Memory V was chosen after Pigments, the first knob turned from about 3 o'clock to noon, where Memory V's saved value puts it, and stopped
+  there without going to 0 first (Adam's report).
+- **A load dropped for another (2026-12-28)** (the same build). Serum 2 was chosen about 2 s after Ctrl-E, before Ctrl-E's audio had started (macOS's
+  log). Serum 2 loaded and played, and its first knob moved its first macro (Adam's report). Ctrl-E's process ended when Serum 2 was chosen, and
+  Ctrl-E's saved sound stayed as it was. For this and the knobs above, only the parts without Mac-only code have automated tests.
 
 **Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
