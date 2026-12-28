@@ -160,6 +160,10 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertFalse(InstrumentMacros.usesPart2([]))
     }
 
+    func testAPart2ControlTheAppHasSetTellsNothing() {
+        XCTAssertEqual(InstrumentMacros.telling([1, 2, 3, 4], set: [2], onKnobs: [9, 3]), [1, 4])
+    }
+
     func testPart1sNamesLoseTheirPrefix() {
         XCTAssertEqual(InstrumentMacros.names(plugin: ["P1 Color", "P1 Morph", "P1 Time", "P1 Param7"], labels: []), ["Color", "Morph", "Time", nil])
         // Only where every name has it, and only "P1 ".

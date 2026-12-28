@@ -432,9 +432,10 @@ when the app quit, not when a preset loaded, so it can't say what is loaded now.
     the Roto-Control finer values, names before any turn, and the presets' own labels (the next
     tests; `docs/PLUGIN-MODE-PLAN.md`)?
 14. Does a second part's names tell a Multi in Analog Lab V? As loaded, part 2's twenty
-    parameters are "P2 Param0" to "P2 Param19" (test 11). If a Multi renames them and a preset
-    of one part doesn't (an inference, not seen), a host could tell the two by name. Not always, as an Audio Unit: after a
-    Multi the names have been observed to stay (`docs/INSTRUMENT-HOST.md`, section 3).
+    parameters are "P2 Param0" to "P2 Param19" (test 11). In Bitwig Studio the names told two
+    Multis from two presets of one part (`docs/ROTO-CONTROL.md`, test 19). As an Audio Unit they
+    don't always: after a Multi they have been observed to stay (`docs/INSTRUMENT-HOST.md`,
+    section 3).
 15. Are the Audio Unit's and the standalone app's parameter lists the same as the VST3's
     (test 11)? For Pigments' Audio Unit, nearly (test 17); the standalone app's is untried.
 16. What decides which KeyLab port a plugin takes when it loads? With a real KeyLab 61 mk3 and

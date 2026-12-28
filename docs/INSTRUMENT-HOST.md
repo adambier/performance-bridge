@@ -205,20 +205,22 @@ new one is told of the mode the device is in, as if the device had said it again
 - **Analog Lab V's two parts.** It has been observed to give a host twenty parameters for part 1 ("P1 …"), twenty for
   part 2 ("P2 …"), and then four more. A preset has one part or, as a Multi, two.[^two-parts]
   - With one part, the preset's macros are the second, fourth, sixth, and eighth of part 1, and their names follow the
-    preset (e.g., "P1 Color", "P1 Morph", "P1 Time", "P1 Motion"). The app shows them without "P1 ".
+    preset (e.g., "P1 Color", "P1 Morph", "P1 Time", "P1 Motion"). The app shows them without "P1 ". One that the
+    preset doesn't name ("P1 Param3") is shown as "Macro 2", by its knob.
   - With two, the preset's own macros are the four after part 2 (`docs/ROTO-CONTROL.md`, test 18). The app puts those on
     the knobs instead.
   - The names are no sure sign of which kind is loaded. After a Multi, a preset with one part has been observed to leave part 2's
     names and the names of the four as they were, though in Bitwig Studio part 2's names changed back
     (`docs/ROTO-CONTROL.md`, test 19). Part 2's values tell the two apart: all twenty were 0 with each of four presets with
     one part, and not with either of two Multis. That they do for every preset is an inference.
-  - The app reads part 2's values ten times a second, so a turn made within about 0.1 s of a preset change can still reach the
-    macros of the kind before. It leaves out any that it has set itself or that is on a knob, since a user can
-    assign those too, and one that was set with a one-part preset loaded has been observed to keep its value. The twenty reads
-    took 0.01 ms on average.
-  - Run on five presets and then on six, the app's code for finding and reading the macros chose the right four each time, also
-    for one Multi straight after another and with a part 2 control set on a knob. In four of the five the sound was measured with the first two macros turned: the first changed it in all four, and the second in
-    three. The second's change in the fourth was about as small as between two notes played alike.
+  - The app reads part 2's values ten times a second. That a turn can therefore reach the macros of the kind before for only
+    about 0.1 s after the values change is an inference. The app leaves out a part 2 control that it has set itself or that
+    is on a knob: a user can assign one, and one that was set with a one-part preset loaded has been observed to keep its
+    value. The twenty reads took 0.01 ms on average.
+  - Run on five presets and then on six, the app's code for finding and reading the macros chose the right four each time,
+    also for one Multi straight after another and with a part 2 control set on a knob. In four of the five the sound was
+    measured with the first two macros turned. The first changed it in all four, and the second in three. In "Like A Prayer
+    Choir" the second's change was about as small as between two notes played alike.
   - Not yet run in the app or on the Roto-Control: the switch between the two sets of knobs, a preset chosen in Analog Lab V's
     window, and a saved Multi restored.
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
@@ -705,7 +707,8 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     presets of the other five, the labels were empty in 10 of Jup-8000 V's, 5 of Synthx V's, 1 of Pure LoFi's,
     and none of SEM V3's and Pure SUB's. The names were seen in Memory V's window for one preset
     (`docs/ARTURIA.md`, section 4), and not in the other five's.
-[^two-parts]: 2026-12-28, on macOS 27.2.1, with three test programs, each run once, the first two with each instrument and the third with Analog Lab V. Each loads the instrument in
+[^two-parts]: 2026-12-28, on macOS 27.2.1, with three test programs. The first two were run once with each
+    instrument, and the third once with Analog Lab V. Each loads the instrument in
     a process of its own, with no window and no sound output, and reads and sets some of its parameters. The second and third used the
     app's code for finding and reading the macros (`InstrumentMacros` and `HostedKnobs`). The second measured the level and brightness of a note
     rendered to memory with a parameter at 0.05 and at 0.95. MiniFreak V 5.1.2, as it opened and, in the second, with two

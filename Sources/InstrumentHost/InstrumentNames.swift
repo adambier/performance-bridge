@@ -73,6 +73,12 @@ public enum InstrumentMacros {
     /// stay as they were (docs/INSTRUMENT-HOST.md).
     static func usesPart2(_ values: [Float]) -> Bool { values.contains { $0 != 0 } }
 
+    /// Which of part 2's parameters, by number, tell whether it is in use: not those the app has set, and not those on
+    /// a knob, which may have been set before the instrument was last closed and be in its saved state.
+    static func telling(_ second: [UInt64], set: Set<UInt64>, onKnobs: [UInt64]) -> Set<UInt64> {
+        Set(second).subtracting(set).subtracting(onKnobs)
+    }
+
     /// What Analog Lab V puts in front of the names of part 1's parameters.
     private static let partPrefix = "P1 "
 

@@ -70,8 +70,9 @@ final class HostedKnobs: @unchecked Sendable {
     }
 
     /// Starts reading: values and texts every 20 ms while `setFast(true)`, and otherwise four times a
-    /// second; the plugin's names twice a second, reported when they change. Whether part 2 is in use is read ten
-    /// times a second, so that few turns reach the macros of the preset before. Both closures are called on the knobs' own queue. The values come with the revision they belong to.
+    /// second; the plugin's names twice a second, reported when they change. Whether part 2 is in use is read
+    /// ten times a second, so that few turns reach the macros of the preset before. Both closures are called
+    /// on the knobs' own queue. The values come with the revision they belong to.
     func start(onValues: @escaping @Sendable ([Double], [String], Int) -> Void, onNames: @escaping @Sendable (Names) -> Void) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
@@ -218,10 +219,9 @@ final class HostedKnobs: @unchecked Sendable {
     private func readParts() -> Bool {
         guard let parts else { return false }
         lock.lock()
-        // One on a knob may have been set before the instrument was last closed, and be in its saved state.
-        let own = setByApp.union(parameters.compactMap { $0?.address })
+        let telling = InstrumentMacros.telling(parts.second.map(\.address), set: setByApp, onKnobs: parameters.compactMap { $0?.address })
         lock.unlock()
-        let second = parts.second.filter { !own.contains($0.address) }, values = second.compactMap { value(of: $0) }
+        let second = parts.second.filter { telling.contains($0.address) }, values = second.compactMap { value(of: $0) }
         // Where a value can't be read, what was known before stays.
         guard values.count == second.count else { return false }
         let before = usesPart2
