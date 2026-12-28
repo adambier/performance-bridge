@@ -30,6 +30,11 @@ public enum InstrumentMacros {
         ["Timbre", "Drive/Reed", "Tremolo", "Vibrato"],
     ]
 
+    /// The names that MiniFreak V has been observed to give a host for the four macros Arturia's instruments
+    /// share, in a row. Its list also has its own two macros, "Macro 1" and "Macro 2", earlier and alone
+    /// (docs/INSTRUMENT-HOST.md).
+    static let namedSetWithNumbers = ["Brightness", "Timbre", "Macro 1", "Macro 2"]
+
     /// What two of Applied Acoustics Systems' instruments have been observed to put in front of their
     /// macros' names: "Macros: Timbre" (docs/INSTRUMENT-HOST.md).
     private static let groupPrefix = "Macros: "
@@ -37,15 +42,17 @@ public enum InstrumentMacros {
     /// Where the macros are in a list of parameter names: the first "Macro 1" or "Macro1", then the
     /// first "Macro 2" or "Macro2", and so on, up to `maximum`, ending at the first number missing.
     /// Where there is no "Macro 1", the first parameters in a row whose names start with "Macros: ", or
-    /// else the first in a row that have the names of one of `namedSets`.
+    /// else the first in a row that have the names of one of `namedSets`. `namedSetWithNumbers` comes before
+    /// all of these.
     public static func indices(in names: [String], maximum: Int = MacroPageDriver.maximumMacros) -> [Int] {
-        var found: [Int] = []
+        var found = row(of: [namedSetWithNumbers], in: names)
+        if !found.isEmpty { return Array(found.prefix(maximum)) }
         for number in 1...max(maximum, 1) {
             guard let index = names.firstIndex(where: { isMacro($0, number: number) }) else { break }
             found.append(index)
         }
         if found.isEmpty { found = group(in: names) }
-        if found.isEmpty { found = namedSet(in: names) }
+        if found.isEmpty { found = row(of: namedSets, in: names) }
         return Array(found.prefix(maximum))
     }
 
@@ -54,9 +61,10 @@ public enum InstrumentMacros {
         return Array(names.indices[start...].prefix { names[$0].hasPrefix(groupPrefix) })
     }
 
-    private static func namedSet(in names: [String]) -> [Int] {
+    /// The first parameters in a row that have the names of one of `sets`.
+    private static func row(of sets: [[String]], in names: [String]) -> [Int] {
         for start in names.indices {
-            if let set = namedSets.first(where: { names[start...].starts(with: $0) }) { return Array(start..<(start + set.count)) }
+            if let set = sets.first(where: { names[start...].starts(with: $0) }) { return Array(start..<(start + set.count)) }
         }
         return []
     }

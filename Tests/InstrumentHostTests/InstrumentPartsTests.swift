@@ -125,6 +125,15 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.names(plugin: macros, labels: [nil, "Grit", nil, nil]), ["Brightness", "Grit", "Time", "Movement"])
     }
 
+    func testMiniFreakVsFourMacrosAreFoundAfterItsOwnTwo() {
+        let shared = ["Brightness", "Timbre", "Macro 1", "Macro 2"]
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Cutoff", "Macro 1", "Macro 2", "Uni Spread"] + shared), [4, 5, 6, 7])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 1", "Macro 2"] + shared, maximum: 3), [2, 3, 4])
+        XCTAssertEqual(InstrumentMacros.names(plugin: shared, labels: [nil, nil, nil, nil]), shared, "none is a default name in its place")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 1", "Macro 2", "Macro 3", "Macro 4", "Brightness", "Timbre", "Time", "Movement"]),
+                       [0, 1, 2, 3], "CZ V and DX7 V")
+    }
+
     func testMacrosAreFoundInAGroup() {
         let names = ["Volume", "Macros: Shine", "Macros: Grit", "Macros: Air", "A Macro Shine: Amount 1", "Macros: Later"]
         XCTAssertEqual(InstrumentMacros.indices(in: names), [1, 2, 3], "the first ones in a row")
