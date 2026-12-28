@@ -321,7 +321,7 @@ the host's names from test 11):
 | Jup-8000 V | "Macro 1" to "Macro 4" | One set, Brightness, Timbre, Time, and Movement, in nearly every preset. |
 | Pure LoFi, SEM V3, Synthx V | "Macro1" to "Macro4" | The same one set, in every or nearly every preset. |
 | Memory V | "Macro1" to "Macro4" | Nothing: the labels are empty in nearly every preset. Its window has been observed to show the same four names for one such preset. |
-| MiniFreak V | "Macro 1", "Macro 2", Brightness, and Timbre | Nothing: its files have no label fields. |
+| MiniFreak V | "Macro 1" and "Macro 2", and then Brightness, Timbre, "Macro 1", and "Macro 2" in a row (as an Audio Unit; `docs/INSTRUMENT-HOST.md`, section 3) | Nothing: its files have no label fields. |
 
 Where an instrument gives the host both sets of names (CZ V and DX7 V), which set Bitwig puts
 on its remote-controls pages has not been checked.

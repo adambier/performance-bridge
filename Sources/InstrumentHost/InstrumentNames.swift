@@ -35,6 +35,43 @@ public enum InstrumentMacros {
     /// (docs/INSTRUMENT-HOST.md).
     static let namedSetWithNumbers = ["Brightness", "Timbre", "Macro 1", "Macro 2"]
 
+    /// Where the macros are in an instrument that plays one or two parts, each with macros of its own, and has
+    /// four more for a preset that uses both.
+    struct Parts: Equatable {
+        /// Part 1's macros: the preset's own, where it has one part.
+        var first: [Int]
+        /// The macros of a preset with two parts, which Analog Lab V calls a Multi.
+        var both: [Int]
+        /// Everything part 2 has. Its values tell whether it is in use (`usesPart2(_:)`).
+        var second: Range<Int>
+    }
+
+    /// How many parameters Analog Lab V has been observed to give a host for each part.
+    private static let partSize = 20
+
+    /// Analog Lab V's macros, or `nil` for any other instrument. Its list has been observed to hold twenty
+    /// parameters of part 1 ("P1 Volume", "P1 Brightness", …), twenty of part 2 ("P2 …"), and then the four of a
+    /// preset with two parts; part 1's macros are its second, fourth, sixth, and eighth. They are found by the
+    /// "P1 " and "P2 ", since the rest of each name follows the preset (docs/INSTRUMENT-HOST.md).
+    static func parts(in names: [String]) -> Parts? {
+        guard names.count >= 2 * partSize + 4 else { return nil }
+        for start in 0...(names.count - 2 * partSize - 4) {
+            let second = (start + partSize)..<(start + 2 * partSize)
+            guard names[start..<second.lowerBound].allSatisfy({ $0.hasPrefix(partPrefix) }),
+                  names[second].allSatisfy({ $0.hasPrefix("P2 ") }) else { continue }
+            return Parts(first: [1, 3, 5, 7].map { start + $0 }, both: Array(second.upperBound..<(second.upperBound + 4)), second: second)
+        }
+        return nil
+    }
+
+    /// Whether a preset uses part 2, from the values of all that part 2 has. They have been observed to be all 0 in
+    /// a preset with one part, also after one with two, when part 2's names and the four shared macros' names
+    /// stay as they were (docs/INSTRUMENT-HOST.md).
+    static func usesPart2(_ values: [Float]) -> Bool { values.contains { $0 != 0 } }
+
+    /// What Analog Lab V puts in front of the names of part 1's parameters.
+    private static let partPrefix = "P1 "
+
     /// What two of Applied Acoustics Systems' instruments have been observed to put in front of their
     /// macros' names: "Macros: Timbre" (docs/INSTRUMENT-HOST.md).
     private static let groupPrefix = "Macros: "
@@ -42,9 +79,10 @@ public enum InstrumentMacros {
     /// Where the macros are in a list of parameter names: the first "Macro 1" or "Macro1", then the
     /// first "Macro 2" or "Macro2", and so on, up to `maximum`, ending at the first number missing.
     /// Where there is no "Macro 1", the first parameters in a row whose names start with "Macros: ", or
-    /// else the first in a row that have the names of one of `namedSets`. `namedSetWithNumbers` comes before
-    /// all of these.
+    /// else the first in a row that have the names of one of `namedSets`. Analog Lab V's part 1 (`parts(in:)`)
+    /// and `namedSetWithNumbers` come before all of these.
     public static func indices(in names: [String], maximum: Int = MacroPageDriver.maximumMacros) -> [Int] {
+        if let parts = parts(in: names) { return Array(parts.first.prefix(maximum)) }
         var found = row(of: [namedSetWithNumbers], in: names)
         if !found.isEmpty { return Array(found.prefix(maximum)) }
         for number in 1...max(maximum, 1) {
@@ -109,9 +147,15 @@ public enum InstrumentMacros {
     }
 
     /// The macros' names for the knobs: the preset's own label where the instrument's state has one,
-    /// and otherwise the name the plugin gives a host, both without the macros' numbers or "Macros: ".
+    /// and otherwise the name the plugin gives a host, both without the macros' numbers, "Macros: ", or, where
+    /// all have it, "P1 ". "P1 Param3" is Analog Lab V's name for one that the preset doesn't name.
     public static func names(plugin: [String], labels: [String?]) -> [String?] {
-        let plugin = withoutNumbers(plugin.map { $0.hasPrefix(groupPrefix) ? String($0.dropFirst(groupPrefix.count)) : $0 })
+        var plugin = plugin
+        if !plugin.isEmpty, plugin.allSatisfy({ $0.hasPrefix(partPrefix) }) {
+            plugin = plugin.map { $0.dropFirst(partPrefix.count) }
+                .map { $0.range(of: #"^Param\d+$"#, options: .regularExpression) == nil ? String($0) : "" }
+        }
+        plugin = withoutNumbers(plugin.map { $0.hasPrefix(groupPrefix) ? String($0.dropFirst(groupPrefix.count)) : $0 })
         let labels = withoutNumbers(labels.map { $0 ?? "" })
         return plugin.indices.map { index in
             if index < labels.count, !labels[index].isEmpty { return labels[index] }

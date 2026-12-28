@@ -192,6 +192,27 @@ new one is told of the mode the device is in, as if the device had said it again
   Brightness, Timbre, Time, and Movement, or one of six sets like it.[^named] They are
   looked for before a saved state is restored, because a restored preset has been observed to give Serum
   2's macros names of their own.[^prototype]
+- **MiniFreak V's four macros.** Its parameter list has its own "Macro 1" and "Macro 2", and near the end
+  "Brightness", "Timbre", "Macro 1", and "Macro 2" in a row, the four that Arturia's instruments share (an
+  inference from the names). The app puts those four on the knobs. As the instrument opened, they had the same
+  values as its Cutoff, Reso, Macro 1, and Macro 2. After each of two preset changes the two pairs of macros still
+  agreed, and Brightness and Timbre had values of their own.[^two-parts]
+  - Brightness and Timbre have been observed to change the sound of the preset it opens with. With "Macro 1" and "Macro 2",
+    in either place, the change was no larger than between two notes played alike, so what they do there is not
+    settled.
+  - Setting any of the eight from a host has been observed to change that one alone among the values the host reads. Whether
+    a macro turned in MiniFreak V's window reaches these four has not been checked.
+- **Analog Lab V's two parts.** It has been observed to give a host twenty parameters for part 1 ("P1 …"), twenty for
+  part 2 ("P2 …"), and then four more. A preset has one part or, as a Multi, two.[^two-parts]
+  - With one part, the preset's macros are the second, fourth, sixth, and eighth of part 1, and their names follow the
+    preset (e.g., "P1 Color", "P1 Morph", "P1 Time", "P1 Motion"). The app shows them without "P1 ".
+  - With two, the preset's own macros are the four after part 2 (`docs/ROTO-CONTROL.md`, test 18). The app puts those on
+    the knobs instead.
+  - The names don't tell which kind is loaded. After a Multi, a preset with one part has been observed to leave part 2's
+    names and the names of the four as they were. Part 2's values do: all twenty were 0 with each of four presets with
+    one part, and not with either of two Multis. The app reads them twice a second. That this holds for every
+    preset is an inference.
+  - Run on five presets, the app's code chose the right four each time, and the first two of them changed the sound.
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
   pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
   other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
@@ -280,8 +301,7 @@ new one is told of the mode the device is in, as if the device had said it again
   Movement.[^defaults] The app shows those four where a label is empty, for Memory V and for the five other
   instruments whose interface files have the same defaults: Jup-8000 V, Pure LoFi, Pure SUB, SEM V3, and
   Synthx V. It knows them by the Audio Unit's subtype, which the state holds. For DX7 V, CZ V, and
-  Pigments the files have "Macro 1" to "Macro 4", as the knobs do. MiniFreak V's have the same four, but its
-  parameter list has only "Macro 1" and "Macro 2".
+  Pigments the files have "Macro 1" to "Macro 4", as the knobs do.
 - **Airteq's names.** Airteq gives a host only "Macro 1" and "Macro 2". The state it saves has been observed to
   hold the preset's name and its two macros' names, a blank one where its window shows "Macro 2". The
   app reads them there (`AirteqPresetReader`). What it reads matched for five presets.[^airteq] If the state
@@ -340,7 +360,7 @@ All passed with these instruments, `--stop-process` and `--unknown-process` with
 |---|---|---|
 | Pigments 7.0.1 | 4 | passed |
 | Serum 2 2.1.5 | 8 | not tried |
-| MiniFreak V 5.1.2 | 2 | not tried |
+| MiniFreak V 5.1.2 | 2 (four since 2026-12-28, not run again) | not tried |
 
 Pigments and MiniFreak V have been observed to give one overload in about the first 0.1 s after
 loading in some runs, and none later in these short runs, apart from the one at the moment the process
@@ -677,6 +697,11 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     presets of the other five, the labels were empty in 10 of Jup-8000 V's, 5 of Synthx V's, 1 of Pure LoFi's,
     and none of SEM V3's and Pure SUB's. The names were seen in Memory V's window for one preset
     (`docs/ARTURIA.md`, section 4), and not in the other five's.
+[^two-parts]: 2026-12-28, on macOS 27.2.1, two runs of a test program that loads one instrument in a process of its own
+    with no window and no sound output, and reads its parameters' names and values. The second run used the app's code for the
+    knobs (`InstrumentMacros` and `HostedKnobs`) and measured the level and brightness of a note rendered to memory with a parameter
+    at 0.05 and at 0.95. MiniFreak V 5.1.2, as it opened and with two factory presets. Analog Lab V 5.12.6, as it opened
+    and with five factory presets put in its state in turn, three with one part and two Multis.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.

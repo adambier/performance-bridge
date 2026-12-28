@@ -345,6 +345,16 @@ final class MacroPageDriverTests: XCTestCase {
         return driver
     }
 
+    /// Analog Lab V: another four macros behind the same knobs, which only the revision tells.
+    func testOtherMacrosOnTheSameKnobsTakeOnlyTheirOwnValues() {
+        var driver = ready()
+        let layout = KnobLayout(KnobLayout.macros(4).contents, revision: 1)
+        XCTAssertEqual(driver.setLayout(layout, labels: ["Heart", nil, nil, nil]).count, 1, "the one new name")
+        XCTAssertEqual(driver.setValues([1, 1, 1, 1], texts: noTexts, revision: 0, now: 20), [], "read before the change")
+        XCTAssertEqual(driver.setValues([1, 0, 0, 0], texts: noTexts, revision: 1, now: 20), [.knob(0, position: 16383)])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 0)), now: 30).turn, KnobTurn(knob: 0, value: 0, revision: 1))
+    }
+
     func testAnAssignedKnobWaitsUntilItIsLetGo() {
         var driver = turned()
         _ = driver.fromDevice(.control(.touch(5, touched: true)), now: 9)

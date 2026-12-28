@@ -15,6 +15,10 @@ import Foundation
 final class HostedKnobs: @unchecked Sendable {
     private let unit: AudioUnit
     private let macros: [AUParameter]
+    /// The macros of a preset with two parts, and all that part 2 has, for an instrument with parts (Analog Lab V).
+    private let parts: (both: [AUParameter], second: [AUParameter])?
+    /// Whether the preset used part 2 when last read; only on the knobs' own queue.
+    private var usesPart2 = false
     private let schedule: AUScheduleParameterBlock
     private let isVersion3: Bool
     private let queue = DispatchQueue(label: "Performance Bridge knobs", qos: .userInteractive)
@@ -34,16 +38,20 @@ final class HostedKnobs: @unchecked Sendable {
 
     /// The names the plugin gives a host now.
     struct Names: Equatable, Sendable {
+        /// Whether these are the macros of a preset with two parts.
+        var areOfBothParts = false
         /// Every macro's, also of one whose knob has something else.
         var macros: [String]
         /// The assigned controls', by number.
         var controls: [UInt64: String]
     }
 
-    init(unit: AudioUnit, macros: [AUParameter], isVersion3: Bool, schedule: @escaping AUScheduleParameterBlock) {
+    init(unit: AudioUnit, macros: [AUParameter], parts: (both: [AUParameter], second: [AUParameter])? = nil,
+         isVersion3: Bool, schedule: @escaping AUScheduleParameterBlock) {
         self.unit = unit
         self.isVersion3 = isVersion3
         self.macros = macros
+        self.parts = parts
         self.schedule = schedule
     }
 
@@ -203,12 +211,19 @@ final class HostedKnobs: @unchecked Sendable {
     }
 
     private func names() -> Names? {
+        var macros = macros
+        if let parts {
+            let values = parts.second.compactMap { value(of: $0) }
+            // Where a value can't be read, what was known before stays.
+            if values.count == parts.second.count { usesPart2 = InstrumentMacros.usesPart2(values) }
+            if usesPart2 { macros = parts.both }
+        }
         lock.lock()
         let isMacro = Set(macros.map(\.address)), assigned = parameters.compactMap { $0 }.filter { !isMacro.contains($0.address) }
         lock.unlock()
         guard let macroNames = names(of: macros), let controlNames = names(of: assigned) else { return nil }
         let numbers = (macros + assigned).map(\.address)
-        return Names(macros: macroNames, controls: Dictionary(zip(numbers, macroNames + controlNames), uniquingKeysWith: { first, _ in first }))
+        return Names(areOfBothParts: usesPart2, macros: macroNames, controls: Dictionary(zip(numbers, macroNames + controlNames), uniquingKeysWith: { first, _ in first }))
     }
 
     private func names(of parameters: [AUParameter]) -> [String]? {
