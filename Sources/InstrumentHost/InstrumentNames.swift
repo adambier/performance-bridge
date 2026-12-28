@@ -18,14 +18,16 @@ public struct InstrumentStatePreset: Equatable, Sendable {
 
 /// The macros among an instrument's parameters.
 public enum InstrumentMacros {
-    /// The names that Arturia's instruments without a "Macro 1" have been observed to give their four
-    /// macros, one after another (docs/INSTRUMENT-HOST.md).
+    /// The names that Arturia's instruments without a "Macro 1" have been observed to give their macros,
+    /// one after another: four, or the three that Clavinet V gives (docs/INSTRUMENT-HOST.md).
     static let namedSets = [
         ["Brightness", "Timbre", "Time", "Movement"],
         ["Brightness", "Timbre", "Dynamics", "St. Width"],
         ["Brightness", "Slapback", "Time", "Movement"],
         ["Brightness", "Drive", "Time", "Vibrato"],
         ["Morph", "Color", "Time", "Motion"],
+        ["Tone", "Timbre", "Time"],
+        ["Timbre", "Drive/Reed", "Tremolo", "Vibrato"],
     ]
 
     /// What two of Applied Acoustics Systems' instruments have been observed to put in front of their
@@ -35,7 +37,7 @@ public enum InstrumentMacros {
     /// Where the macros are in a list of parameter names: the first "Macro 1" or "Macro1", then the
     /// first "Macro 2" or "Macro2", and so on, up to `maximum`, ending at the first number missing.
     /// Where there is no "Macro 1", the first parameters in a row whose names start with "Macros: ", or
-    /// else the first four in a row that have the names of one of `namedSets`.
+    /// else the first in a row that have the names of one of `namedSets`.
     public static func indices(in names: [String], maximum: Int = MacroPageDriver.maximumMacros) -> [Int] {
         var found: [Int] = []
         for number in 1...max(maximum, 1) {
@@ -53,8 +55,8 @@ public enum InstrumentMacros {
     }
 
     private static func namedSet(in names: [String]) -> [Int] {
-        for start in names.indices.dropLast(3) where namedSets.contains(Array(names[start..<(start + 4)])) {
-            return Array(start..<(start + 4))
+        for start in names.indices {
+            if let set = namedSets.first(where: { names[start...].starts(with: $0) }) { return Array(start..<(start + set.count)) }
         }
         return []
     }

@@ -35,6 +35,28 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertNil(PresetReaders.read(["data": Data([1, 2, 3])]))
     }
 
+    func testEmptyLabelsGetTheInstrumentsOwnDefaults() {
+        func labels(_ subtype: String?, _ given: [String?]) -> [String?]? {
+            var text = "22 serialization::archive 10 0 7 0 7 9 Test Tone"
+            for (index, label) in given.enumerated() {
+                guard let label else { continue }
+                // Filled up with 0 bytes, as Memory V's have been observed to be.
+                let filled = label + String(repeating: "\0", count: 20 - label.utf8.count)
+                text += " 11 Macro\(index + 1)_Name 20 \(filled)"
+            }
+            var state: [String: Any] = ["Controller State": Data((text + " 0 ").utf8)]
+            state["subtype"] = subtype.map { $0.utf8.reduce(0) { $0 << 8 | Int($1) } }
+            return preset(in: state)?.macroLabels
+        }
+        let empty = ["", "", "", ""], defaults = ["Brightness", "Timbre", "Time", "Movement"]
+        for subtype in ["JUP8", "MemV", "PrLF", "PSUB", "SEM3", "STHX"] { XCTAssertEqual(labels(subtype, empty), defaults, subtype) }
+        XCTAssertEqual(labels("MemV", ["Shine", "", "  ", "Grit"]), ["Shine", "Timbre", "Time", "Grit"], "a preset's own come first")
+        XCTAssertEqual(labels("MemV", [nil, nil, nil, nil]), [nil, nil, nil, nil], "labels that aren't there are unknown")
+        XCTAssertEqual(labels("Dx71", empty), [nil, nil, nil, nil], "DX7 V shows \"Macro 1\" and so on")
+        XCTAssertEqual(labels(nil, empty), [nil, nil, nil, nil])
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["Macro1", "Macro2", "Macro3", "Macro4"], labels: labels("MemV", empty) ?? []), defaults)
+    }
+
     /// A state laid out as Airteq's has been observed to be, with made-up contents.
     private func airteqState(_ macros: [[String]], maker: String = "Airteq 1.0", cut: Int = 0) -> [String: Any] {
         func number(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
@@ -92,6 +114,11 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Volume"] + macros), [2, 3, 4, 5], "all four, in a row")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Timbre", "Dynamics", "St. Width"]), [0, 1, 2, 3])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Morph", "Color", "Time", "Motion", "FX A"]), [1, 2, 3, 4])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre", "Time", "Key Release Noise"]), [1, 2, 3], "Clavinet V")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre", "Time"]), [1, 2, 3], "at the end of the list")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Tone", "Timbre"]), [])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["MIDI Mode", "Timbre", "Drive/Reed", "Tremolo", "Vibrato", "Vibrato On/Off"]),
+                       [1, 2, 3, 4], "VOX Continental V2")
         XCTAssertEqual(InstrumentMacros.indices(in: macros + ["Macro 1", "Macro 2"]), [4, 5], "\"Macro 1\" first")
         XCTAssertEqual(InstrumentMacros.indices(in: ["Brightness", "Stereo Width", "Reverb Level", "Algorithm"]), [])
         XCTAssertEqual(InstrumentMacros.indices(in: ["Volume", "Brightness", "Timbre", "Time"]), [])
@@ -129,6 +156,52 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(readings.value(0, reported: 0.5), 0.5)
         readings.didSet(5, to: 1)
         XCTAssertEqual(readings.value(5, reported: 0.1), 0.1, "no such macro")
+    }
+
+    func testAValueThePluginMayHaveLostIsSentAgain() {
+        var readings = MacroReadings(count: 2)
+        _ = readings.value(0, reported: 0.2)
+        XCTAssertNil(readings.valueToResend(0), "nothing was set")
+        readings.didSet(0, to: 0.6)
+        _ = readings.value(0, reported: 0.2)
+        XCTAssertEqual(readings.valueToResend(0), 0.6)
+        XCTAssertNil(readings.valueToResend(1), "the other macro")
+        _ = readings.value(0, reported: 0.6)
+        XCTAssertNil(readings.valueToResend(0), "it has arrived")
+        readings.didSet(0, to: 0.9)
+        _ = readings.value(0, reported: 0.3)
+        XCTAssertNil(readings.valueToResend(0), "the plugin has changed it since")
+        XCTAssertNil(readings.valueToResend(5), "no such macro")
+    }
+
+    func testTheLastValueOfATurnIsSentAgainWhenOnlyTheOneBeforeArrived() {
+        var readings = MacroReadings(count: 1)
+        _ = readings.value(0, reported: 0.2)
+        for value in [0.3, 0.4, 0.5] { readings.didSet(0, to: value) }
+        XCTAssertEqual(readings.value(0, reported: 0.4), 0.5, "the plugin is on its way")
+        XCTAssertEqual(readings.valueToResend(0), 0.5)
+        XCTAssertEqual(readings.value(0, reported: 0.5), 0.5)
+        XCTAssertNil(readings.valueToResend(0))
+        XCTAssertEqual(readings.value(0, reported: 0.4), 0.4, "moved in the plugin after the turn")
+        for value in [0.6, 0.7] { readings.didSet(0, to: value) }
+        XCTAssertEqual(readings.value(0, reported: 0.9), 0.9, "a value not in the turn is the plugin's")
+        XCTAssertNil(readings.valueToResend(0))
+    }
+
+    func testAPluginThatReportsLateIsSentAValueOnlyAFewTimes() {
+        var readings = MacroReadings(count: 1)
+        _ = readings.value(0, reported: 0.2)
+        func sent() -> Int {
+            (0..<20).filter { _ in
+                XCTAssertEqual(readings.value(0, reported: 0.2), 0.6)
+                return readings.valueToResend(0) != nil
+            }.count
+        }
+        readings.didSet(0, to: 0.6)
+        XCTAssertEqual(sent(), 5)
+        XCTAssertEqual(sent(), 0)
+        readings.didSet(0, to: 0.6)
+        XCTAssertEqual(sent(), 5, "a new turn starts anew")
     }
 
     func testAValueSetBeforeAnyReportIsKept() {
