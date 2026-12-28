@@ -217,8 +217,8 @@ new one is told of the mode the device is in, as if the device had said it again
     names and the names of the four as they were, though in Bitwig Studio part 2's names changed back
     (`docs/ROTO-CONTROL.md`, test 19). Part 2's values tell the two apart: all twenty were 0 with each of four presets with
     one part, and not with either of two Multis. That they do for every preset is an inference.
-  - The app reads part 2's values ten times a second. That a turn can therefore reach the macros of the kind before for only
-    about 0.1 s after the values change is an inference. The app leaves out a part 2 control that it has set itself or that
+  - The app reads part 2's values ten times a second. After a change from one kind of preset to
+    the other, a turn can reach the earlier preset's macros for about 0.1 s (an inference from that rate). The app leaves out a part 2 control that it has set itself or that
     is on a knob: a user can assign one, and one that was set with a one-part preset loaded has been observed to keep its
     value. The twenty reads took 0.01 ms on average.
   - Run on five presets and then on six, the app's code for finding and reading the macros chose the right four each time,
@@ -711,9 +711,8 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     presets of the other five, the labels were empty in 10 of Jup-8000 V's, 5 of Synthx V's, 1 of Pure LoFi's,
     and none of SEM V3's and Pure SUB's. The names were seen in Memory V's window for one preset
     (`docs/ARTURIA.md`, section 4), and not in the other five's.
-[^two-parts]: 2026-12-28, on macOS 27.2.1, with three test programs. The first two were run once with each
-    instrument, and the third once with Analog Lab V. Each loads the instrument in
-    a process of its own, with no window and no sound output, and reads and sets some of its parameters. The second and third used the
+[^two-parts]: 2026-12-28, on macOS 27.2.1, with three test programs. The first two were run once with each instrument, and the third
+    once with Analog Lab V. Each loads the instrument in a process of its own, with no window and no sound output, and reads and sets some of its parameters. The second and third used the
     app's code for finding and reading the macros (`InstrumentMacros` and `HostedKnobs`). The second measured the level and brightness of a note
     rendered to memory with a parameter at 0.05 and at 0.95. MiniFreak V 5.1.2, as it opened and, in the second, with two
     factory presets. Analog Lab V 5.12.6, as it opened and with factory presets put in its state in turn: three with one part
