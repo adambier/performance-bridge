@@ -36,7 +36,7 @@ public enum InstrumentMacros {
     static let namedSetWithNumbers = ["Brightness", "Timbre", "Macro 1", "Macro 2"]
 
     /// Where the macros are in an instrument that plays one or two parts, each with macros of its own, and has
-    /// four more for a preset that uses both.
+    /// four more for a preset that uses both. After the four come the other controls that its window has with them, if they are found.
     struct Parts: Equatable {
         /// Part 1's macros: the preset's own, where it has one part.
         var first: [Int]
@@ -48,11 +48,20 @@ public enum InstrumentMacros {
 
     /// How many parameters Analog Lab V has been observed to give a host for each part.
     private static let partSize = 20
+    /// How many macros a preset has there.
+    private static let partMacroCount = 4
+    /// The knobs after the four macros in Analog Lab V's window, with every preset.
+    private static let labKnobs = ["FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volume"]
+    /// The first eight of its nine sliders with a preset of two parts. With one part they are the twelfth to the nineteenth of part 1.
+    private static let labSliders = ["P1 Volume", "P1 Send Delay", "P1 Send Reverb", "P2 Volume", "P2 Send Delay", "P2 Send Reverb", "Master Bass", "Master Mid"]
 
     /// Analog Lab V's macros, or `nil` for any other instrument. Its list has been observed to hold twenty
     /// parameters of part 1 ("P1 Volume", "P1 Brightness", …), twenty of part 2 ("P2 …"), and then the four of a
     /// preset with two parts; part 1's macros are its second, fourth, sixth, and eighth. They are found by the
     /// "P1 " and "P2 ", since the rest of each name follows the preset (docs/INSTRUMENT-HOST.md).
+    ///
+    /// With the four go the window's other four knobs and its first eight sliders, for two pages of eight knobs. Which parameters
+    /// those are is in the preset files; 98% of them have this arrangement. Without one of them, only the four are given.
     static func parts(in names: [String]) -> Parts? {
         guard names.count >= 2 * partSize + 4 else { return nil }
         for start in 0...(names.count - 2 * partSize - 4) {
@@ -63,7 +72,13 @@ public enum InstrumentMacros {
             // As a VST3 it has more of part 1 after the twenty, and more of part 2 (docs/arturia-parameters). In that
             // order these wouldn't be the ones meant.
             guard !names[both].contains(where: { $0.hasPrefix("P2 ") }) else { return nil }
-            return Parts(first: [1, 3, 5, 7].map { start + $0 }, both: Array(both), second: second)
+            let first = [1, 3, 5, 7].map { start + $0 }
+            func later(_ wanted: [String]) -> [Int]? {
+                let found = wanted.compactMap { names[both.upperBound...].firstIndex(of: $0) }
+                return found.count == wanted.count ? found : nil
+            }
+            guard let knobs = later(labKnobs), let sliders = later(labSliders) else { return Parts(first: first, both: Array(both), second: second) }
+            return Parts(first: first + knobs + (11...18).map { start + $0 }, both: both + knobs + sliders, second: second)
         }
         return nil
     }
@@ -156,6 +171,27 @@ public enum InstrumentMacros {
         return result
     }
 
+    /// What one of the macros is (from 0), with its number (e.g., "Macro 1"), where the later ones may be the window's knobs and
+    /// sliders (`InstrumentStatus.hasWindowKnobs`): "Knob 5" or "Slider 1".
+    public static func title(_ macro: Int, hasWindowKnobs: Bool = false) -> String {
+        guard hasWindowKnobs, macro >= partMacroCount else { return "Macro \(macro + 1)" }
+        let slider = macro - partMacroCount - labKnobs.count
+        return slider < 0 ? "Knob \(macro + 1)" : "Slider \(slider + 1)"
+    }
+
+    /// The names for the knobs of an instrument with parts (`parts(in:)`): the four macros as `names(plugin:labels:)` has them, and the
+    /// others without the "P1 " where there is only one part. A slider that the preset doesn't name is called by its number.
+    static func names(ofParts plugin: [String], areBoth: Bool, labels: [String?]) -> [String?] {
+        names(plugin: Array(plugin.prefix(partMacroCount)), labels: labels) + plugin.enumerated().dropFirst(partMacroCount).map { index, name in
+            guard !areBoth, name.hasPrefix(partPrefix) else { return name.isEmpty ? nil : name }
+            let own = String(name.dropFirst(partPrefix.count))
+            return isUnnamed(own) ? title(index, hasWindowKnobs: true) : own
+        }
+    }
+
+    /// Whether this is Analog Lab V's name for a parameter that the preset doesn't name, without its "P1 ".
+    private static func isUnnamed(_ name: String) -> Bool { name.range(of: #"^Param\d+$"#, options: .regularExpression) != nil }
+
     /// The macros' names for the knobs: the preset's own label where the instrument's state has one,
     /// and otherwise the name the plugin gives a host, both without the macros' numbers, "Macros: ", or, where
     /// all have it, "P1 ". "P1 Param3" is Analog Lab V's name for one that the preset doesn't name.
@@ -163,7 +199,7 @@ public enum InstrumentMacros {
         var plugin = plugin
         if !plugin.isEmpty, plugin.allSatisfy({ $0.hasPrefix(partPrefix) }) {
             plugin = plugin.map { $0.dropFirst(partPrefix.count) }
-                .map { $0.range(of: #"^Param\d+$"#, options: .regularExpression) == nil ? String($0) : "" }
+                .map { isUnnamed(String($0)) ? "" : String($0) }
         }
         plugin = withoutNumbers(plugin.map { $0.hasPrefix(groupPrefix) ? String($0.dropFirst(groupPrefix.count)) : $0 })
         let labels = withoutNumbers(labels.map { $0 ?? "" })

@@ -218,10 +218,10 @@ public enum KnobChange: Equatable, Sendable {
     }
 
     /// The change's name, to follow "Undo", with a knob's number as Settings shows it (e.g., "Clear Knob 3 on Page 2").
-    public func title(macroCount: Int) -> String {
+    public func title(macroCount: Int, hasWindowKnobs: Bool = false) -> String {
         switch self {
         case .assign(_, let knob): return "Assign \(Self.name(knob))"
-        case .clear(let knob): return knob < macroCount ? "Restore Macro \(knob + 1)" : "Clear \(Self.name(knob))"
+        case .clear(let knob): return knob < macroCount ? "Restore \(InstrumentMacros.title(knob, hasWindowKnobs: hasWindowKnobs))" : "Clear \(Self.name(knob))"
         case .rename(let knob, _): return "Rename \(Self.name(knob))"
         case .restoreMacros: return "Restore All Macros"
         }

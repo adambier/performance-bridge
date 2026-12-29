@@ -39,6 +39,8 @@ public struct InstrumentStatus: Equatable, Sendable {
     public var presetName: String?
     /// How many macros it has, up to `MacroPageDriver.maximumMacros`.
     public var macroCount = 0
+    /// Whether only the first four are macros and the others the further knobs and sliders of its window (Analog Lab V).
+    public var hasWindowKnobs = false
     /// Whether macOS runs it in a process of its own.
     public var isSeparate = false
     /// Its effects, in order.

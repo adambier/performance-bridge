@@ -141,14 +141,17 @@ private struct KnobRow: View {
             // Only on a knob the user has assigned. The column keeps its width.
             HStack(spacing: 0) {
                 if instruments.assignments[knob] != nil {
-                    Button(instruments.hasMacro(knob) ? "Restore Macro" : "Clear") { instruments.clear(knob) }
+                    Button(instruments.hasMacro(knob) ? restore : "Clear") { instruments.clear(knob) }
                         .fixedSize()
-                        .accessibilityLabel(instruments.hasMacro(knob) ? "Restore macro on knob \(spokenNumber)" : "Clear knob \(spokenNumber)")
+                        .accessibilityLabel(instruments.hasMacro(knob) ? "\(restore) on knob \(spokenNumber)" : "Clear knob \(spokenNumber)")
                 }
             }
             .frame(width: 115, alignment: .leading)
         }
     }
+
+    /// "Restore Macro" or, for Analog Lab V's others, "Restore Knob" or "Restore Slider".
+    private var restore: String { "Restore " + instruments.title(ofMacro: knob).prefix { $0 != " " } }
 
     private var number: Int { knob % KnobLayout.pageSize + 1 }
     private var spokenNumber: String {
@@ -158,7 +161,7 @@ private struct KnobRow: View {
     private var control: String {
         switch instruments.layout[knob] {
         case .empty: return "None"
-        case .macro(let macro): return "Macro \(macro + 1)"
+        case .macro(let macro): return instruments.title(ofMacro: macro)
         case .control(let control): return control.name
         case .missing(let control): return "\(control.name) (not found)"
         }

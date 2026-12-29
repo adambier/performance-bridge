@@ -154,6 +154,37 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertNil(InstrumentMacros.parts(in: []))
     }
 
+    func testAnalogLabVsOtherKnobsAndItsSlidersComeAfterTheMacros() {
+        let later = ["P1 Volume", "P1 Pan", "P1 Active", "P1 Send Delay", "P1 Send Reverb", "P2 Volume", "P2 Pan", "P2 Active", "P2 Send Delay", "P2 Send Reverb",
+                     "FXA Dry/Wet", "FXA Active", "FXB Dry/Wet", "Delay Volume", "Reverb Volume", "Master Bass", "Master Mid", "Master Treble"]
+        let names = analogLabNames(part1: [1: "Color"], both: ["Macro 1", "Macro 2", "Macro 3", "Macro 4"]) + later
+        let start = names.count - later.count, place = { (name: String) in start + later.firstIndex(of: name)! }
+        let knobs = ["FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volume"].map(place)
+        let parts = InstrumentMacros.parts(in: names)
+        XCTAssertEqual(parts?.first, [6, 8, 10, 12] + knobs + Array(16...23))
+        XCTAssertEqual((16...23).map { names[$0] }, (11...18).map { "P1 Param\($0)" })
+        XCTAssertEqual(parts?.both, [45, 46, 47, 48] + knobs + ["P1 Volume", "P1 Send Delay", "P1 Send Reverb", "P2 Volume", "P2 Send Delay", "P2 Send Reverb",
+                                                              "Master Bass", "Master Mid"].map(place))
+        XCTAssertEqual(InstrumentMacros.indices(in: names), parts?.first, "two pages of eight")
+        // One of them missing.
+        XCTAssertEqual(InstrumentMacros.parts(in: names.filter { $0 != "Delay Volume" })?.first, [6, 8, 10, 12])
+    }
+
+    func testWhatIsNoMacroIsNotCalledOne() {
+        XCTAssertEqual([0, 3, 4, 7, 8, 15].map { InstrumentMacros.title($0, hasWindowKnobs: true) }, ["Macro 1", "Macro 4", "Knob 5", "Knob 8", "Slider 1", "Slider 8"])
+        XCTAssertEqual(InstrumentMacros.title(8), "Macro 9")
+        XCTAssertEqual(KnobChange.clear(8).title(macroCount: 16, hasWindowKnobs: true), "Restore Slider 1")
+    }
+
+    func testAnalogLabVsNamesFollowThePresetsParts() {
+        let knobs = ["FXA Dry/Wet", "FXB Dry/Wet", "Delay Volume", "Reverb Volume"]
+        XCTAssertEqual(InstrumentMacros.names(ofParts: ["P1 Color", "P1 Param3", "P1 Time", "P1 Motion"] + knobs + ["P1 Attack", "P1 Param12"], areBoth: false, labels: []),
+                       ["Color", nil, "Time", "Motion"] + knobs + ["Attack", "Slider 2"])
+        XCTAssertEqual(InstrumentMacros.names(ofParts: ["Brightness", "Timbre", "Time", "Movement"] + knobs + ["P1 Volume", "P2 Volume"], areBoth: true, labels: []),
+                       ["Brightness", "Timbre", "Time", "Movement"] + knobs + ["P1 Volume", "P2 Volume"])
+        XCTAssertEqual(InstrumentMacros.names(ofParts: ["", "", "", "", ""], areBoth: false, labels: []), [nil, nil, nil, nil, nil], "before the plugin has given any")
+    }
+
     func testPart2IsInUseWhereAnyOfItsValuesIsNotZero() {
         XCTAssertFalse(InstrumentMacros.usesPart2([Float](repeating: 0, count: 20)))
         XCTAssertTrue(InstrumentMacros.usesPart2([Float](repeating: 0, count: 19) + [0.4]))

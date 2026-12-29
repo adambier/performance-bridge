@@ -361,6 +361,12 @@ final class InstrumentController: ObservableObject {
 
     private func macroCount(_ id: UUID?) -> Int { id.flatMap { statuses[$0]?.macroCount } ?? 0 }
 
+    /// What a macro of the chosen instrument is called where the kind of control counts: "Macro 1" or, for Analog Lab V's others, "Knob 5" or
+    /// "Slider 1".
+    func title(ofMacro macro: Int) -> String {
+        InstrumentMacros.title(macro, hasWindowKnobs: rack.selectedID.flatMap { statuses[$0]?.hasWindowKnobs } ?? false)
+    }
+
     /// Whether anything is assigned over a macro.
     var canRestoreMacros: Bool { assignments.coversMacros(macroCount(rack.selectedID)) }
 
@@ -379,7 +385,7 @@ final class InstrumentController: ObservableObject {
     private func change(_ id: UUID?, _ change: KnobChange) {
         guard let setup = rack[id], let instrument = setup.instrument else { return }
         let count = macroCount(id)
-        setKnobs(of: instrument, change.applied(to: assignments(of: setup), macroCount: count), title: change.title(macroCount: count))
+        setKnobs(of: instrument, change.applied(to: assignments(of: setup), macroCount: count), title: change.title(macroCount: count, hasWindowKnobs: id.flatMap { statuses[$0]?.hasWindowKnobs } ?? false))
     }
 
     /// Takes changed assignments, which Undo can take back by the change's `title`.

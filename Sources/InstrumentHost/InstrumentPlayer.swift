@@ -324,6 +324,7 @@ public final class InstrumentPlayer {
         var next = status
         next.phase = .loaded
         next.macroCount = found.count
+        next.hasWindowKnobs = partMacros != nil && found.count > 4
         next.isSeparate = !ready.unit.auAudioUnit.isLoadedInProcess
         // At once if no effect has loaded yet, and otherwise as soon as those that have answer.
         wantsAudio = true
@@ -808,7 +809,9 @@ public final class InstrumentPlayer {
     /// The knobs' names, as things stand.
     private var labels: [String?] {
         let names = pluginNames.macros.isEmpty ? [String](repeating: "", count: status.macroCount) : pluginNames.macros
-        return assignments.labels(layout, macros: InstrumentMacros.names(plugin: names, labels: statePreset?.macroLabels ?? []),
+        let labels = statePreset?.macroLabels ?? []
+        return assignments.labels(layout, macros: partMacros == nil ? InstrumentMacros.names(plugin: names, labels: labels)
+                                      : InstrumentMacros.names(ofParts: names, areBoth: pluginNames.areOfBothParts, labels: labels),
                                   controls: pluginNames.controls)
     }
 

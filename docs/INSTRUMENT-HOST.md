@@ -233,6 +233,14 @@ is in, as if the device had said it again.
     preset doesn't name ("P1 Param3") is shown as "Macro 2", by its knob.
   - With two, the preset's own macros are the four after part 2 (`docs/ROTO-CONTROL.md`, test 18). The app puts those on
     the knobs instead.
+  - After the four macros come the other knobs and sliders of its window, for two full pages (Adam, 2026-12-28): the knobs FXA Dry/Wet, FXB
+    Dry/Wet, Delay Volume, and Reverb Volume on knobs 5 to 8, and the first eight of the window's nine sliders on page 2. With one part
+    the sliders are the twelfth to the nineteenth of part 1, and with two P1 Volume, P1 Send Delay, P1 Send Reverb, the same three of P2,
+    Master Bass, and Master Mid. The ninth slider and Master can be assigned. Not yet run with the plugin.
+  - Which parameters those are was read from the preset files of Analog Lab V on one Mac.[^lab-map] The app has the arrangement built in,
+    and doesn't read it from each preset: 10 of 1,528 had others on the knobs, and 19 on the sliders.
+  - Knobs 5 and 6 are called “FXA Dry/Wet” and “FXB Dry/Wet” whatever the effect (`docs/ROTO-CONTROL.md`, test 18), and a slider that
+    the preset doesn't name “Slider 1” and so on.
   - The names are no sure sign of which kind is loaded. After a Multi, a preset with one part has been observed to leave part 2's
     names and the names of the four as they were, though in Bitwig Studio part 2's names changed back
     (`docs/ROTO-CONTROL.md`, test 19). Part 2's values tell the two apart: all twenty were 0 with each of four presets with
@@ -848,6 +856,11 @@ saved state.
 - quitting and reopening with several instruments and effects;
 - the Settings tab and the menus, for the UI review.
 
+[^lab-map]: Read on 2026-12-28 from the 1,528 files under `/Library/Arturia/Presets/Analog Lab V` that have a table of controller mappings
+    (`__HW_Mapped__0` to `__HW_Mapped__19`), without loading the plugin. In the last table of a file that isn't empty, entries 1 to 8 are the
+    window's knobs in the order 1, 5, 2, 6, 3, 7, 4, 8, entry 9 is Master, and entries 11 to 19 are the sliders. That order, and that a
+    parameter's number in the table is the one a host gets, were checked against the values and the window of one Multi. For a preset
+    with one part both are inferences. 1,385 of the tables were of one part and 143 of two.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
