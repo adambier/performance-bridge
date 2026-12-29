@@ -39,7 +39,7 @@ struct RotoSessionStep {
     var learnedKnob: LearnedKnob?
     /// The page's new `MacroPageDriver.pageRound`, to be kept.
     var pageRound: Int?
-    /// Whether the program now has MIX mode, where the device's arrow buttons changed that.
+    /// Whether the program now has MIX mode, where the device's arrow buttons, or the program's silence, changed that.
     var hostHasMixMode: Bool?
     /// What changed or was passed on, for the log.
     var log: [String] = []
@@ -112,8 +112,9 @@ struct RotoSession {
     /// Pressing both arrow buttons changes the set, which the firmware does by itself and shows on its MENU screen
     /// (docs/ROTO-CONTROL.md, test 10). Only a press counts: the set the device starts with changes nothing.
     private(set) var arrowsChooseMixer = false
-    /// When the arrow buttons gave the host MIX mode, until it is heard. Only then is the change reported, to be saved.
-    private var arrowsGaveMixMode: Double?
+    /// When a host that had been heard, or a press of both arrow buttons, was given MIX mode, until the host is heard. Only then is
+    /// a press reported, to be saved.
+    private var mixModeGivenAt: Double?
     /// When the host was last sent PING DAW, and how many it has been sent since it was last heard.
     private var pingedAt: Double?, unansweredPings = 0
     /// Whether the host has answered PING DAW. One that never has is not judged by it.
@@ -155,7 +156,7 @@ struct RotoSession {
         page.leavePluginMode()
         presetNameIsOnDevice = false
         unanswered = []
-        // `arrowsGaveMixMode` stays: whether the host answers has nothing to do with the device's connection.
+        // `mixModeGivenAt` stays: whether the host answers has nothing to do with the device's connection.
     }
 
     /// Starts the handshake for ports just opened: the bytes for the device.
@@ -192,11 +193,13 @@ struct RotoSession {
             hostAnswers = true
             unanswered = []
             unansweredPings = 0
+            // DAW STARTED: a new program, or a new instance, which has answered nothing yet.
+            if output.decisions.contains(where: { $0.source == .host && $0.bytes == RotoOutgoing.dawStarted.bytes }) { answersPings = false }
             if output.decisions.contains(where: { $0.source == .host && RotoSysEx.unframe($0.bytes).map { $0.group == 0x0A && $0.command == 0x03 } == true }) {
                 answersPings = true
             }
-            if arrowsGaveMixMode != nil { step.hostHasMixMode = true }
-            arrowsGaveMixMode = nil
+            if mixModeGivenAt != nil { step.hostHasMixMode = true }
+            mixModeGivenAt = nil
         }
         carryOut(output, hub: &hub, now: now, into: &step)
         return step
@@ -205,7 +208,8 @@ struct RotoSession {
     /// Gives MIX mode to the host, or takes it back; nothing without a relay.
     mutating func setHostHasMixMode(_ on: Bool, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
-        arrowsGaveMixMode = nil
+        // One that was heard can have quit since, unnoticed, so it has to answer here too.
+        mixModeGivenAt = on && !hostHasMixMode && hostAnswers ? now : nil
         guard let output = relay?.setHostHasMixMode(on) else { return step }
         driver.hostHasMixMode = on
         if on { driver.handToHost() }
@@ -231,10 +235,10 @@ struct RotoSession {
             // Chosen in the app or kept from the last launch, with the device on the other set until now. The host has to
             // answer here too, so that a press always brings TotalMix FX back where there is no host.
             carryOut(output, hub: &hub, now: now, into: &step)
-            arrowsGaveMixMode = now
+            mixModeGivenAt = now
         } else if toHost != hostHasMixMode, !toHost || hostAnswers {
             step.append(setHostHasMixMode(toHost, hub: &hub, now: now))
-            if toHost { arrowsGaveMixMode = now } else { step.hostHasMixMode = false }
+            if toHost { mixModeGivenAt = now } else { step.hostHasMixMode = false }
             step.log.append("The arrow buttons gave MIX mode to " + (toHost ? "the program on the app's MIDI port" : "TotalMix FX"))
         } else {
             // TotalMix FX has it already, or keeps it because there is no host that could take it.
@@ -362,8 +366,8 @@ struct RotoSession {
             for message in messages { toDriver(message, hub: &hub, now: now, into: &step) }
         }
         // The arrow buttons can be pressed by accident, so they leave no mixer without anyone behind it. Nor does a host that quits.
-        let arrowsUnanswered = arrowsGaveMixMode.map { now - $0 >= Self.hostTimeout } ?? false
-        if pingHost(now: now, into: &step) || arrowsUnanswered {
+        let neverTookIt = mixModeGivenAt.map { now - $0 >= Self.hostTimeout } ?? false
+        if pingHost(now: now, into: &step) || neverTookIt {
             hostAnswers = false
             answersPings = false
             relay?.forgetHost()

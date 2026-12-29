@@ -61,7 +61,7 @@ the only DAW it has been run with. The app's engine then routes by the device's 
 `RotoRelay`):
 
 - **MIX mode** is the app's own page, on TotalMix FX. With `--mix-to-daw` it goes to the DAW
-  instead (section 2's one owner, for use without TotalMix FX), and only the user changes that.
+  instead (section 2's one owner, for use without TotalMix FX), and at the time only the user changed that.
 - **PLUGIN mode and the transport switches** go to the port. A virtual port can't tell whether
   anyone listens, so if nothing has been heard on it, the app also answers as it does without the
   port (no plugins). If a program that has been heard doesn't answer within 1 second (a
@@ -90,14 +90,14 @@ holds two choices. The options above still work, whatever Settings says.
   Instruments' extension uses the same press for the DAW's return and master tracks, which can't be reached
   while the setting is on. The DAW is told of its audio tracks each time, also when the setting is turned on.
 - **A press that gives MIX mode to the DAW is undone** if no DAW has been heard or the one heard doesn't
-  answer within 1 second. The choice is kept for the next launch only once the DAW has answered. If the DAW
+  answer within 1 second. A choice in Settings is undone only in the second case. The choice is kept for the next launch only once the DAW has answered. If the DAW
   isn't running at the next launch, MIX mode stays with it until the user presses the arrows or changes the
   setting. One press is then enough, on either track set.
 - **A DAW that quits while it has MIX mode loses it** to TotalMix FX after 6 to 8 seconds, and the setting follows. The app
   sends it PING DAW every 2 seconds and gives up after three in a row with nothing heard. A DAW that has never
   answered PING DAW is not judged by it. By a reading of its code, Bitwig Studio's extension answers with DAW PING RESPONSE and
   its meter thresholds, which the app keeps from the device. How long a busy Bitwig Studio can take to answer is not known: one that takes
-  longer loses MIX mode until the arrows are pressed again. Tested only against simulated messages.
+  longer loses MIX mode until the user gives it back in Settings or with the arrows, which may have to be pressed twice. Tested only against simulated messages.
 - **Only the Roto-Control's own messages pass** from the port to the device: its SysEx, and control changes on
   channel 16. Mackie Control messages from another program had reached the port and been passed on (`docs/ROTO-CONTROL.md`, section 5).
 - **Not checked with the devices:** a DAW that is running and doesn't answer in time; MIX mode kept by the DAW over a new
