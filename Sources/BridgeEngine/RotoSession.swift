@@ -49,7 +49,7 @@ struct RotoSessionStep {
     var chosenInstrument: UUID?
     /// The new `InstrumentPages.pageRound`, to be kept.
     var pageRound: Int?
-    /// Whether the program now has MIX mode, where the device's arrow buttons changed that.
+    /// Whether the program now has MIX mode, where the device's arrow buttons, or the program's silence, changed that.
     var hostHasMixMode: Bool?
     /// What changed or was passed on, for the log.
     var log: [String] = []
@@ -75,7 +75,8 @@ extension RotoSessionStep {
 ///
 /// - MIX mode: `RotoDriver`, on TotalMix FX, which also has the handshake; or the program on the app's virtual
 ///   port (a DAW's Roto-Control integration; run with Melbourne Instruments' Bitwig Studio extension). It changes
-///   only when the user changes it (`setHostHasMixMode`), or with the device's arrow buttons (`arrowsChooseMixer`).
+///   only when the user changes it (`setHostHasMixMode`), with the device's arrow buttons (`arrowsChooseMixer`), or when
+///   that program is gone (`pingInterval`).
 /// - PLUGIN mode: that program, or the instruments the app hosts itself (`setPluginModeOwner`).
 /// - The transport switches: that program, in either mode, since nothing else here has a transport.
 ///
@@ -98,6 +99,12 @@ struct RotoSession {
     /// after a press of both arrow buttons, the MIX mode it was given, before it is taken to be gone, in seconds. A starting value: Bitwig Studio has been
     /// observed to answer within 8 ms (docs/ROTO-CONTROL.md, test 15).
     static let hostTimeout: Double = 1
+    /// How often a host that has MIX mode is sent PING DAW, in seconds, and how many in a row it may leave unanswered before it
+    /// is taken to be gone and MIX mode goes back to TotalMix FX: 6 to 8 s after it was last heard. Nothing else shows that a
+    /// host has quit, and the knobs' screens have been observed to go black then (docs/ROTO-CONTROL.md, test 27). By a reading
+    /// of its code, the Bitwig Studio extension answers PING DAW in any state. Starting values: how long a busy Bitwig Studio
+    /// can take to answer is not known.
+    static let pingInterval: Double = 2, pingsMissed = 3
 
     private(set) var driver: RotoDriver
     /// The relay, or `nil` when the app has no virtual port for a host.
@@ -116,8 +123,13 @@ struct RotoSession {
     /// Pressing both arrow buttons changes the set, which the firmware does by itself and shows on its MENU screen
     /// (docs/ROTO-CONTROL.md, test 10). Only a press counts: the set the device starts with changes nothing.
     private(set) var arrowsChooseMixer = false
-    /// When the arrow buttons gave the host MIX mode, until it is heard. Only then is the change reported, to be saved.
-    private var arrowsGaveMixMode: Double?
+    /// When a host that had been heard, or a press of both arrow buttons, was given MIX mode, until the host is heard. Only then is
+    /// a press reported, to be saved.
+    private var mixModeGivenAt: Double?
+    /// When the host was last sent PING DAW, and how many it has been sent since it was last heard.
+    private var pingedAt: Double?, unansweredPings = 0
+    /// Whether the host has answered PING DAW. One that never has is not judged by it.
+    private var answersPings = false
     /// Whether SysEx passed between the device and the host is logged, for hardware tests.
     var logsRelay = false
 
@@ -155,7 +167,7 @@ struct RotoSession {
         pages.leavePluginMode()
         presetNameIsOnDevice = false
         unanswered = []
-        // `arrowsGaveMixMode` stays: whether the host answers has nothing to do with the device's connection.
+        // `mixModeGivenAt` stays: whether the host answers has nothing to do with the device's connection.
     }
 
     /// Starts the handshake for ports just opened: the bytes for the device.
@@ -191,8 +203,14 @@ struct RotoSession {
             if !hostAnswers { step.log.append("A program is sending Roto-Control messages to the app's MIDI port") }
             hostAnswers = true
             unanswered = []
-            if arrowsGaveMixMode != nil { step.hostHasMixMode = true }
-            arrowsGaveMixMode = nil
+            unansweredPings = 0
+            // DAW STARTED: a new program, or a new instance, which has answered nothing yet.
+            if output.decisions.contains(where: { $0.source == .host && $0.bytes == RotoOutgoing.dawStarted.bytes }) { answersPings = false }
+            if output.decisions.contains(where: { $0.source == .host && RotoSysEx.unframe($0.bytes).map { $0.group == 0x0A && $0.command == 0x03 } == true }) {
+                answersPings = true
+            }
+            if mixModeGivenAt != nil { step.hostHasMixMode = true }
+            mixModeGivenAt = nil
         }
         carryOut(output, hub: &hub, now: now, into: &step)
         return step
@@ -201,7 +219,8 @@ struct RotoSession {
     /// Gives MIX mode to the host, or takes it back; nothing without a relay.
     mutating func setHostHasMixMode(_ on: Bool, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
-        arrowsGaveMixMode = nil
+        // One that was heard can have quit since, unnoticed, so it has to answer here too.
+        mixModeGivenAt = on && !hostHasMixMode && hostAnswers ? now : nil
         guard let output = relay?.setHostHasMixMode(on) else { return step }
         driver.hostHasMixMode = on
         if on { driver.handToHost() }
@@ -227,10 +246,10 @@ struct RotoSession {
             // Chosen in the app or kept from the last launch, with the device on the other set until now. The host has to
             // answer here too, so that a press always brings TotalMix FX back where there is no host.
             carryOut(output, hub: &hub, now: now, into: &step)
-            arrowsGaveMixMode = now
+            mixModeGivenAt = now
         } else if toHost != hostHasMixMode, !toHost || hostAnswers {
             step.append(setHostHasMixMode(toHost, hub: &hub, now: now))
-            if toHost { arrowsGaveMixMode = now } else { step.hostHasMixMode = false }
+            if toHost { mixModeGivenAt = now } else { step.hostHasMixMode = false }
             step.log.append("The arrow buttons gave MIX mode to " + (toHost ? "the program on the app's MIDI port" : "TotalMix FX"))
         } else {
             // TotalMix FX has it already, or keeps it because there is no host that could take it.
@@ -368,9 +387,11 @@ struct RotoSession {
             step.log.append("No answer on the app's MIDI port; the app answers the Roto-Control itself")
             for message in messages { toDriver(message, hub: &hub, now: now, into: &step) }
         }
-        // The arrow buttons can be pressed by accident, so they leave no mixer without anyone behind it.
-        if let since = arrowsGaveMixMode, now - since >= Self.hostTimeout {
+        // The arrow buttons can be pressed by accident, so they leave no mixer without anyone behind it. Nor does a host that quits.
+        let neverTookIt = mixModeGivenAt.map { now - $0 >= Self.hostTimeout } ?? false
+        if pingHost(now: now, into: &step) || neverTookIt {
             hostAnswers = false
+            answersPings = false
             relay?.forgetHost()
             let waiting = unanswered.map(\.message)
             unanswered = []
@@ -383,6 +404,26 @@ struct RotoSession {
         }
         return step
     }
+
+    /// Sends PING DAW to a host that has just got MIX mode, and then every `pingInterval`, and returns whether that host is gone. Pings are counted, not
+    /// the time, so that the Mac's sleep doesn't count against the host.
+    private mutating func pingHost(now: Double, into step: inout RotoSessionStep) -> Bool {
+        // One that has just left another message unanswered is still asked, so that MIX mode doesn't stay with it.
+        guard hostHasMixMode, hostAnswers || answersPings else {
+            pingedAt = nil
+            unansweredPings = 0
+            return false
+        }
+        if let last = pingedAt, now - last < Self.pingInterval { return false }
+        if answersPings, unansweredPings >= Self.pingsMissed { return true }
+        pingedAt = now
+        unansweredPings += 1
+        step.toHost += Self.pingDAW
+        return false
+    }
+
+    /// PING DAW (`0A 02`), as the device sends it.
+    private static let pingDAW = RotoSysEx.frame(.general, 0x02)
 
     /// Turns the hub's updates into bytes for the device; none while the host has it.
     mutating func render(_ updates: [SurfaceUpdate], hub: SurfaceHub, now: Double) -> [UInt8] {

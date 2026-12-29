@@ -115,8 +115,8 @@ public struct BridgeSettings: Equatable, Sendable {
     /// on TotalMix FX unless `rotoHostHasMixMode`.
     public var rotoHostPortName: String?
     /// Whether the program on `rotoHostPortName` has MIX mode too: for a user without TotalMix FX,
-    /// or away from the interface (Adam, 2026-12-06). It changes only when the user changes it, never by
-    /// itself. Without that port it has no effect.
+    /// or away from the interface (Adam, 2026-12-06). It changes when the user changes it, and goes back to
+    /// TotalMix FX when that program stops answering (Adam, 2026-12-28; `RotoSession.pingInterval`). Without that port it has no effect.
     public var rotoHostHasMixMode = false
     /// Whether pressing both of the Roto-Control's arrow buttons chooses who has MIX mode (Adam, 2026-12-23):
     /// TotalMix FX with "MIX-TRACKS" on the device's screen, and the program on `rotoHostPortName` with "MIX-RTN".
@@ -329,7 +329,7 @@ public final class BridgeEngine: @unchecked Sendable {
     /// so the app can save it. Set it before `start()`.
     public var onLayoutChange: (@Sendable (PerformanceLayout) -> Void)?
     /// Called with whether the program on the virtual port now has MIX mode, whenever the Roto-Control's arrow
-    /// buttons change that, so the app can save it: for the program, once it has answered. Called with the lock released.
+    /// buttons change that or the program stops answering, so the app can save it: for the program, once it has answered. Called with the lock released.
     public var onRotoHostHasMixModeChange: (@Sendable (Bool) -> Void)?
     /// Called with whether the E16 now uses channel strips whenever the layout changes, on the
     /// device's Shift page or in the app, so the app can save it (`e16FourChannelStrips`). Called

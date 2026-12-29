@@ -496,7 +496,8 @@ final class BridgeModel: ObservableObject {
         engine.setE16Meters(on)
     }
 
-    /// The DAW connection's settings, saved when changed here or, for the mixer, with the Roto-Control's arrow buttons.
+    /// The DAW connection's settings, saved when changed here or, for the mixer, with the Roto-Control's arrow buttons
+    /// or when the DAW quits.
     @Published private(set) var daw = DAWSettings.load()
     /// Whether the DAW connection was turned on from the command line, so that Settings can't turn it off.
     let dawFromCommandLine: Bool = {
