@@ -447,6 +447,7 @@ private struct PluginList<Choices: View>: View {
                 Button(action: remove) {
                     Image(systemName: "minus")
                         .frame(width: 16, height: 16)
+                        .foregroundStyle(Color(nsColor: items.contains { $0.id == selection } ? .controlTextColor : .disabledControlTextColor))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
