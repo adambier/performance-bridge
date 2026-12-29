@@ -160,6 +160,12 @@ setting there takes effect at once. What stage B added is in section 10. The rep
   played is turned off or goes away, the app lets go of the pedal and of all notes, also those held on another keyboard. The
   Roto-Control's ports, the app's own port, and the port of the hardware controller in use are never
   offered.
+- **macOS may ask whether "Performance Bridge" can access a folder,** e.g., Downloads. The app's own code doesn't look there. The request comes from the process
+  that runs the plugins, and macOS names the app that hosts them. It has been observed once, as Pigments loaded beside Analog Lab V.[^folder] That Pigments made it is an
+  inference from the timing, and what it wanted there is not known. It can be allowed or declined, and changed later in System Settings > Privacy & Security > Files & Folders.
+  A plugin that is declined can't use files in that folder (e.g., presets kept there). That it otherwise works the same is an inference: declining was not tried. While the
+  request was open, about 3 s, the plugin's loading appeared to wait. A development build may ask again after each new build, since it isn't signed with a Developer ID and macOS compared the exact build (an
+  inference from the log).
 
 ## 2. How it is put together
 
@@ -538,6 +544,8 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 - why Airteq 1.0.2 did not restore a macro in a second copy given the first one's state;[^survey]
 - why Phase Plant 2.4.6, loaded with no preset, has been observed not to restore a macro that the app had
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
+- why macOS's audio service asks for microphone access for the app at times when an instrument is loaded or its audio starts (seen in macOS's log on 2026-12-28[^folder]). The app
+  uses no audio input. No message on the screen has been reported, and the instruments played;
 - a notarized build, and one on another Mac.
 
 
@@ -889,3 +897,5 @@ saved state.
 [^held-note]: The same program with the code at `d9d3960` and with the finished code, one run each, at volume 0. A note was played through a virtual MIDI port, Apple's AUDelay was
     added, and the loudest sample leaving the instrument was measured.
 [^freeze]: Samples of the app and of the plugin's process, taken during each of the two freezes on 2026-12-28 on macOS 27.2.1, and small test programs with a stand-in Audio Unit in their own process, run the same day. They are kept outside this repository.
+[^folder]: macOS's own log on 2026-12-28, build 874, macOS 27.2: the plugins' process began to host Pigments 7.0.1 at 7:05:40.17 p.m. and asked for the Downloads folder at
+    7:05:40.64, with Performance Bridge named as the responsible app. Access was granted at 7:05:43.44. A search of the app's code finds nothing that reads the folder.
