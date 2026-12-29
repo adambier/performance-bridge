@@ -189,7 +189,7 @@ table (the SysEx doc's Appendix A, not reproduced here), and `grouped` is `00` o
 - **What draws the strips.** After a power cycle, the strips stay blank until the host sends NUM TRACKS, TRACK DETAILS, and TRACK DETAILS END; nothing shows before END, and TRACK DETAILS and END without NUM TRACKS show nothing. FIRST TRACK was not needed for the first page (the inference is that it starts at 0).[^test-3]
 - **Strips outlast the host.** Left in MIX mode between the host quitting and a new handshake, the Roto-Control keeps the strips it was last sent: track 1's name and color, sent in one run, still showed in the next. A power cycle clears them, and so does switching to another mode and back[^test-2].[^test-3] So a host should send all eight strips on every connection, blanking any it does not use.
 - **Track colors.** The color scheme in TRACK DETAILS sets each strip's color, and the SysEx doc's table gives the colors seen.[^test-2]
-- **Meter thresholds.** Ableton uses 87 and 113; Logic 106 and 120.[^ableton][^logic]
+- **Meter thresholds.** Ableton uses 87 and 113; Logic 106 and 120.[^ableton][^logic] Bitwig's code sends 47 and 115, only with its answer to PING DAW.[^bitwig] The app keeps those from the device, so by the code Bitwig Studio's meters show with the app's thresholds.
 - **Meter dimming.** Ableton also sends `0C 0C` with eight bytes, one per track of the page, which the SysEx doc does not list. Ableton sends 1 for an unmuted track and 0 for a muted one, or, while any track is soloed, 1 for soloed tracks and 0 for the rest.[^ableton] The inference is that 0 dims a track's meter. After all of Bitwig Studio's tracks had been muted, a TotalMix FX channel's meter was as bright as usual once TotalMix FX had MIX mode again, with no `0C 0C` from the app.[^test-27] `RotoControl` can send it, marked as undocumented.
 
 ## 4a. PLUGIN mode
@@ -1513,5 +1513,5 @@ it is given here as the step had described it.
   back, and a knob moved its channel. What blanked the screens was not logged. By a reading of its code, the extension sends nothing of its own on
   quitting, so the inference is that it reported the project's tracks as gone.
 
-**Consequences.** The connection works as designed in every case tried. The app leaves MIX mode with a DAW that has quit until the user
-presses the arrows or changes the setting (`docs/PLUGIN-MODE-PLAN.md`, "In the app").
+**Consequences.** The connection works as designed in every case tried. The build tested leaves MIX mode with a DAW that has quit until the
+user presses the arrows or changes the setting. The app has since been changed to take it back by itself (`docs/PLUGIN-MODE-PLAN.md`, "In the app").

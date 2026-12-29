@@ -433,7 +433,7 @@ struct SettingsView: View {
 
 /// The Roto-Control's connection to a DAW, in a box of its own while the Roto-Control is chosen: whether there is one,
 /// and whether the DAW or TotalMix FX has MIX mode. Each takes effect at once; MIX mode also follows the device's arrow
-/// buttons. The transport switches have no setting, since only a DAW has a transport.
+/// buttons, and goes back to TotalMix FX when the DAW quits. The transport switches have no setting, since only a DAW has a transport.
 struct DAWSettingsView: View {
     @ObservedObject var model: BridgeModel
 

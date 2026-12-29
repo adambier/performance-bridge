@@ -70,7 +70,7 @@ final class RotoRelayTests: XCTestCase {
 
     func testHostHandshakeMessagesAreAlwaysSwallowed() {
         for var relay in [RotoRelay(), relayInPluginMode()] {
-            for message in [sx(0x0A, 0x01), sx(0x0A, 0x03, 0x02), sx(0x0A, 0x0D)] {
+            for message in [sx(0x0A, 0x01), sx(0x0A, 0x03, 0x02), sx(0x0A, 0x0D), sx(0x0C, 0x0B, 0x50, 0x70)] {
                 let output = relay.fromHost(message)
                 XCTAssertEqual(output.toDevice, [])
                 // DAW STARTED in PLUGIN mode is answered by the relay (the tests below).

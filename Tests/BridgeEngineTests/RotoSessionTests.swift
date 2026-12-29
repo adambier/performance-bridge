@@ -307,7 +307,7 @@ final class RotoSessionTests: XCTestCase {
         rig.fromDevice(Rig.sx(0x0A, 0x02) + Rig.sx(0x0A, 0x0C))
         rig.wait(1)
         XCTAssertFalse(rig.pageDrawn)
-        XCTAssertEqual(rig.host, Rig.mixMode, "the host is told, though the device says nothing in MIX mode")
+        XCTAssertEqual(rig.host, Rig.mixMode + Self.ping, "the host is told, though the device says nothing in MIX mode, and asked if it is there")
     }
 
     /// A knob held in MIX mode when PLUGIN mode takes over: its release goes to the host, and
@@ -649,6 +649,138 @@ final class RotoSessionTests: XCTestCase {
             XCTAssertFalse(rig.session.hostHasMixMode)
             rig.fromDevice([0xBF, 20, 0x7F])
             XCTAssertEqual(rig.core.messages.count, 1)
+        }
+    }
+
+    private static let ping = Rig.sx(0x0A, 0x02), pong = Rig.sx(0x0A, 0x03, 0x02)
+
+    /// Lets `seconds` pass with a program that answers each PING DAW, as the Bitwig Studio extension does.
+    private func waitAnswering(_ rig: inout Rig, _ seconds: Int) {
+        for _ in 0..<(seconds * 10) {
+            rig.host = []
+            rig.wait(0.1)
+            if rig.contains(rig.host, Self.ping) { rig.fromHost(Self.pong + Rig.sx(0x0C, 0x0B, 0x2F, 0x73)) }
+        }
+    }
+
+    func testAProgramThatQuitsLosesMixMode() {
+        for byArrows in [true, false] {
+            var rig = arrowsRig()
+            if byArrows {
+                rig.fromDevice(Self.mixReturns)
+            } else {
+                rig.take(rig.session.setHostHasMixMode(true, hub: &rig.hub, now: rig.now))
+            }
+            waitAnswering(&rig, 60)
+            XCTAssertTrue(rig.session.hostHasMixMode, "it answers, so it keeps MIX mode")
+            XCTAssertEqual(rig.device, [], "neither its answer nor its meter thresholds reach the device")
+            rig.wait(5)
+            XCTAssertTrue(rig.session.hostHasMixMode, "a few seconds' silence is no sign")
+            rig.wait(3.5)
+            XCTAssertFalse(rig.session.hostHasMixMode)
+            XCTAssertFalse(rig.session.hostAnswers)
+            XCTAssertTrue(rig.pageDrawn)
+            rig.clear()
+            rig.fromDevice([0xBF, 20, 0x7F])
+            XCTAssertEqual(rig.core.messages.count, 1, "the knobs' switches are TotalMix FX's again")
+            rig.wait(10)
+            XCTAssertEqual(rig.host, [], "no more pings")
+        }
+    }
+
+    func testTheEndOfAProgramIsReportedOnce() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        waitAnswering(&rig, 4)
+        var reports: [Bool] = []
+        for _ in 0..<200 {
+            rig.now += 0.1
+            if let hasIt = rig.session.tick(hub: &rig.hub, now: rig.now).hostHasMixMode { reports.append(hasIt) }
+        }
+        XCTAssertEqual(reports, [false])
+    }
+
+    /// Any Roto-Control SysEx message shows that it is there, and one that has never answered PING DAW is not judged by it.
+    func testOnlyAnUnansweredPingCountsAgainstAProgram() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        rig.fromHost(Rig.sx(0x0A, 0x04, 0x00, 0x02))
+        rig.wait(30)
+        XCTAssertTrue(rig.session.hostHasMixMode, "it has never answered one")
+        rig.fromHost(Self.pong)
+        for _ in 0..<10 {
+            rig.wait(3)
+            rig.fromHost(Rig.sx(0x0A, 0x04, 0x00, 0x02))
+        }
+        XCTAssertTrue(rig.session.hostHasMixMode, "it still talks")
+    }
+
+    /// It quit unnoticed while TotalMix FX had MIX mode, and Settings then gives it MIX mode.
+    func testAChoiceInSettingsIsUndoneForAProgramThatHasQuit() {
+        var rig = arrowsRig()
+        rig.wait(60)
+        rig.take(rig.session.setHostHasMixMode(true, hub: &rig.hub, now: rig.now))
+        rig.wait(RotoSession.hostTimeout + 0.1)
+        XCTAssertFalse(rig.session.hostHasMixMode)
+        XCTAssertFalse(rig.session.hostAnswers)
+    }
+
+    func testAProgramThatIsHeardAgainWaitsToBeGivenMixMode() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        waitAnswering(&rig, 4)
+        rig.wait(9)
+        XCTAssertFalse(rig.session.hostHasMixMode)
+        rig.fromHost(Self.pong)
+        XCTAssertFalse(rig.session.hostHasMixMode)
+        rig.fromDevice(Self.mixTracks)
+        XCTAssertFalse(rig.session.hostHasMixMode, "the device still showed the DAW's track set")
+        rig.fromDevice(Self.mixReturns)
+        XCTAssertTrue(rig.session.hostHasMixMode)
+    }
+
+    func testANewProgramIsNotJudgedByTheLastOnesAnswers() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        waitAnswering(&rig, 4)
+        rig.fromHost(Rig.dawStarted)
+        rig.wait(30)
+        XCTAssertTrue(rig.session.hostHasMixMode)
+    }
+
+    /// The Mac slept: the time that passed is not the program's.
+    func testALongGapDoesNotCountAgainstAProgram() {
+        var rig = arrowsRig()
+        rig.fromDevice(Self.mixReturns)
+        waitAnswering(&rig, 4)
+        rig.now += 3600
+        waitAnswering(&rig, 10)
+        XCTAssertTrue(rig.session.hostHasMixMode)
+    }
+
+    func testNoPingsWhileTotalMixFXHasMixMode() {
+        var rig = arrowsRig()
+        rig.wait(10)
+        XCTAssertEqual(rig.host, [])
+        rig = Rig(hostHasMixMode: true)
+        rig.wait(10)
+        XCTAssertEqual(rig.host, [], "nor to a program that was never heard")
+        XCTAssertTrue(rig.session.hostHasMixMode, "the user's choice stands")
+    }
+
+    /// The program quits, and PLUGIN mode or the transport switches are asked for before that is noticed.
+    func testAProgramThatQuitsLosesMixModeInPluginModeToo() {
+        for message in [Rig.pluginMode, Rig.transport] {
+            var rig = arrowsRig()
+            rig.fromDevice(Self.mixReturns)
+            waitAnswering(&rig, 4)
+            rig.fromDevice(message)
+            rig.wait(9)
+            XCTAssertFalse(rig.session.hostHasMixMode)
+            rig.clear()
+            rig.fromDevice(Rig.mixMode)
+            rig.wait(0.2)
+            XCTAssertTrue(rig.pageDrawn)
         }
     }
 
