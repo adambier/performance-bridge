@@ -75,8 +75,8 @@ while it is active (`docs/INSTRUMENT-HOST.md`).
 `--log-relay` prints the SysEx messages that pass. A setup page and the names in section 10,
 item 10, are not in the app.
 
-**In Settings** (2026-12-26; tested only against simulated messages, not with the Roto-Control or
-a DAW). The Connections tab has a DAW box while the Roto-Control is chosen. It publishes the port and
+**In Settings** (2026-12-26; run with Bitwig Studio and a Roto-Control on 2026-12-28, `docs/ROTO-CONTROL.md`,
+test 27). The Connections tab has a DAW box while the Roto-Control is chosen. It publishes the port and
 holds two choices. The options above still work, whatever Settings says.
 
 - **Each part of the device has an owner of its own:** MIX mode is TotalMix FX's or the DAW's, by a setting.
@@ -95,10 +95,12 @@ holds two choices. The options above still work, whatever Settings says.
   setting. One press is then enough, on either track set.
 - **Only the Roto-Control's own messages pass** from the port to the device: its SysEx, and control changes on
   channel 16. Mackie Control messages from another program had reached the port and been passed on (`docs/ROTO-CONTROL.md`, section 5).
-- **To check with the devices:** all of the above with Bitwig Studio; what the Roto-Control sends when both arrows are
-  pressed in PLUGIN mode, in the single-track view, and while the transport switches show; whether strips of TotalMix FX
-  stay on the screen when a DAW with fewer than eight tracks gets MIX mode; and whether the meters of tracks that are
-  muted in the DAW stay dim once TotalMix FX has MIX mode again (the extension sends `0C 0C`, and the app doesn't).
+- **Not checked with the devices:** a DAW that is running and doesn't answer in time; MIX mode kept by the DAW over a new
+  launch of the app; and what the Roto-Control sends when both arrows are pressed in PLUGIN mode.
+- **A possible change:** when Bitwig Studio quit with MIX mode, the screens went black until the arrows were pressed. The app
+  could notice that by itself. By a reading of its code, the extension answers PING DAW with DAW PING RESPONSE and the meter
+  thresholds and does nothing else, so the app could ask now and then while the DAW has MIX mode and take it back after several
+  missed answers. How long a busy Bitwig Studio can take to answer is not known.
 
 ## 1. The aim
 
