@@ -188,6 +188,13 @@ final class HostedKnobs: @unchecked Sendable {
         return AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &value) == noErr ? value : nil
     }
 
+    /// Asks for an answer after all questions before, and returns what waits for it until a certain time and says whether it came.
+    func ask() -> (DispatchTime) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        return { done.wait(timeout: $0) == .success }
+    }
+
     /// Stops reading and setting. A question that the instrument is being asked now may go on: nothing waits for it, since the
     /// instrument may be stuck, and the instrument stays until it is over.
     func close() {

@@ -645,6 +645,13 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(processes.owned[1], [20])
     }
 
+    func testANoticeThatAProcessEndedCountsWhereItMayBeThePlugins() {
+        XCTAssertFalse(InstrumentProcesses.mayHaveEnded([20, 30], running: [20, 30, 40], isVersion3: false), "all still run")
+        XCTAssertTrue(InstrumentProcesses.mayHaveEnded([20, 30], running: [30, 40], isVersion3: false))
+        XCTAssertTrue(InstrumentProcesses.mayHaveEnded([], running: [30], isVersion3: false), "its process wasn’t found")
+        XCTAssertTrue(InstrumentProcesses.mayHaveEnded([20], running: [20], isVersion3: true), "those are another plugin’s")
+    }
+
     func testOnlyAPluginsOwnProcessMayBeEnded() {
         var processes = InstrumentProcesses()
         processes.began(1, running: [])

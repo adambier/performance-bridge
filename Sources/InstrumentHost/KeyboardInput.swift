@@ -11,9 +11,11 @@ final class KeyboardInput: @unchecked Sendable {
         var byKind: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0)
     }
 
-    /// What CoreMIDI's thread uses. The lock is free except while the input closes.
+    /// What CoreMIDI's thread uses. The lock is held while the plugin is given a message, which a stuck one may never take, so the
+    /// main thread never waits for it for long.
     private final class Gate: @unchecked Sendable {
         let lock = NSLock()
+        private let queue = DispatchQueue(label: "Performance Bridge note offs", qos: .userInteractive)
         var send: ((UnsafePointer<UInt8>, Int) -> Void)?
         var notes = SentNotes()
         /// When a note last came in. Under a lock of its own, which isn't held while the plugin is given a message: the main
@@ -25,10 +27,14 @@ final class KeyboardInput: @unchecked Sendable {
             set { timeLock.lock(); time = newValue; timeLock.unlock() }
         }
 
-        /// Ends every note that was sent. Call it with the lock held.
+        /// Ends every note that was sent, on a queue of its own.
         func stopNotes() {
-            guard let send else { return }
-            notes.silence { bytes in withUnsafeBytes(of: bytes) { send($0.baseAddress!.assumingMemoryBound(to: UInt8.self), 3) } }
+            queue.async { [self] in
+                lock.lock()
+                defer { lock.unlock() }
+                guard let send else { return }
+                notes.silence { bytes in withUnsafeBytes(of: bytes) { send($0.baseAddress!.assumingMemoryBound(to: UInt8.self), 3) } }
+            }
         }
     }
 
@@ -124,17 +130,11 @@ final class KeyboardInput: @unchecked Sendable {
     /// offs won't come. That ends notes held on another keyboard too.
     private func releaseNotes(of source: MIDIEndpointRef) {
         guard let memory = counts[source]?.counts, memory.pointee.byKind.1 > 0 else { return }
-        gate.lock.lock()
-        defer { gate.lock.unlock() }
         gate.stopNotes()
     }
 
     /// Ends every note the instrument was sent, from whichever keyboard, and the pedals.
-    func stopNotes() {
-        gate.lock.lock()
-        defer { gate.lock.unlock() }
-        gate.stopNotes()
-    }
+    func stopNotes() { gate.stopNotes() }
 
     /// Seconds of the system's uptime at which a note last came in, or `nil`.
     var lastNote: Double? {
@@ -153,14 +153,30 @@ final class KeyboardInput: @unchecked Sendable {
         }
     }
 
-    /// Stops listening. No message reaches the instrument once this has returned.
-    func close() {
-        gate.lock.lock()
+    /// Stops listening. No message reaches the instrument once this has returned `true`. It returns `false` where the instrument hasn't
+    /// taken a message within `seconds`: it must then be left as it is.
+    func close(within seconds: Double = 0.5) -> Bool {
+        let gate = gate, port = port, client = client
+        (self.port, self.client) = (0, 0)
+        let dispose: @Sendable () -> Void = {
+            if port != 0 { MIDIPortDispose(port) }
+            if client != 0 { MIDIClientDispose(client) }
+            // The counts' memory stays, since a delivery may still be on its way out; a few bytes a source.
+        }
+        guard gate.lock.lock(before: Date(timeIntervalSinceNow: seconds)) else {
+            // Away from the main thread, since this may wait for the message too.
+            DispatchQueue(label: "Performance Bridge keyboards left behind").async {
+                gate.lock.lock()
+                gate.send = nil
+                gate.lock.unlock()
+                dispose()
+            }
+            return false
+        }
         gate.send = nil
         gate.lock.unlock()
-        if port != 0 { MIDIPortDispose(port); port = 0 }
-        if client != 0 { MIDIClientDispose(client); client = 0 }
-        // The counts' memory stays, since a delivery may still be on its way out; a few bytes a source.
+        dispose()
+        return true
     }
 }
 

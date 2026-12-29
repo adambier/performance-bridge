@@ -295,6 +295,57 @@ final class HostedPluginTests: XCTestCase {
         XCTAssertFalse(wasOnMain.isRaised, "nothing is asked for on the main thread")
     }
 
+    /// The instrument still gives its state, and must then be let go as one that is stuck.
+    func testAnInstrumentWithStuckKnobsIsSavedAndNotTrusted() async throws {
+        for isTold in [false, true] {
+            let isLetGo = DispatchSemaphore(value: 0), isHeld = Flag()
+            defer { StandIn.whileRead = nil }
+            StandIn.made = []
+            let player = InstrumentPlayer()
+            player.asksForSeparateProcess = false
+            if isTold { player.answerSeconds = 0.3 }
+            var state: Data?
+            player.onState = { state = $0 }
+            player.load(silentSetup)
+            try await wait { player.status.phase == .loaded }
+            StandIn.whileRead = {
+                isHeld.raise()
+                isLetGo.wait()
+            }
+            try await wait { isHeld.isRaised && (!isTold || player.status.phase == .notResponding) }
+            XCTAssertEqual(player.status.phase, isTold ? .notResponding : .loaded)
+            try XCTUnwrap(StandIn.made.first).fullState = ["amount": 5.0]
+            player.settle()
+            XCTAssertEqual(try amount(state), 5)
+            XCTAssertEqual(player.status.phase, .notResponding)
+            player.unload()
+            StandIn.whileRead = nil
+            isLetGo.signal()
+        }
+    }
+
+    func testManyPluginsGetMoreTimeToClose() {
+        XCTAssertEqual([0, 1, 6, 9, 72].map(InstrumentPlayer.closingSeconds(for:)), [3, 3, 3, 4.5, 10])
+    }
+
+    func testAPluginThatHoldsUpANoteDoesNotHoldUpTheApp() async throws {
+        let isLetGo = DispatchSemaphore(value: 0), isHeld = Flag()
+        let keyboards = KeyboardInput(plays: { _ in false }, send: { _, _ in
+            isHeld.raise()
+            isLetGo.wait()
+        }, log: { _ in })
+        let before = Date()
+        keyboards.stopNotes()
+        XCTAssertLessThan(Date().timeIntervalSince(before), 0.2)
+        try await wait { isHeld.isRaised }
+        XCTAssertFalse(keyboards.close(within: 0.1), "the message is still on its way")
+        XCTAssertLessThan(Date().timeIntervalSince(before), 1)
+        for _ in 0..<10 { isLetGo.signal() }
+        let others = KeyboardInput(plays: { _ in false }, send: { _, _ in }, log: { _ in })
+        others.stopNotes()
+        XCTAssertTrue(others.close())
+    }
+
     /// As when an effect that is taken out of the audio doesn't answer.
     func testLoadingAllAgainLosesNoUnsavedChange() async throws {
         var setup = silentSetup

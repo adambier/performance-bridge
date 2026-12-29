@@ -174,7 +174,7 @@ final class ProcessWatch {
     private var sources: [DispatchSourceProcess] = []
     private var observer: NSObjectProtocol?
 
-    init(_ processes: Set<pid_t>, onEnd: @escaping @MainActor (_ cause: String) -> Void) {
+    init(_ processes: Set<pid_t>, isVersion3: Bool, onEnd: @escaping @MainActor (_ cause: String) -> Void) {
         sources = processes.map { pid in
             let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
             source.setEventHandler { MainActor.assumeIsolated { onEnd("process \(pid) ended") } }
@@ -184,8 +184,8 @@ final class ProcessWatch {
         // macOS's own notice, which has been observed to come about 10 s after the process ended.
         observer = NotificationCenter.default.addObserver(
             forName: NSNotification.Name(kAudioComponentInstanceInvalidationNotification as String), object: nil, queue: .main) { _ in
-            // It is another plugin's where all that may be this one's still run, so this one isn't asked for its whole state.
-            guard processes.isEmpty || !processes.isSubset(of: PluginProcess.running()) else { return }
+            // Where it is another plugin's for certain, this one isn't asked for its whole state.
+            guard InstrumentProcesses.mayHaveEnded(processes, running: PluginProcess.running(), isVersion3: isVersion3) else { return }
             MainActor.assumeIsolated { onEnd("macOS says that an Audio Unit’s process ended") }
         }
     }

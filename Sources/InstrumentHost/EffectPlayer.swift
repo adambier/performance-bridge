@@ -90,7 +90,7 @@ final class EffectPlayer {
 
     private func restore(_ plugin: LoadedPlugin) {
         loaded = plugin
-        watch = ProcessWatch(plugin.processes) { [weak self] in self?.checkEnded($0) }
+        watch = ProcessWatch(plugin.processes, isVersion3: isVersion3) { [weak self] in self?.checkEnded($0) }
         log("its process: " + (plugin.processes.isEmpty ? "not found" : plugin.processes.sorted().map(String.init).joined(separator: ", ")))
         let source = PluginState(unit: plugin.unit, isVersion3: isVersion3), state = savedState, isOn = isOn
         let changes = changes
@@ -237,7 +237,7 @@ final class EffectPlayer {
         let wait = PluginState(unit: loaded.unit, isVersion3: isVersion3).ask(on: queue)
         return { [self] limit in
             guard let answer = wait(limit) else {
-                log("NOT RESPONDING: no state within \(Int(InstrumentPlayer.closingSeconds)) s while closing")
+                log("NOT RESPONDING: no state in time while closing")
                 return change(to: .notResponding)
             }
             take(answer)

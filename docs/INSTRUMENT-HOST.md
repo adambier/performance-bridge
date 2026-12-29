@@ -198,7 +198,8 @@ is in, as if the device had said it again.
 - **A process of its own.** macOS loads an Audio Unit in a separate process when asked
   (`loadOutOfProcess`), and `AUAudioUnit.isLoadedInProcess` says whether it did.[^prototype] When that
   process ends, the host goes on running and the instrument gives no state. macOS's own notice has been
-  observed to come about 10 s late, so the app watches the process itself.[^prototype]
+  observed to come about 10 s late, so the app watches the process itself.[^prototype] The app doesn't rely on the notice to say which plugin it is about. It asks each plugin that it could be about: every
+  version 3 plugin, whose own process it doesn't look for, and each version 2 one unless all processes that may be its own still run.
 - **Finding the macros.** Parameters named "Macro 1", "Macro1", or, as Surge XT has been observed to name
   them, "M1: …", and so on, up to sixteen.[^numbers] Ctrl-E gives a host 16 macros, named "01 empty" to
   "16 empty" as it opens, and has been observed to name them for the preset once one is loaded.[^numbers]
@@ -370,13 +371,15 @@ samples don't name the holders). The app's other threads, four in the second sam
 - Every listener is now added and removed on a queue of its own (`PluginListener`). Once the state is restored, the app adds them, asks for the blocks for
   notes and parameters, and asks for the preset's name, all away from the main thread. The instrument counts as loaded only after that. If it takes
   more than 10 s, the app says that the instrument isn't responding.
-- The app says the same when a question about the parameters on the knobs has had no answer for 10 s. Letting the instrument go doesn't wait for
-  that answer.
+- The app says the same when a question about the parameters on the knobs has had no answer for 10 s. Before it lets an instrument go, it waits for that answer
+  and the state for up to 3 s (up to 10 s where many plugins are asked at once). One that doesn't answer in time is treated as stuck, and what state it did give is saved.
+- A note that the plugin doesn't take holds up only the MIDI thread. Ending notes has a queue of its own, and closing the MIDI input waits 0.5 s at most.
 - An instrument or effect that doesn't answer is now left as it is on the app's side also where its process was ended, since a call to it could still wait.
 - Tests hold up a stand-in plugin as listeners are added and as a knob is read. The app then says that the instrument isn't responding, the main thread
   goes on, and the instrument can be let go.
 - Still on the main thread, and not seen to wait so far: reading a plugin's list of parameters as it loads, setting its audio format, opening its window, sending it a
   value for a knob (version 2), and starting and stopping the audio engine. The app sets the format and starts or stops the engine only once the plugin has answered.
+  A plugin that answers and then gets stuck before that call, within milliseconds or while another effect is still being asked, could still hold up the app.
 - In the stand-in, a report of new parameters waits while `AudioUnitGetParameter` or a question for a parameter's name is reading the
   parameters.[^freeze] The app asks those on the knobs' own queue. Whether the two can stop each other for good, in a plugin in a process of its
   own, is not known.
@@ -831,6 +834,8 @@ saved state.
 - an input that plays two instruments, and one that plays only one;
 - choosing an instrument with SEL, and LEARN right after it;
 - an effect chain: adding, reordering, turning off, and an effect whose process ends;
+- a version 3 instrument (e.g., Model D) loaded after a version 2 one, whose process then ends: the app must say that it stopped;
+- a chord held while the audio interface is unplugged and let go before it is plugged in again: no note may stay;
 - the tempo and the transport in an arpeggiator and in a delay, by hand and from a clock;
 - quitting and reopening with several instruments and effects;
 - the Settings tab and the menus, for the UI review.

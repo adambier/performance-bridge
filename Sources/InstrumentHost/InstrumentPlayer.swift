@@ -132,7 +132,10 @@ public final class InstrumentPlayer {
     /// The same, which a test can shorten.
     var answerSeconds = InstrumentPlayer.answerSeconds
     /// How long it may take while it is being closed.
-    static let closingSeconds = 3.0
+    nonisolated static let closingSeconds = 3.0
+    /// How long all of `count` plugins asked at once may take then: macOS may run several in one process, which answers them one after
+    /// another.
+    nonisolated static func closingSeconds(for count: Int) -> Double { min(max(closingSeconds, Double(count) * 0.5), 10) }
     /// How long the audio runs on without an effect that is ready while others are still being loaded.
     private static let chainSeconds = 5.0
 
@@ -359,7 +362,10 @@ public final class InstrumentPlayer {
         timer = nil
         if let keyboards {
             keyboards.report.forEach { log("MIDI from " + $0) }
-            keyboards.close()
+            if !keyboards.close(), !abandonsUnit {
+                log("NOT RESPONDING: it hasn’t taken a MIDI message")
+                endStuckProcess()
+            }
         }
         keyboards = nil
         knobs?.close()
@@ -407,7 +413,7 @@ public final class InstrumentPlayer {
     // MARK: The instrument's process
 
     private func watchProcess(_ plugin: LoadedPlugin) {
-        watch = ProcessWatch(plugin.processes) { [weak self] in self?.checkEnded($0) }
+        watch = ProcessWatch(plugin.processes, isVersion3: isVersion3) { [weak self] in self?.checkEnded($0) }
         log("its process: " + (plugin.processes.isEmpty ? "not found, so only macOS’s notice says if it ends" : plugin.processes.sorted().map(String.init).joined(separator: ", ")))
     }
 
@@ -422,6 +428,8 @@ public final class InstrumentPlayer {
     private func ended(_ cause: String) {
         let name = status.name
         log("STOPPED: \(cause)")
+        // The effects are still there, and are let go with it.
+        Self.wait(for: effects.compactMap { $0.askToSettle() })
         unload()
         var next = InstrumentStatus()
         next.name = name
@@ -530,7 +538,6 @@ public final class InstrumentPlayer {
     private func startAudio() {
         guard let unit else { return }
         lastAudioTry = Self.now()
-        let isAgain = audio != nil
         stopAudio()
         // Nothing runs through these any more.
         leaving.forEach { $0.close() }
@@ -547,8 +554,8 @@ public final class InstrumentPlayer {
             }
             self.audio = audio
             status.audioProblem = nil
-            // The end of a note may have been lost while there was no audio.
-            if isAgain { keyboards?.stopNotes() }
+            // The end of a note may have been lost while there was no audio, also where the output was gone for a while.
+            keyboards?.stopNotes()
             log("audio started: \"\(audio.device.name)\", outputs \(setup.firstOutput)-\(setup.firstOutput + 1) of \(audio.device.channels), "
                 + "\(Int(audio.sampleRate)) Hz, buffer \(setup.bufferSize)" + (audio.hasBufferSize ? "" : " (not accepted by the device)")
                 + (inChain.isEmpty ? "" : ", through " + inChain.filter { audio.refused[$0.id] == nil }.map(\.name).joined(separator: ", ")))
@@ -976,24 +983,34 @@ public final class InstrumentPlayer {
     public func settle() { Self.settle([self]) }
 
     /// Hands over the states of instruments and their effects now, e.g., before quitting. All are asked at once and waited for
-    /// together, but not for longer than `closingSeconds`: one that hasn't answered then is ended, and what was last saved stays.
-    public static func settle(_ players: [InstrumentPlayer]) {
-        let waits = players.flatMap { $0.askToSettle() }, limit = DispatchTime.now() + closingSeconds
-        waits.forEach { $0(limit) }
+    /// together, but not for longer than `closingSeconds(for:)`: one that hasn't answered then is ended, and what was last saved stays.
+    public static func settle(_ players: [InstrumentPlayer]) { wait(for: players.flatMap { $0.askToSettle() }) }
+
+    private static func wait(for answers: [(DispatchTime) -> Void]) {
+        let limit = DispatchTime.now() + closingSeconds(for: answers.count)
+        answers.forEach { $0(limit) }
     }
 
     private func askToSettle() -> [(DispatchTime) -> Void] {
         var waits = effects.compactMap { $0.askToSettle() }
-        guard status.phase == .loaded, let unit else { return waits }
-        let source = PluginState(unit: unit, isVersion3: isVersion3), isSeparate = status.isSeparate
+        // One that only its knobs wait for still gives its state.
+        guard status.phase == .loaded || (status.phase == .notResponding && askedAt == nil && !isRestoring), let unit else { return waits }
+        let source = PluginState(unit: unit, isVersion3: isVersion3), isSeparate = status.isSeparate, areKnobsFree = knobs?.ask()
         let wait = isSeparate ? source.ask(on: stateQueue) : { _ in source.answer(isNameOnly: false) }
         waits.append { [self] limit in
             guard let answer = wait(limit) else {
-                log("NOT RESPONDING: no state within \(Int(Self.closingSeconds)) s while closing")
+                log("NOT RESPONDING: no state in time while closing")
                 status.phase = .notResponding
                 return
             }
             take(Reading(cause: "closing", saves: true), answer)
+            // Letting it go stops the audio engine, which could wait for a plugin that is stuck in a question about its parameters.
+            if areKnobsFree?(limit) == false {
+                if status.phase == .loaded { log("NOT RESPONDING: no answer about its parameters while closing") }
+                status.phase = .notResponding
+            } else if status.phase == .notResponding {
+                answersAgain()
+            }
         }
         return waits
     }

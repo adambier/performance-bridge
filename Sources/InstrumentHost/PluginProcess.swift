@@ -52,6 +52,13 @@ struct InstrumentProcesses {
         return own.count == 1 && own.isDisjoint(with: others(than: load)) ? own.first : nil
     }
 
+    /// Whether macOS's notice that some Audio Unit's process has ended can be about a plugin that may run in `processes`. It can't
+    /// while all of them still run. A version 3 plugin runs in its own extension's process, which is not among those looked for
+    /// (Model D's was "ModelDExtensionInstrument"), so for one every notice counts.
+    static func mayHaveEnded(_ processes: Set<Int32>, running: Set<Int32>, isVersion3: Bool) -> Bool {
+        isVersion3 || processes.isEmpty || !processes.isSubset(of: running)
+    }
+
     private func others(than load: Int) -> Set<Int32> {
         owned.reduce(into: []) { if $1.key != load { $0.formUnion($1.value) } }
     }

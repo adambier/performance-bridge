@@ -425,22 +425,29 @@ final class InstrumentController: ObservableObject {
     }
 
     /// Activates an instrument, or loads one again that stopped.
-    func load(_ id: UUID) {
+    func load(_ id: UUID) { load(id, settles: true) }
+
+    private func load(_ id: UUID, settles: Bool) {
         guard rack[id] != nil else { return }
         rack.change(id) { $0.isActive = true }
         listChanged()
-        start(id)
+        start(id, settles: settles)
     }
 
-    private func start(_ id: UUID) {
+    /// Loads an instrument. If it is there and doesn't respond, what it and its effects still answer is saved first, unless `settles`
+    /// is false.
+    private func start(_ id: UUID, settles: Bool = true) {
         held.remove(id)
+        // `loadWithoutSound` settles it first, after which it may count as loaded again.
+        let isAgain = statuses[id].map { $0.phase.isFault || $0.phase == .loaded } ?? false
+        if isAgain, settles { players[id]?.settle() }
         guard let setup = rack[id] else { return }
         let player = player(for: id)
         player.title = rack.names[id]
         player.setAssignments(assignments(of: setup))
         // Before anything loads.
         mark(true)
-        if statuses[id]?.phase.isFault == true { player.reload(setup) } else { player.load(setup) }
+        if isAgain { player.reload(setup) } else { player.load(setup) }
     }
 
     /// Lets an instrument go and keeps it in the list, so that activating it brings it back as it was. It stays that way when the
@@ -465,10 +472,12 @@ final class InstrumentController: ObservableObject {
     /// Loads an instrument as it opens the first time, and sets its saved sound aside.
     func loadWithoutSound(_ id: UUID) {
         let name = rack.names[id] ?? ""
+        // What its effects have changed is kept.
+        players[id]?.settle()
         guard keepSound("The saved sound of \(name) couldn’t be set aside, so \(name) wasn’t loaded without it.", {
             try rack.change(id) { try store.discardState(in: &$0) }
         }) else { return }
-        load(id)
+        load(id, settles: false)
     }
 
     private func player(for id: UUID) -> InstrumentPlayer {
