@@ -1513,5 +1513,5 @@ it is given here as the step had described it.
   back, and a knob moved its channel. What blanked the screens was not logged. By a reading of its code, the extension sends nothing of its own on
   quitting, so the inference is that it reported the project's tracks as gone.
 
-**Consequences.** The connection works as designed in every case tried. The app leaves MIX mode with a DAW that has quit until the user
-presses the arrows or changes the setting (`docs/PLUGIN-MODE-PLAN.md`, "In the app").
+**Consequences.** The connection works as designed in every case tried. The build tested leaves MIX mode with a DAW that has quit until the
+user presses the arrows or changes the setting. The app has since been changed to take it back by itself (`docs/PLUGIN-MODE-PLAN.md`, "In the app").

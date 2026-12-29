@@ -616,6 +616,11 @@ public struct RotoRelay: Sendable {
             }
             return
         }
+        if group == 0x0C, command == 0x0B {
+            // The extension sends them only with its answer to PING DAW (a reading of its code). They would stay for TotalMix FX's meters.
+            decide(.dropped, "SET MIX VU METER THRESHOLDS: the local owner sets them on connecting")
+            return
+        }
         remember(bytes, group: group, command: command)
         if hostHasDevice {
             decide(.toDevice, modeRule)
