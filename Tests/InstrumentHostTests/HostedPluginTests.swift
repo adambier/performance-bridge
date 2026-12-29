@@ -162,6 +162,16 @@ final class HostedPluginTests: XCTestCase {
         XCTAssertTrue(heard.allSatisfy { $0.tempo == 90 && $0.isMoving }, "\(heard)")
         XCTAssertEqual(try XCTUnwrap(heard.first).beat, 8, accuracy: 0.0001)
         XCTAssertEqual(try XCTUnwrap(heard.last).beat, 8 + 2 * 512.0 / 48000 * 1.5, accuracy: 0.0001)
+        // The clock's tempo alone, and then nothing of it, without a new start.
+        tempo.setByHand(70)
+        for (use, bpm) in [(ClockUse.tempo, 90.0), (.none, 70)] {
+            feed.setUse(use)
+            feed.begin(at: 101, sample: 1536, frames: 512)
+            XCTAssertEqual(try engine.renderOffline(512, to: buffer), .success)
+            let heard = Heard.shared.take()
+            XCTAssertEqual(heard.count, 3)
+            XCTAssertTrue(heard.allSatisfy { $0.tempo == bpm && !$0.isMoving && $0.beat == 0 }, "\(heard)")
+        }
         engine.stop()
     }
 

@@ -86,7 +86,7 @@ final class InstrumentAudio {
 
     /// Starts playing. `onConfigurationChange` is called when macOS has stopped the audio because the
     /// device's settings changed. `volume` is 0 for a silent check. The plugins are told the tempo in `tempo`, if any.
-    init(instrument: AVAudioUnit, effects offered: [(id: UUID, unit: AVAudioUnit)] = [], tempo: SharedTempo? = nil, uid: String?, missingName: String?, firstOutput: Int, bufferSize: Int, volume: Float,
+    init(instrument: AVAudioUnit, effects offered: [(id: UUID, unit: AVAudioUnit)] = [], tempo: SharedTempo? = nil, clockUse: ClockUse = .tempoAndTransport, uid: String?, missingName: String?, firstOutput: Int, bufferSize: Int, volume: Float,
          onConfigurationChange: @escaping @MainActor () -> Void) throws {
         guard let found = AudioHardware.output(uid: uid) else {
             throw InstrumentAudioError(text: uid == nil ? "This Mac has no output device." : "“\(missingName ?? "The output device")” isn’t connected.")
@@ -119,7 +119,7 @@ final class InstrumentAudio {
             var address = AudioHardware.address(kAudioDevicePropertyBufferFrameSize)
             var frames = UInt32(min(max(bufferSize, device.bufferRange.lowerBound), device.bufferRange.upperBound))
             hasBufferSize = AudioObjectSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &frames) == noErr
-            let feed = tempo.map { TempoFeed(source: $0, rate: rate) }
+            let feed = tempo.map { TempoFeed(source: $0, rate: rate, use: clockUse) }
             refused = Self.connect(instrument, through: offered, in: engine, format: format, feed: feed)
             effects = offered.filter { refused[$0.id] == nil }.map(\.unit)
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
@@ -194,6 +194,9 @@ final class InstrumentAudio {
             throw InstrumentAudioError(text: "It didn’t take the audio format (stereo, \(Int(format.sampleRate)) Hz; error \((error as NSError).code)).")
         }
     }
+
+    /// Changes what the plugins take from the MIDI clock, without a gap in the sound.
+    func setClockUse(_ use: ClockUse) { counts.pointee.tempo?.setUse(use) }
 
     /// Why the audio must be started again, or `nil` while it plays where it should (`AudioCheck`).
     var reasonToRestart: String? {

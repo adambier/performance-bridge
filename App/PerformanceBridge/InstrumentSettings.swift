@@ -160,6 +160,17 @@ struct InstrumentsView: View {
                 }
                 .fixedSize()
             }
+            row("MIDI clock") {
+                Picker("MIDI clock", selection: Binding(get: { item.setup.clockUse }, set: { use in instruments.change(item.id) { $0.clockUse = use } })) {
+                    Text("Tempo and Start/Stop").tag(ClockUse.tempoAndTransport)
+                    Text("Tempo Only").tag(ClockUse.tempo)
+                    Text("Off").tag(ClockUse.none)
+                }
+                .fixedSize()
+                // It does nothing while the tempo of all instruments is set by hand.
+                .disabled(instruments.rack.tempo.clockSource == nil)
+                .help("What \(item.name) and its effects take from the MIDI clock chosen under All Instruments")
+            }
             row("Audio") {
                 Button("Restart Audio") { instruments.restartAudio(item.id) }
                     .disabled(item.status.phase != .loaded)

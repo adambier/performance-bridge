@@ -21,16 +21,26 @@ import CoreMIDI
 final class SharedTempo: @unchecked Sendable {
     private let lock: UnsafeMutablePointer<os_unfair_lock>
     private let line: UnsafeMutablePointer<TempoLine>
+    /// The tempo set by hand, for an instrument that doesn't follow the clock.
+    private let byHand: UnsafeMutablePointer<Double>
 
     init() {
-        (lock, line) = (.allocate(capacity: 1), .allocate(capacity: 1))
+        (lock, line, byHand) = (.allocate(capacity: 1), .allocate(capacity: 1), .allocate(capacity: 1))
         lock.initialize(to: os_unfair_lock())
         line.initialize(to: TempoLine())
+        byHand.initialize(to: TempoLine().tempo)
     }
 
     deinit {
         lock.deallocate()
         line.deallocate()
+        byHand.deallocate()
+    }
+
+    func setByHand(_ tempo: Double) {
+        os_unfair_lock_lock(lock)
+        byHand.pointee = tempo
+        os_unfair_lock_unlock(lock)
     }
 
     func set(_ new: TempoLine) {
@@ -39,10 +49,10 @@ final class SharedTempo: @unchecked Sendable {
         os_unfair_lock_unlock(lock)
     }
 
-    /// Puts the line in `copy`, unless it is being written just now.
-    func read(into copy: inout TempoLine) {
+    /// Puts the line in `copy`, as an instrument that uses it so is told it, unless it is being written just now.
+    func read(into copy: inout TempoLine, as use: ClockUse) {
         guard os_unfair_lock_trylock(lock) else { return }
-        copy = line.pointee
+        copy = line.pointee.used(as: use, byHand: byHand.pointee)
         os_unfair_lock_unlock(lock)
     }
 }
@@ -61,20 +71,27 @@ struct TempoFeed: @unchecked Sendable {
     }
 
     private let state: UnsafeMutablePointer<State>
+    /// What the plugins take from the clock: one byte, written on the main thread, which the audio thread may see a buffer late.
+    private let use: UnsafeMutablePointer<ClockUse>
     private let source: Unmanaged<SharedTempo>
     private static let beatsPerBar = 4.0
 
-    init(source: SharedTempo, rate: Double) {
+    init(source: SharedTempo, rate: Double, use: ClockUse = .tempoAndTransport) {
         state = .allocate(capacity: 1)
         state.initialize(to: State(rate: rate))
+        self.use = .allocate(capacity: 1)
+        self.use.initialize(to: use)
         // Never released, like the memory: the audio thread may still be on its way out.
         self.source = .passRetained(source)
     }
 
+    /// Changes what the plugins take from the clock, while they play.
+    func setUse(_ new: ClockUse) { use.pointee = new }
+
     /// Takes the buffer about to be rendered: when it will be heard, in seconds of the system's uptime, its first sample, and
     /// how many there are.
     func begin(at time: Double, sample: Double, frames: UInt32) {
-        source._withUnsafeGuaranteedRef { $0.read(into: &state.pointee.line) }
+        source._withUnsafeGuaranteedRef { $0.read(into: &state.pointee.line, as: use.pointee) }
         state.pointee.position.advance(along: state.pointee.line, to: time, sinceLast: state.pointee.sinceLast)
         state.pointee.sample = sample
         state.pointee.sinceLast = Double(frames) / state.pointee.rate
@@ -129,6 +146,7 @@ public final class TempoKeeper {
     public func set(_ new: TempoSettings) {
         let old = settings
         settings = new
+        shared.setByHand(new.beatsPerMinute)
         guard let source = new.clockSource else {
             stop()
             state = .off

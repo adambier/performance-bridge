@@ -464,6 +464,8 @@ public final class InstrumentPlayer {
         self.setup.firstOutput = setup.firstOutput
         self.setup.bufferSize = setup.bufferSize
         self.setup.excludedKeyboards = setup.excludedKeyboards
+        self.setup.clockUse = setup.clockUse
+        if old.clockUse != setup.clockUse { audio?.setClockUse(setup.clockUse) }
         self.setup.effects = setup.effects
         guard status.phase == .loading || isLoaded else { return }
         takeEffects()
@@ -550,7 +552,7 @@ public final class InstrumentPlayer {
         // Also where the audio can't start, since it is then tried again every 2 s anyway.
         chain = inChain.map(\.id)
         do {
-            let audio = try InstrumentAudio(instrument: unit, effects: inChain.compactMap { effect in effect.unit.map { (effect.id, $0) } }, tempo: tempo?.shared,
+            let audio = try InstrumentAudio(instrument: unit, effects: inChain.compactMap { effect in effect.unit.map { (effect.id, $0) } }, tempo: tempo?.shared, clockUse: setup.clockUse,
                                             uid: setup.outputUID, missingName: setup.outputName,
                                             firstOutput: setup.firstOutput, bufferSize: setup.bufferSize, volume: volume) { [weak self] in
                 // The engine has stopped itself. A little later, so that several changes count as one.

@@ -156,4 +156,26 @@ final class TempoTests: XCTestCase {
         notes.silence { sent.append([$0.0, $0.1, $0.2]) }
         XCTAssertEqual(sent.map { $0[0] }, [0xB0, 0xB0, 0xB0, 0xB0], "no note a second time")
     }
+
+    func testAnInstrumentTakesOnlyWhatItUsesOfTheClock() {
+        let line = TempoLine(tempo: 90, beat: 8, time: 100, beatsPerSecond: 1.5001, isMoving: true)
+        XCTAssertEqual(line.used(as: .tempoAndTransport, byHand: 120), line)
+        XCTAssertEqual(line.used(as: .tempo, byHand: 120), TempoLine(tempo: 90, beatsPerSecond: 1.5))
+        XCTAssertEqual(line.used(as: .none, byHand: 120), TempoLine(tempo: 120, beatsPerSecond: 2))
+    }
+
+    func testTheUseOfTheClockIsSaved() throws {
+        var setup = InstrumentSetup()
+        XCTAssertEqual(setup.clockUse, .tempoAndTransport)
+        setup.clockUse = .tempo
+        let data = try PropertyListEncoder().encode(setup)
+        XCTAssertEqual(try PropertyListDecoder().decode(InstrumentSetup.self, from: data).clockUse, .tempo)
+        // One that an earlier version saved, and one with a choice that this version doesn't know.
+        var values = try XCTUnwrap(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        for value in [nil, "position"] as [String?] {
+            values["clockUse"] = value
+            let read = try PropertyListDecoder().decode(InstrumentSetup.self, from: try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0))
+            XCTAssertEqual(read.clockUse, .tempoAndTransport)
+        }
+    }
 }

@@ -44,6 +44,27 @@ struct TempoLine: Equatable, Sendable {
     func beat(at now: Double) -> Double { isMoving ? max(0, beat + (now - time) * beatsPerSecond) : beat }
 }
 
+/// What one instrument and its effects take from the MIDI clock that all of them can follow.
+public enum ClockUse: String, Codable, CaseIterable, Sendable {
+    /// Its tempo, and its start, stop, and position.
+    case tempoAndTransport
+    /// Its tempo alone. The position stands still, as with the tempo set by hand.
+    case tempo
+    /// Nothing: the tempo set by hand.
+    case none
+}
+
+extension TempoLine {
+    /// What an instrument is told that takes this much of the line, with the tempo set by hand.
+    func used(as use: ClockUse, byHand: Double) -> TempoLine {
+        switch use {
+        case .tempoAndTransport: return self
+        case .tempo: return TempoLine(tempo: tempo, beatsPerSecond: tempo / 60)
+        case .none: return TempoLine(tempo: byHand, beatsPerSecond: byHand / 60)
+        }
+    }
+}
+
 /// The position a plugin is told at the start of each buffer: it follows the line without ever stepping back or skipping,
 /// except where the position itself has jumped (e.g., at a clock's start).
 struct BeatPosition: Equatable, Sendable {

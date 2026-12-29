@@ -839,6 +839,8 @@ saved state.
 - A plugin is told through `musicalContextBlock` and `transportStateBlock`, for each buffer: the tempo, the position in beats, 4/4, and whether the transport runs. They are set before the engine starts, since Apple's header says that a plugin should read them before it renders. Two stand-in plugins in the test program get them that way.[^stand-in] Whether they
   reach a plugin in a process of its own is not known.
 - With the tempo set by hand the transport stands still. With a clock, the clock's start, stop, and continue move it (Adam, 2026-12-28).
+- Each instrument has a choice of its own in Settings, “MIDI clock”: “Tempo and Start/Stop”, “Tempo Only”, or “Off”, which is the tempo set by hand (Adam, 2026-12-28).
+  Its effects follow it. The choice takes effect without a gap in the sound, and it is dimmed while no clock is chosen under All Instruments. Not yet run with a plugin.
 - The tempo comes from a line through the last 96 ticks (four beats), so that jitter doesn't show in it. After six ticks in a row that are more than 2.5 ms off the line, all to the same side, the line starts again.
 - If no tick comes for 0.5 s, the clock counts as lost. The tempo then stays at the one the clock last gave or, if it gave none, the one set by hand.
 

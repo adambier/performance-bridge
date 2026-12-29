@@ -94,6 +94,8 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
     public var bufferSize = 64
     /// The MIDI sources the user has turned off. Every other one plays, also one connected later.
     public var excludedKeyboards: [KeyboardID] = []
+    /// What it and its effects take from the MIDI clock, where the setup follows one (`TempoSettings.clockSource`).
+    public var clockUse = ClockUse.tempoAndTransport
     /// The plugin's state, as a property list, or `nil` for the state it opens with.
     public var state: Data?
     /// Which of the kept sounds of this instrument the state is, so that two copies of one instrument keep theirs apart
@@ -119,6 +121,8 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
         firstOutput = min(max(try values.decode(Int.self, forKey: .firstOutput), 1), 4096)
         bufferSize = try values.decodeIfPresent(Int.self, forKey: .bufferSize) ?? bufferSize
         excludedKeyboards = try values.decodeIfPresent([KeyboardID].self, forKey: .excludedKeyboards) ?? []
+        // A choice of a later version that this one doesn't know is no reason to lose the setup.
+        clockUse = (try? values.decodeIfPresent(ClockUse.self, forKey: .clockUse)) ?? clockUse
         state = try values.decodeIfPresent(Data.self, forKey: .state)
         soundID = try values.decodeIfPresent(UUID.self, forKey: .soundID) ?? soundID
     }
