@@ -897,5 +897,5 @@ saved state.
 [^held-note]: The same program with the code at `d9d3960` and with the finished code, one run each, at volume 0. A note was played through a virtual MIDI port, Apple's AUDelay was
     added, and the loudest sample leaving the instrument was measured.
 [^freeze]: Samples of the app and of the plugin's process, taken during each of the two freezes on 2026-12-28 on macOS 27.2.1, and small test programs with a stand-in Audio Unit in their own process, run the same day. They are kept outside this repository.
-[^folder]: macOS's own log on 2026-12-28, build 874, macOS 27.2: the plugins' process began to host Pigments 7.0.1 at 7:05:40.17 p.m. and asked for the Downloads folder at
+[^folder]: macOS's own log on 2026-12-28, build 874, macOS 27.2.1: the plugins' process began to host Pigments 7.0.1 at 7:05:40.17 p.m. and asked for the Downloads folder at
     7:05:40.64, with Performance Bridge named as the responsible app. Access was granted at 7:05:43.44. A search of the app's code finds nothing that reads the folder.
