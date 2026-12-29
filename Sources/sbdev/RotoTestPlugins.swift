@@ -94,6 +94,9 @@ struct MacroTest {
     var isAssigning: Bool?
     /// Whether this is `macro native`.
     var isNative = false
+    /// Whether this is `macro buttons`: `macro native` for the buttons under the knobs, which keeps its hash after
+    /// a control was learned.
+    var isForButtons = false
     /// How many controls `macro native` has given.
     var givenCount = 0
     /// Counts the hashes `macro native` has used: a new one each time knobs were learned, since a stored
@@ -158,13 +161,33 @@ struct MacroTest {
         return test
     }
 
+    /// `macro buttons`: the page of `macro native`, with controls of two steps given for a button.
+    static var buttons: MacroTest {
+        var test = native
+        test.isForButtons = true
+        return test
+    }
+
     /// The controls `macro native` gives, one after another: the odd ones with the macro flag.
     static let givenNames = ["Cutoff", "Resonance", "Drive", "Attack", "Release", "Width"]
     /// The parameter index of the first of them, past the macros'.
     static let firstGiven = 111
 
-    /// LEARN PARAM's details for a given control, by its place in `givenNames`.
-    static func given(_ number: Int) -> RotoParameterDetails {
+    /// The names of the controls `macro buttons` gives.
+    static let givenButtonNames = ["Delay On", "Reverb On", "Chorus On", "Phaser On", "Drive On", "Comp On"]
+
+    /// The names this test gives.
+    var givenNames: [String] { isForButtons ? Self.givenButtonNames : Self.givenNames }
+
+    /// LEARN PARAM's details for a control this test gives, by its place in `givenNames`. A button's has two steps; the
+    /// first has no macro flag, and then every other one has.
+    func given(_ number: Int) -> RotoParameterDetails {
+        guard isForButtons else { return Self.givenKnob(number) }
+        return RotoParameterDetails(index: Self.firstGiven + number, hash: .of("sbdev given button \(number)", length: 6),
+                                    name: givenNames[number], position: 0, isMacro: number % 2 == 1, steps: 2)
+    }
+
+    private static func givenKnob(_ number: Int) -> RotoParameterDetails {
         RotoParameterDetails(index: firstGiven + number, hash: .of("sbdev given \(number)", length: 6), name: givenNames[number],
                              position: 8192, isMacro: number % 2 == 0)
     }

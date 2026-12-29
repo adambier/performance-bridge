@@ -81,6 +81,10 @@ let rotoCommandHelp = """
                         is given every 8 s, to find out whether the device says which knob took it.
                         Once it is off, the page is listed under a new hash if a knob was learned, to
                         find out whether all eight knobs come back
+      macro buttons     the same page, for the buttons under the knobs: while LEARN is on, a control of two
+                        steps is given every 5 s until one is taken. The page keeps its hash, to find
+                        out which knobs and buttons are asked for afterward, and what a press sends
+      macro buttons new the same page listed under a new hash, to find out whether the button is kept
       color K SCHEME NAME
                         SET PLUGIN CONTROL DETAILS with a color scheme (0–82): name knob K (1–64)
       macro off         back to the stand-in plugins
@@ -451,7 +455,7 @@ final class RotoSession: @unchecked Sendable {
             learnEnder += 1
             log("   LEARN \(on ? "ON: turn a knob" : "OFF")")
             if on { giveControl(learnEnder); break }
-            guard !test.learned.isEmpty else { break }
+            guard !test.learned.isEmpty, !test.isForButtons else { break }
             for (knob, name) in test.learned { (test.names[0][knob], test.positions[0][knob]) = (name, 8192) }
             test.learned = [:]
             test.nativeRound += 1
@@ -459,15 +463,17 @@ final class RotoSession: @unchecked Sendable {
             log("   a NEW HASH for the page")
             sendMacroPlugin()
         case .controlLearned(let kind, let control) where test.isNative:
-            let name = test.givenCount > 0 ? MacroTest.givenNames[(test.givenCount - 1) % MacroTest.givenNames.count] : "nothing given"
+            let name = test.givenCount > 0 ? test.givenNames[(test.givenCount - 1) % test.givenNames.count] : "nothing given"
+            // One control for each time LEARN is on.
+            if test.isForButtons { learnEnder += 1 }
             if kind == .knob, (0..<8).contains(control) { test.learned[control] = name }
             macro = test
             log("   LEARNED: \(kind) \(control + 1) took \"\(name)\"")
         case .controlMapped(let mapping) where test.isNative && mapping.parameterIndex >= MacroTest.firstGiven:
             let number = mapping.parameterIndex - MacroTest.firstGiven
-            guard MacroTest.givenNames.indices.contains(number) else { break }
-            log("   \(mapping.kind) \(mapping.control + 1) KEPT \"\(MacroTest.givenNames[number])\"")
-            send([.learnParameter(MacroTest.given(number))])
+            guard test.givenNames.indices.contains(number) else { break }
+            log("   \(mapping.kind) \(mapping.control + 1) KEPT \"\(test.givenNames[number])\"")
+            send([.learnParameter(test.given(number))])
         case .learnMode(let on) where test.isAssigning != nil:
             // In the device's own learn mode a turned knob sends nothing, so it is brought out of it again;
             // the "off" that follows is then not a press.
@@ -542,18 +548,19 @@ final class RotoSession: @unchecked Sendable {
         }
     }
 
-    /// Gives the device in learn mode the next control every 8 s, until LEARN is pressed again.
+    /// Gives the device in learn mode the next control every 8 s (5 s for a button), until LEARN is pressed again. Called
+    /// with the lock held.
     private func giveControl(_ press: Int) {
-        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { [weak self] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + (macro?.isForButtons == true ? 5 : 8)) { [weak self] in
             guard let self else { return }
             self.lock.lock()
             defer { self.lock.unlock() }
             guard press == self.learnEnder, var test = self.macro, test.isNative else { return }
-            let number = test.givenCount % MacroTest.givenNames.count
+            let number = test.givenCount % test.givenNames.count, details = test.given(number)
             test.givenCount += 1
             self.macro = test
-            self.log("   GIVING \"\(MacroTest.givenNames[number])\"\(number % 2 == 0 ? ", with the macro flag" : "")")
-            self.send([.learnParameter(MacroTest.given(number))])
+            self.log("   GIVING \"\(details.name)\"\(details.isMacro ? ", with the macro flag" : "")")
+            self.send([.learnParameter(details)])
             self.giveControl(press)
         }
     }
@@ -640,6 +647,7 @@ final class RotoSession: @unchecked Sendable {
                 send([.currentTrackName("Preset \(test.preset ?? 0)")])
                 return "STEP by button, value \(value): preset \(test.preset ?? 0)"
             }
+            if case .switch(let control, let value) = event, test.isForButtons { return "button \(control + 1) sent \(value)" }
             // An inference from Bitwig's integration: knob K is macro K of the current page.
             guard case .knob(let control, let position) = event else { return nil }
             test.positions[test.pageIndex][control] = position
@@ -787,6 +795,18 @@ final class RotoSession: @unchecked Sendable {
                 macro = .native
                 mappings.removeAll()
                 pendingLearn = nil
+                sendMacroPlugin()
+                break
+            }
+            if (2...3).contains(words.count), words[1].lowercased() == "buttons" {
+                if words.count == 3 {
+                    guard words[2].lowercased() == "new", macro?.isForButtons == true else { log("macro buttons new: after `macro buttons`"); break }
+                    macro?.nativeRound += 1
+                } else {
+                    macro = .buttons
+                    mappings.removeAll()
+                    pendingLearn = nil
+                }
                 sendMacroPlugin()
                 break
             }

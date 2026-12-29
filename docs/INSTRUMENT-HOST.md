@@ -598,6 +598,20 @@ with its window open. With the window closed, the first press went to the start 
 the next preset. No way to set this in Serum 2's own window was found. The app must not write another
 program's settings, so a user would have to edit the file. The file was put back as it was after the test.
 
+**What else there is, by reading only (2026-12-28).** Nothing in this part was tried.
+
+- **The app passes program changes on.** A program change or bank select from any MIDI input checked for an instrument reaches it, as
+  the program changes above did. The Roto-Control's own ports are never offered as an input (`KeyboardMessages.isOffered`). If they were, its
+  control changes on channel 16 in MIX and PLUGIN mode would play into the instrument, transport switches included, which are
+  28 to 35 (`docs/ROTO-CONTROL.md`, section 5). Program changes and bank selects alone could be let through, since neither mode sends any.
+- **Arturia's instruments** have a previous and a next preset on control changes 28 and 29 in their controller files.[^arturia-28] In
+  Analog Lab V's they are part of the "Generic" settings, and a user of it has reported presets changing that way.[^arturia-28-forum] In the file the others share, they are in the
+  settings for some of Arturia's own keyboards (e.g., the KeyLab mkII) and not in "None". Whether the setting can be made for a hosted instrument and stays is not known.
+- **Analog Lab V and program change:** in forum posts, bank select chooses a playlist and a song in it, and a program change the preset in the song.[^arturia-pc-forum]
+- **Model D:** its [App Store page](https://apps.apple.com/us/app/minimoog-model-d-synthesizer/id1339418001) names program change among its features. A user reported in 2022 that it failed as a plugin in another
+  host.[^model-d-pc] That may have changed since.
+- **MiniFreak V, Memory V, CZ V, DX7 V, and Ctrl-E:** nothing from the makers was found.
+
 **The Roto-Control's buttons** (`docs/ROTO-CONTROL.md`, test 22). With an instrument of one page, under Bitwig's hash,
 which the app then used, the arrow buttons sent nothing. They did send with a stand-in that said it had three pages and was sent
 back to the middle one after each press. Under a hash of the project's own the right one has since been observed to go to a second
@@ -882,6 +896,11 @@ saved state.
     with one part both are inferences. 1,385 of the tables were of one part and 143 of two.
 [^stage-b-sitting]: 2026-12-28, 6:59 to 8:01 p.m. PST, build 874 (commit `d6dc3f8`), macOS 27.2.1. What was heard and seen is Adam's report. The processes, the times, and the overloads are from macOS's log and the list
     of processes.
+[^arturia-28]: Read on 2026-12-28 on Adam's Mac: `controllers.prefmidi.xml` of Analog Lab V, and `controllers-common.prefmidi.xml` of Analog Lab V, Pigments, Memory V, CZ V, DX7 V,
+    MiniFreak V, B-3 V2, and Mini V4.
+[^arturia-28-forum]: [A thread on Arturia's forum](https://forum.arturia.com/t/bug-report-alv-changes-preset-previous-next-in-my-playlist-when-receiving-midi-cc-28-and-29/5693), 2024.
+[^arturia-pc-forum]: [A thread on Arturia's forum](https://forum.arturia.com/t/midi-pc-implementation-flawed/8521), 2025, mainly on the AstroLab, which it says works as Analog Lab does. Arturia's own support article couldn't be read.
+[^model-d-pc]: [A thread on BeepStreet's forum](https://forum.beepstreet.com/discussion/comment/41770/), November 2022.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
