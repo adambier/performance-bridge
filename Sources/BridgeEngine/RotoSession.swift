@@ -19,8 +19,16 @@ import InstrumentHost
 public enum RotoPluginModeOwner: String, Sendable {
     /// Another program, on the app's virtual port.
     case program
-    /// The instrument the app hosts itself.
+    /// The instruments the app hosts itself.
     case instruments
+}
+
+/// Something the user did with the knobs of one of the app's own instruments.
+struct OfInstrument<Content: Equatable & Sendable>: Equatable, Sendable {
+    /// The instrument.
+    var id: UUID
+    /// What it was.
+    var content: Content
 }
 
 /// What a call to `RotoSession` produces, in the order to send it.
@@ -31,13 +39,15 @@ struct RotoSessionStep {
     var toHost: [UInt8] = []
     /// Messages for TotalMix FX and updates for the other surfaces.
     var core = CoreOutput()
-    /// Knobs of the app's own instrument that the user turned to move what they control, in order.
-    var turns: [KnobTurn] = []
+    /// Knobs of the app's own instruments that the user turned to move what they control, in order.
+    var turns: [OfInstrument<KnobTurn>] = []
     /// Whether the device has entered its own learn mode on the instrument's page, or left it.
     var learning: Bool?
     /// The knob that took the control offered in learn mode.
-    var learnedKnob: LearnedKnob?
-    /// The page's new `MacroPageDriver.pageRound`, to be kept.
+    var learnedKnob: OfInstrument<LearnedKnob>?
+    /// The instrument the user has now chosen on the device.
+    var chosenInstrument: UUID?
+    /// The new `InstrumentPages.pageRound`, to be kept.
     var pageRound: Int?
     /// Whether the program now has MIX mode, where the device's arrow buttons, or the program's silence, changed that.
     var hostHasMixMode: Bool?
@@ -54,6 +64,7 @@ extension RotoSessionStep {
         turns += next.turns
         learning = next.learning ?? learning
         learnedKnob = next.learnedKnob ?? learnedKnob
+        chosenInstrument = next.chosenInstrument ?? chosenInstrument
         pageRound = next.pageRound ?? pageRound
         hostHasMixMode = next.hostHasMixMode ?? hostHasMixMode
         log += next.log
@@ -66,7 +77,7 @@ extension RotoSessionStep {
 ///   port (a DAW's Roto-Control integration; run with Melbourne Instruments' Bitwig Studio extension). It changes
 ///   only when the user changes it (`setHostHasMixMode`), with the device's arrow buttons (`arrowsChooseMixer`), or when
 ///   that program is gone (`pingInterval`).
-/// - PLUGIN mode: that program, or the instrument the app hosts itself (`setPluginModeOwner`).
+/// - PLUGIN mode: that program, or the instruments the app hosts itself (`setPluginModeOwner`).
 /// - The transport switches: that program, in either mode, since nothing else here has a transport.
 ///
 /// Without a relay everything goes to the driver, as before there was one. A session for the app's instrument always
@@ -80,7 +91,7 @@ extension RotoSessionStep {
 /// been heard, the driver answers too, as it does without a relay, and if one that was heard
 /// doesn't answer within `hostTimeout`, the driver answers then. A host heard later takes over.
 ///
-/// The app's instrument (`MacroPageDriver`) is told of each change of mode directly and always answers.
+/// The list of the app's instruments (`InstrumentPages`) is told of each change of mode directly and always answers.
 ///
 /// Pure: no input or output, and the time is passed in.
 struct RotoSession {
@@ -100,8 +111,8 @@ struct RotoSession {
     private(set) var relay: RotoRelay?
     /// Who has PLUGIN mode.
     private(set) var pluginModeOwner = RotoPluginModeOwner.program
-    /// The app's own instrument's page, kept up to date whoever has PLUGIN mode.
-    private(set) var page = MacroPageDriver()
+    /// The app's own instruments' pages, kept up to date whoever has PLUGIN mode.
+    private(set) var pages = InstrumentPages()
     private var instrumentInput = RotoInputDecoder()
     /// Whether the device still has a preset's name from `page` for the MENU window's bottom line. It
     /// keeps the last one it was sent, so another owner's PLUGIN mode would show it too.
@@ -153,7 +164,7 @@ struct RotoSession {
         driver.hostHasMixMode = hostHasMixMode
         relay?.deviceRestarted()
         instrumentInput = RotoInputDecoder()
-        page.leavePluginMode()
+        pages.leavePluginMode()
         presetNameIsOnDevice = false
         unanswered = []
         // `mixModeGivenAt` stays: whether the host answers has nothing to do with the device's connection.
@@ -261,7 +272,7 @@ struct RotoSession {
             relay?.trackSetsAreLocal = arrowsChooseMixer
         }
         if isInPluginMode { blankPresetName(into: &step) }
-        page.leavePluginMode()
+        pages.leavePluginMode()
         instrumentInput = RotoInputDecoder()
         // An answer for PLUGIN mode is no longer the program's to give; one for the transport switches is.
         unanswered.removeAll { $0.message != Self.requestTransportStatus }
@@ -279,38 +290,46 @@ struct RotoSession {
     /// device sends them.
     private static let setPluginMode = RotoSysEx.frame(.plugin, 0x01, [0]), requestTransportStatus = RotoSysEx.frame(.general, 0x0A)
 
-    // MARK: The app's own instrument
+    // MARK: The app's own instruments
 
-    /// Takes an instrument that has loaded, or `nil` when it was closed or its process ended.
-    mutating func setInstrument(name: String?, layout: KnobLayout) -> RotoSessionStep {
-        fromInstrument(name.map { page.setInstrument(name: $0, layout: layout) } ?? page.clearInstrument())
+    /// Takes the active instruments, in order, and which has the knobs (`InstrumentPages.setInstruments`).
+    mutating func setInstruments(_ new: [(id: UUID, name: String)], selected: UUID?) -> RotoSessionStep {
+        fromInstruments(pages.setInstruments(new, selected: selected))
     }
 
-    /// Takes a changed list of what the instrument's knobs control, with their names.
-    mutating func setInstrumentLayout(_ layout: KnobLayout, labels: [String?]) -> RotoSessionStep {
-        fromInstrument(page.setLayout(layout, labels: labels))
+    /// Gives the knobs to another instrument, chosen in the app.
+    mutating func selectInstrument(_ id: UUID) -> RotoSessionStep { fromInstruments(pages.select(id)) }
+
+    /// Takes the layout of an instrument that has loaded, or `nil` when it was closed or its process ended.
+    mutating func setInstrumentLoaded(_ id: UUID, layout: KnobLayout?) -> RotoSessionStep {
+        fromInstruments(layout.map { pages.load(id, layout: $0) } ?? pages.unload(id))
+    }
+
+    /// Takes a changed list of what an instrument's knobs control, with their names.
+    mutating func setInstrumentLayout(_ id: UUID, _ layout: KnobLayout, labels: [String?]) -> RotoSessionStep {
+        fromInstruments(pages.setLayout(id, layout, labels: labels))
     }
 
     /// Offers a control to the knob the device is learning (`MacroPageDriver.offer`).
-    mutating func offerInstrumentControl(_ control: PluginControl, name: String = "", value: Double) -> RotoSessionStep {
-        fromInstrument(page.offer(control, name: name, value: value))
+    mutating func offerInstrumentControl(_ id: UUID, _ control: PluginControl, name: String = "", value: Double) -> RotoSessionStep {
+        fromInstruments(pages.offer(id, control, name: name, value: value))
     }
 
-    /// Takes the page's round kept from the last launch.
-    mutating func setInstrumentPageRound(_ round: Int) { page.setPageRound(round) }
+    /// Takes the round kept from the last launch.
+    mutating func setInstrumentPageRound(_ round: Int) { pages.setPageRound(round) }
 
     /// Takes the loaded preset's name and the knobs' names.
-    mutating func setInstrumentPreset(name: String?, labels: [String?]) -> RotoSessionStep {
-        fromInstrument(page.setPreset(name: name, labels: labels))
+    mutating func setInstrumentPreset(_ id: UUID, name: String?, labels: [String?]) -> RotoSessionStep {
+        fromInstruments(pages.setPreset(id, name: name, labels: labels))
     }
 
     /// Takes the knobs' values and texts (`MacroPageDriver.setValues`).
-    mutating func setInstrumentValues(_ values: [Double], texts: [String], revision: Int = 0, now: Double) -> RotoSessionStep {
-        fromInstrument(page.setValues(values, texts: texts, revision: revision, now: now))
+    mutating func setInstrumentValues(_ id: UUID, _ values: [Double], texts: [String], revision: Int = 0, now: Double) -> RotoSessionStep {
+        fromInstruments(pages.setValues(id, values, texts: texts, revision: revision, now: now))
     }
 
-    /// The page's messages for the device, none unless it has PLUGIN mode.
-    private mutating func fromInstrument(_ messages: [MacroPageMessage]) -> RotoSessionStep {
+    /// The pages' messages for the device, none unless they have PLUGIN mode.
+    private mutating func fromInstruments(_ messages: [MacroPageMessage]) -> RotoSessionStep {
         var step = RotoSessionStep()
         for message in messages { sendFromInstrument(message, into: &step) }
         return step
@@ -334,20 +353,23 @@ struct RotoSession {
 
     /// A message the relay has routed to the app's instrument.
     private mutating func toInstrument(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
-        let round = page.pageRound
-        defer { if page.pageRound != round { step.pageRound = page.pageRound } }
+        let round = pages.pageRound
+        defer { if pages.pageRound != round { step.pageRound = pages.pageRound } }
         for input in instrumentInput.feed(bytes) {
             if case .message(.pluginMode) = input {
                 driver.handToHost()
-                if page.isLearning { step.learning = false }
-                for message in page.enterPluginMode() { sendFromInstrument(message, into: &step) }
+                if pages.isLearning { step.learning = false }
+                for message in pages.enterPluginMode() { sendFromInstrument(message, into: &step) }
                 continue
             }
-            let answer = page.fromDevice(input, now: now)
+            let answer = pages.fromDevice(input, now: now)
             for message in answer.messages { sendFromInstrument(message, into: &step) }
-            if let turn = answer.turn { step.turns.append(turn) }
+            if let id = pages.selectedID {
+                if let turn = answer.turn { step.turns.append(OfInstrument(id: id, content: turn)) }
+                if let learned = answer.learned { step.learnedKnob = OfInstrument(id: id, content: learned) }
+            }
             if let learning = answer.learning { step.learning = learning }
-            if let learned = answer.learned { step.learnedKnob = learned }
+            if let chosen = answer.chosen { step.chosenInstrument = chosen }
             // The rest of PLUGIN mode's messages get the driver's own answers, as with no program on the port.
             if case .message = input { toDriver(bytes, hub: &hub, now: now, into: &step) }
         }
@@ -412,10 +434,10 @@ struct RotoSession {
 
     private mutating func carryOut(_ output: RotoRelayOutput, hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
         // The page is told at once, before the driver draws MIX mode or the program does.
-        defer { if page.isInPluginMode, !isInPluginMode { page.leavePluginMode() } }
+        defer { if pages.isInPluginMode, !isInPluginMode { pages.leavePluginMode() } }
         for decision in output.decisions {
             if logsRelay, decision.bytes.first == 0xF0 { step.log.append(decision.description) }
-            if page.isInPluginMode, !isInPluginMode { page.leavePluginMode() }
+            if pages.isInPluginMode, !isInPluginMode { pages.leavePluginMode() }
             switch decision.route {
             case .forLocalPlugin:
                 toInstrument(decision.bytes, hub: &hub, now: now, into: &step)

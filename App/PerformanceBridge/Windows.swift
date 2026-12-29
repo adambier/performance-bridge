@@ -88,6 +88,7 @@ enum Windows {
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
         frame.origin.x = window.frame.minX
         frame.origin.y = window.frame.maxY - frame.height
+        guard frame != window.frame else { return }
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         window.setFrame(frame, display: true, animate: animate)
     }
@@ -133,7 +134,7 @@ enum SettingsTab: String, Hashable {
     case connections
     /// The order of the channels on the surfaces.
     case channelLayout
-    /// The instrument the app hosts itself; only when that feature is on.
+    /// The instruments the app hosts itself; only when that feature is on.
     case instruments
 
     /// The tab's name, also the window's title while it shows (Apple's HIG, Settings: the title
@@ -186,8 +187,8 @@ struct SettingsWindowView: View {
             }
         }
         .padding(.top, 8)
-        // The Knobs list needs more room than the other tabs.
-        .frame(width: tab == .instruments ? 580 : 480)
+        // The list of instruments is beside the settings of one.
+        .frame(width: tab == .instruments ? 790 : 480)
         .onAppear { show(tab) }
         // The app chose the hardware controller by itself (BridgeModel.chooseControllerIfNeeded):
         // show it, unless the user has already picked another here.

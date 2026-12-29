@@ -317,15 +317,24 @@ final class InstrumentPartsTests: XCTestCase {
     func testTheSetupIsSavedAndReadBack() throws {
         try inTemporaryFolder { store in
             XCTAssertNil(try store.load())
-            var setup = InstrumentSetup()
-            setup.choose(synth)
-            setup.state = Data([1, 2])
-            setup.outputUID = "uid"
-            setup.firstOutput = 3
-            setup.bufferSize = 128
-            setup.setPlays(false, KeyboardID(uniqueID: 5, name: "Keys DAW"))
-            try store.save(setup)
-            XCTAssertEqual(try store.load(), setup)
+            var rack = InstrumentRack()
+            let first = try XCTUnwrap(rack.add(synth, sound: KeptSound(id: UUID(), state: Data([1, 2]))) { _ in 8 })
+            _ = rack.add(synth, sound: nil) { _ in 8 }
+            rack.change(first) {
+                $0.outputUID = "uid"
+                $0.firstOutput = 3
+                $0.isActive = false
+                var effect = EffectSetup(effect: synth)
+                (effect.isOn, effect.state) = (false, Data([3]))
+                $0.effects = [effect]
+                $0.setPlays(false, KeyboardID(uniqueID: 5, name: "Keys DAW"))
+            }
+            rack.bufferSize = 128
+            rack.tempo.beatsPerMinute = 93.5
+            rack.tempo.clockSource = KeyboardID(uniqueID: 6, name: "Drums")
+            rack.select(first)
+            try store.save(rack)
+            XCTAssertEqual(try store.load(), rack)
         }
     }
 
@@ -343,7 +352,7 @@ final class InstrumentPartsTests: XCTestCase {
 
     func testAnUnreadableFileIsKept() throws {
         try inTemporaryFolder { store in
-            try store.save(InstrumentSetup())
+            try store.save(InstrumentRack())
             try Data([9]).write(to: store.file)
             XCTAssertThrowsError(try store.load())
             XCTAssertEqual(try Data(contentsOf: store.unreadableFile), Data([9]))
@@ -425,9 +434,11 @@ final class InstrumentPartsTests: XCTestCase {
             setup.state = Data([1])
             try store.choose(nil, in: &setup)
             try store.choose(synth, in: &setup)
-            store.discardState(in: &setup)
+            let sound = setup.soundID
+            try store.discardState(in: &setup)
             XCTAssertNil(setup.state)
-            XCTAssertEqual(try Data(contentsOf: store.discardedStateFile(of: synth)), Data([1]), "set aside, not lost")
+            XCTAssertNotEqual(setup.soundID, sound, "what it is given next is another sound")
+            XCTAssertEqual(try Data(contentsOf: store.discardedStateFile(of: synth, sound: sound)), Data([1]), "set aside, not lost")
             XCTAssertEqual(setup.instrument, synth)
             try store.choose(nil, in: &setup)
             try store.choose(synth, in: &setup)
@@ -435,18 +446,85 @@ final class InstrumentPartsTests: XCTestCase {
         }
     }
 
-    func testAStateThatCannotBeSavedDoesNotStopTheChoice() throws {
+    func testTwoCopiesOfAnInstrumentKeepTheirSoundsApart() throws {
+        try inTemporaryFolder { store in
+            var rack = InstrumentRack()
+            func add() -> UUID? { rack.add(synth, sound: store.keptSound(of: synth, inUse: rack.soundIDs(of: synth))) { _ in 8 } }
+            func remove(_ id: UUID) throws {
+                try store.keepState(of: XCTUnwrap(rack[id]))
+                rack.remove(id)
+            }
+            let first = try XCTUnwrap(add()), second = try XCTUnwrap(add())
+            rack.change(first) { $0.state = Data([1]) }
+            rack.change(second) { $0.state = Data([2]) }
+            try remove(first)
+            try remove(second)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.statesFolder.path).count, 2)
+            let sounds = try [XCTUnwrap(add()), XCTUnwrap(add()), XCTUnwrap(add())].map { rack[$0]?.state }
+            XCTAssertEqual(Set(sounds.prefix(2)), [Data([1]), Data([2])], "each once")
+            XCTAssertNil(sounds[2], "none is given to two")
+        }
+    }
+
+    func testTheSoundKeptByAnEarlierVersionComesBack() throws {
+        try inTemporaryFolder { store in
+            try FileManager.default.createDirectory(at: store.statesFolder, withIntermediateDirectories: true)
+            // As that version named it, with one that it set aside.
+            try Data([1]).write(to: store.statesFolder.appendingPathComponent("1-2-3.plist"))
+            try Data([9]).write(to: store.statesFolder.appendingPathComponent("1-2-3.discarded.plist"))
+            let sound = try XCTUnwrap(store.keptSound(of: synth))
+            XCTAssertEqual(sound.state, Data([1]))
+            XCTAssertNil(store.keptSound(of: synth, inUse: [sound.id]))
+        }
+    }
+
+    func testTheSoundKeptLastComesBackFirst() throws {
+        try inTemporaryFolder { store in
+            var setups = [Data([1]), Data([2]), Data([3])].map { state in
+                var setup = InstrumentSetup()
+                (setup.instrument, setup.state) = (synth, state)
+                return setup
+            }
+            for (setup, age) in zip(setups, [30.0, 10, 20]) {
+                try store.keepState(of: setup)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: store.stateFile(of: synth, sound: setup.soundID).path)
+            }
+            XCTAssertEqual(store.keptSound(of: synth)?.state, Data([2]))
+            XCTAssertEqual(store.keptSound(of: synth, inUse: [setups[1].soundID])?.state, Data([3]))
+            // One set aside doesn't take the place of another that was.
+            let sound = setups[0].soundID
+            try store.discardState(in: &setups[0])
+            (setups[0].soundID, setups[0].state) = (sound, Data([4]))
+            try store.discardState(in: &setups[0])
+            let files = try FileManager.default.contentsOfDirectory(at: store.statesFolder, includingPropertiesForKeys: nil)
+            XCTAssertEqual(Set(try files.filter { $0.lastPathComponent.hasSuffix(".discarded.plist") }.map { try Data(contentsOf: $0) }), [Data([1]), Data([4])])
+        }
+    }
+
+    func testAnUnreadableFileDoesNotBringBackAnOlderSetup() throws {
+        try inTemporaryFolder { store in
+            try store.save(InstrumentRack())
+            try PropertyListEncoder().encode(InstrumentSetup()).write(to: store.oldFile)
+            try Data([9]).write(to: store.file)
+            XCTAssertThrowsError(try store.load(), "the user is told")
+            XCTAssertNil(try store.load(), "and then starts with none")
+        }
+    }
+
+    func testAStateThatCannotBeSavedStopsTheChoice() throws {
         let other = InstrumentID(type: 1, subtype: 9, manufacturer: 3, name: "Other", maker: "Maker")
         try inTemporaryFolder { store in
             var setup = InstrumentSetup()
             setup.choose(synth)
             setup.state = Data([1])
-            try store.save(setup)
+            try store.save(InstrumentRack())
             // A file where the folder should be.
             try Data().write(to: store.statesFolder)
             XCTAssertThrowsError(try store.choose(other, in: &setup))
-            XCTAssertEqual(setup.instrument, other)
-            XCTAssertNil(setup.state)
+            XCTAssertEqual(setup.instrument, synth, "its sound would be lost")
+            XCTAssertEqual(setup.state, Data([1]))
+            XCTAssertThrowsError(try store.discardState(in: &setup))
+            XCTAssertEqual(setup.state, Data([1]))
         }
     }
 
@@ -506,17 +584,20 @@ final class InstrumentPartsTests: XCTestCase {
         var processes = InstrumentProcesses()
         processes.began(1, running: [10])
         processes.loaded(1, running: [10, 20])
-        XCTAssertEqual(processes.current, [20])
+        XCTAssertEqual(processes.owned[1], [20])
         // macOS uses the same one for the next instrument, or a new one, and the last one's may still be there.
+        processes.released(1)
         processes.began(2, running: [10, 20])
         processes.loaded(2, running: [10, 20])
-        XCTAssertEqual(processes.current, [20])
+        XCTAssertEqual(processes.owned[2], [20])
+        processes.released(2)
         processes.began(3, running: [10, 20])
         processes.loaded(3, running: [10, 20, 30])
-        XCTAssertEqual(processes.current, [20, 30], "either")
+        XCTAssertEqual(processes.owned[3], [20, 30], "either")
+        processes.released(3)
         processes.began(4, running: [10, 30])
         processes.loaded(4, running: [10, 40])
-        XCTAssertEqual(processes.current, [40], "those that have ended don't count")
+        XCTAssertEqual(processes.owned[4], [40], "those that have ended don't count")
     }
 
     func testTheProcessOfADroppedLoadCounts() {
@@ -527,18 +608,19 @@ final class InstrumentPartsTests: XCTestCase {
         over.began(2, running: [20])
         over.dropped(1, running: [20])
         over.loaded(2, running: [20, 99])
-        XCTAssertEqual(over.current, [20, 99], "so neither is ended")
+        XCTAssertEqual(over.owned[2], [20, 99], "so neither is ended")
 
         var pending = InstrumentProcesses()
         pending.began(1, running: [])
         pending.began(2, running: [20])
         pending.loaded(2, running: [20])
-        XCTAssertEqual(pending.current, [20], "the first load isn't over yet")
+        XCTAssertEqual(pending.owned[2], [20], "the first load isn't over yet")
         pending.dropped(1, running: [20, 30])
-        XCTAssertEqual(pending.current, [20], "a process that came later isn't the loaded instrument's")
+        XCTAssertEqual(pending.owned[2], [20], "a process that came later isn't the loaded instrument's")
+        pending.released(2)
         pending.began(3, running: [20, 30])
         pending.loaded(3, running: [30])
-        XCTAssertEqual(pending.current, [30], "but may be the next one's")
+        XCTAssertEqual(pending.owned[3], [30], "but may be the next one's")
     }
 
     func testALoadIsGivenUpOnlyWhereAnotherIsStuck() {
@@ -560,7 +642,38 @@ final class InstrumentPartsTests: XCTestCase {
         // The second try has the same number.
         processes.began(1, running: [20])
         processes.loaded(1, running: [20])
-        XCTAssertEqual(processes.current, [20])
+        XCTAssertEqual(processes.owned[1], [20])
+    }
+
+    func testANoticeThatAProcessEndedCountsWhereItMayBeThePlugins() {
+        XCTAssertFalse(InstrumentProcesses.mayHaveEnded([20, 30], running: [20, 30, 40], isVersion3: false), "all still run")
+        XCTAssertTrue(InstrumentProcesses.mayHaveEnded([20, 30], running: [30, 40], isVersion3: false))
+        XCTAssertTrue(InstrumentProcesses.mayHaveEnded([], running: [30], isVersion3: false), "its process wasn’t found")
+        XCTAssertTrue(InstrumentProcesses.mayHaveEnded([20], running: [20], isVersion3: true), "those are another plugin’s")
+    }
+
+    func testOnlyAPluginsOwnProcessMayBeEnded() {
+        var processes = InstrumentProcesses()
+        processes.began(1, running: [])
+        processes.loaded(1, running: [20])
+        processes.began(2, running: [20])
+        processes.loaded(2, running: [20, 30])
+        XCTAssertEqual(processes.certain(1, running: [20, 30]), 20)
+        XCTAssertEqual(processes.certain(2, running: [20, 30]), 30)
+        XCTAssertNil(processes.certain(2, running: [20]), "it has ended")
+        // No new process, so the third may be in either.
+        processes.began(3, running: [20, 30])
+        processes.loaded(3, running: [20, 30])
+        XCTAssertEqual(processes.owned[3], [20, 30])
+        for load in 1...3 { XCTAssertNil(processes.certain(load, running: [20, 30]), "\(load)") }
+        processes.released(3)
+        XCTAssertEqual(processes.certain(1, running: [20, 30]), 20)
+        processes.released(1)
+        processes.began(4, running: [20, 30])
+        processes.loaded(4, running: [20, 30, 40])
+        XCTAssertEqual(processes.owned[4], [20, 40], "what the first left behind may be used again")
+        XCTAssertNil(processes.certain(4, running: [20, 30, 40]))
+        XCTAssertEqual(processes.certain(4, running: [30, 40]), 40, "once that one has ended")
     }
 
     // MARK: The output

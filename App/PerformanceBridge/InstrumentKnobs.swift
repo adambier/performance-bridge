@@ -11,6 +11,8 @@ import InstrumentHost
 /// Changes take effect at once.
 struct InstrumentKnobsView: View {
     @ObservedObject var instruments: InstrumentController
+    /// What the chosen instrument is called.
+    let name: String
     @State private var chosenPage = 0
     @State private var isAsking = false
     /// Names this view for Undo in the Edit menu.
@@ -38,7 +40,7 @@ struct InstrumentKnobsView: View {
             Button("Restore", role: .destructive) { instruments.restoreMacros() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(instruments.name)’s macros go back on their knobs. The controls assigned to those knobs, and any names you gave them, are removed.")
+            Text("\(name)’s macros go back on their knobs. The controls assigned to those knobs, and any names you gave them, are removed.")
         }
         // No name box is selected as Settings opens (Adam, 2026-12-26): a key pressed by mistake would rename a
         // knob. Once the window is up, since macOS selects its first text box.
@@ -59,7 +61,7 @@ struct InstrumentKnobsView: View {
             .fixedSize(horizontal: false, vertical: true)
         rows
         if hasMissing {
-            Text("\(instruments.name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them, or click Clear or Restore Macro.")
+            Text("\(name) doesn’t have the controls marked “not found”. Those knobs do nothing. Choose another control for them, or click Clear or Restore Macro.")
                 .font(.callout)
                 .foregroundStyle(Color.red)
                 .fixedSize(horizontal: false, vertical: true)
@@ -88,7 +90,7 @@ struct InstrumentKnobsView: View {
             .foregroundStyle(.secondary)
             // By the knob's own number, so that another page's rows start fresh.
             ForEach(page * KnobLayout.pageSize..<(page + 1) * KnobLayout.pageSize, id: \.self) { knob in
-                KnobRow(instruments: instruments, knob: knob)
+                KnobRow(instruments: instruments, instrument: instruments.rack.selectedID, knob: knob)
             }
         }
     }
@@ -97,6 +99,8 @@ struct InstrumentKnobsView: View {
 /// One knob: its number on its page, its control, its name, and a button to take away what was assigned.
 private struct KnobRow: View {
     @ObservedObject var instruments: InstrumentController
+    /// The place in the setup of the instrument that the knob belongs to.
+    let instrument: UUID?
     let knob: Int
     @State private var isChoosing = false
     /// What is in the name box while it differs from the knob's name.
@@ -200,7 +204,7 @@ private struct KnobRow: View {
     private func rename() {
         guard let name = typed else { return }
         typed = nil
-        instruments.rename(knob, to: name)
+        instruments.rename(knob, to: name, of: instrument)
     }
 }
 

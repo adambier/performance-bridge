@@ -110,10 +110,10 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         // Pigments and Serum 2 have been observed to send this at a preset change (docs/INSTRUMENT-HOST.md).
-        AudioUnitAddPropertyListener(unit.audioUnit, kAudioUnitProperty_PresentPreset, { context, _, _, _, _ in
-            let probe = Unmanaged<PresetProbe>.fromOpaque(context).takeUnretainedValue()
-            DispatchQueue.main.async { MainActor.assumeIsolated { probe.notices += 1 } }
-        }, Unmanaged.passUnretained(self).toOpaque())
+        // Observed as the app does, and not through `AudioUnitAddPropertyListener`, which has frozen it (section 3 there).
+        presetObservation = plugin.observe(\.currentPreset) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.notices += 1 } }
+        }
         // Found before a state is restored, as the app does: a preset may rename them.
         _ = macroIndices
         if let state {
@@ -167,6 +167,7 @@ private final class PresetProbe: NSObject, NSApplicationDelegate {
         return Look(host: host ?? "", state: file?.name ?? "", macros: labels.isEmpty ? macros.map(\.displayName) : labels, values: sample)
     }
 
+    private var presetObservation: NSKeyValueObservation?
     private lazy var macroIndices: [Int] = InstrumentMacros.indices(in: (plugin.parameterTree?.allParameters ?? []).map(\.displayName))
 
     private func text(_ look: Look) -> String {
@@ -453,9 +454,11 @@ func presetProbe(_ arguments: ArraySlice<String>) -> Never {
         while let argument = rest.popFirst() {
             switch argument {
             case "--state":
-                // A copy of the app's setup file, or a state by itself.
+                // A copy of the app's setup file (then the chosen instrument's state), or a state by itself.
                 guard let data = FileManager.default.contents(atPath: value(argument)) else { fail("The state could not be read.") }
-                probe.state = (try? PropertyListDecoder().decode(InstrumentSetup.self, from: data))?.state ?? data
+                let decoder = PropertyListDecoder()
+                probe.state = (try? decoder.decode(InstrumentRack.self, from: data))?.selected?.state
+                    ?? (try? decoder.decode(InstrumentSetup.self, from: data))?.state ?? data
             case "--seconds": probe.seconds = Double(value(argument)) ?? 2.5
             case "--window": probe.showsWindow = true
             case "--window-behind": probe.showsWindowBehind = true

@@ -20,6 +20,9 @@ struct RenderCounts {
     var ticksPerSample: Double = 0
     /// Overloads Core Audio has reported.
     var overloads: UInt64 = 0
+    /// What the plugins are told of the tempo, and the seconds that a clock tick lasts.
+    var tempo: TempoFeed?
+    var secondsPerTick: Double = 0
 }
 
 private let countRender: AURenderCallback = { context, flags, time, _, frames, _ in
@@ -30,6 +33,11 @@ private let countRender: AURenderCallback = { context, flags, time, _, frames, _
         if counts.pointee.nextSample >= 0, abs(sample - counts.pointee.nextSample) > 0.5 { counts.pointee.gaps += 1 }
         counts.pointee.nextSample = sample + Double(frames)
         counts.pointee.frames = frames
+        if let tempo = counts.pointee.tempo {
+            // When the buffer will be heard, as near as Core Audio says.
+            let ticks = time.pointee.mFlags.contains(.hostTimeValid) ? time.pointee.mHostTime : counts.pointee.began
+            tempo.begin(at: Double(ticks) * counts.pointee.secondsPerTick, sample: sample, frames: frames)
+        }
     } else if flags.pointee.contains(.unitRenderAction_PostRender) {
         let took = mach_absolute_time() - counts.pointee.began
         counts.pointee.cycles += 1
@@ -54,7 +62,7 @@ struct InstrumentAudioError: Error {
     var text: String
 }
 
-/// One run of an instrument through one pair of a device's outputs. For other settings, stop it and
+/// One run of an instrument through its effects and one pair of a device's outputs. For other settings, stop it and
 /// make another. Everything but the counting is on the main thread.
 @MainActor
 final class InstrumentAudio {
@@ -63,6 +71,9 @@ final class InstrumentAudio {
     private let deviceID: AudioObjectID
     private let engine = AVAudioEngine()
     private let instrument: AVAudioUnit
+    private var effects: [AVAudioUnit] = []
+    /// The effects that didn't take the audio format, by ID, and why. The sound goes past them.
+    private(set) var refused: [UUID: String] = [:]
     private let counts: UnsafeMutablePointer<RenderCounts>
     private var configurationObserver: NSObjectProtocol?
     private var isStopped = false
@@ -74,8 +85,8 @@ final class InstrumentAudio {
     private(set) var hasBufferSize = true
 
     /// Starts playing. `onConfigurationChange` is called when macOS has stopped the audio because the
-    /// device's settings changed. `volume` is 0 for a silent check.
-    init(instrument: AVAudioUnit, uid: String?, missingName: String?, firstOutput: Int, bufferSize: Int, volume: Float,
+    /// device's settings changed. `volume` is 0 for a silent check. The plugins are told the tempo in `tempo`, if any.
+    init(instrument: AVAudioUnit, effects offered: [(id: UUID, unit: AVAudioUnit)] = [], tempo: SharedTempo? = nil, uid: String?, missingName: String?, firstOutput: Int, bufferSize: Int, volume: Float,
          onConfigurationChange: @escaping @MainActor () -> Void) throws {
         guard let found = AudioHardware.output(uid: uid) else {
             throw InstrumentAudioError(text: uid == nil ? "This Mac has no output device." : "“\(missingName ?? "The output device")” isn’t connected.")
@@ -97,6 +108,7 @@ final class InstrumentAudio {
         counts.initialize(to: RenderCounts())
         var base = mach_timebase_info_data_t()
         mach_timebase_info(&base)
+        counts.pointee.secondsPerTick = Double(base.numer) / Double(base.denom) / 1e9
         counts.pointee.ticksPerSample = 1e9 * Double(base.denom) / Double(base.numer) / rate
 
         do {
@@ -107,9 +119,11 @@ final class InstrumentAudio {
             var address = AudioHardware.address(kAudioDevicePropertyBufferFrameSize)
             var frames = UInt32(min(max(bufferSize, device.bufferRange.lowerBound), device.bufferRange.upperBound))
             hasBufferSize = AudioObjectSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &frames) == noErr
-            engine.attach(instrument)
-            engine.connect(instrument, to: engine.mainMixerNode, format: format)
+            let feed = tempo.map { TempoFeed(source: $0, rate: rate) }
+            refused = Self.connect(instrument, through: offered, in: engine, format: format, feed: feed)
+            effects = offered.filter { refused[$0.id] == nil }.map(\.unit)
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+            counts.pointee.tempo = feed
             engine.mainMixerNode.outputVolume = volume
             if firstOutput > 1 {
                 var map = [Int32](repeating: -1, count: device.channels)
@@ -134,6 +148,29 @@ final class InstrumentAudio {
         }
     }
 
+    /// Connects the instrument through the effects, in order, to the engine's mixer, and gives them all `feed`. Returns the effects
+    /// that didn't take the format, which are left out, and why.
+    static func connect(_ instrument: AVAudioUnit, through offered: [(id: UUID, unit: AVAudioUnit)], in engine: AVAudioEngine, format: AVAudioFormat,
+                        feed: TempoFeed?) -> [UUID: String] {
+        var refused: [UUID: String] = [:]
+        var last: AVAudioNode = instrument
+        engine.attach(instrument)
+        // Before the engine starts, since a plugin may keep the blocks it finds then (Apple's header).
+        feed?.attach(to: instrument.auAudioUnit)
+        for (id, effect) in offered {
+            do { try setFormat(format, ofEffect: effect) } catch {
+                refused[id] = (error as? InstrumentAudioError)?.text ?? error.localizedDescription
+                continue
+            }
+            feed?.attach(to: effect.auAudioUnit)
+            engine.attach(effect)
+            engine.connect(last, to: effect, format: format)
+            last = effect
+        }
+        engine.connect(last, to: engine.mainMixerNode, format: format)
+        return refused
+    }
+
     /// Gives the instrument the engine's format before the engine does. `AVAudioEngine.connect` throws no Swift error, so
     /// a format refused there may end the app (an inference: no instrument has been seen to refuse one).
     private static func setFormat(_ format: AVAudioFormat, of instrument: AVAudioUnit) throws {
@@ -143,6 +180,18 @@ final class InstrumentAudio {
         if plugin.renderResourcesAllocated { plugin.deallocateRenderResources() }
         do { try bus.setFormat(format) } catch {
             throw InstrumentAudioError(text: "The instrument didn’t take the audio format (stereo, \(Int(format.sampleRate)) Hz; error \((error as NSError).code)).")
+        }
+    }
+
+    /// The same for an effect, which has an input too.
+    private static func setFormat(_ format: AVAudioFormat, ofEffect effect: AVAudioUnit) throws {
+        let plugin = effect.auAudioUnit
+        guard plugin.inputBusses.count > 0, plugin.outputBusses.count > 0 else { throw InstrumentAudioError(text: "It has no audio input or output.") }
+        if plugin.renderResourcesAllocated { plugin.deallocateRenderResources() }
+        do {
+            for bus in [plugin.inputBusses[0], plugin.outputBusses[0]] where bus.format != format { try bus.setFormat(format) }
+        } catch {
+            throw InstrumentAudioError(text: "It didn’t take the audio format (stereo, \(Int(format.sampleRate)) Hz; error \((error as NSError).code)).")
         }
     }
 
@@ -216,8 +265,8 @@ final class InstrumentAudio {
         var overload = AudioHardware.address(kAudioDeviceProcessorOverload)
         AudioObjectRemovePropertyListener(deviceID, &overload, countOverload, counts)
         if let output = engine.outputNode.audioUnit { AudioUnitRemoveRenderNotify(output, countRender, counts) }
-        if instrument.engine === engine { engine.detach(instrument) }
-        // The counts' memory (under 100 bytes) is never freed: a callback may still be on its way out.
+        for unit in [instrument] + effects where unit.engine === engine { engine.detach(unit) }
+        // The counts' memory (under 100 bytes, and a small tempo feed) is never freed: a callback may still be on its way out.
     }
 
     private static func check(_ status: OSStatus, _ what: String) throws {

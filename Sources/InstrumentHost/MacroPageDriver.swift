@@ -65,7 +65,8 @@ public struct LearnedKnob: Equatable, Sendable {
 /// the device then asks for that knob alone, so the page is listed under a new hash afterward (`pageRound`).
 ///
 /// Its owner tells it when the device enters and leaves PLUGIN mode; outside that mode it returns
-/// no messages and only remembers. Pure: no I/O, and the time is passed in, in seconds.
+/// no messages and only remembers. With several instruments, `InstrumentPages` has one of these for each, and only the
+/// chosen one is in PLUGIN mode. Pure: no I/O, and the time is passed in, in seconds.
 public struct MacroPageDriver: Sendable {
     /// The knobs on a page.
     static let pageSize = KnobLayout.pageSize
@@ -91,9 +92,13 @@ public struct MacroPageDriver: Sendable {
     /// Which of the page's hashes the next list of plugins uses. Keep it from launch to launch, since the
     /// device keeps what it has learned (`setPageRound`).
     public var pageRound: Int { isSpoiled ? round + 1 : round }
-    private var round = 0
+    private(set) var round = 0
     /// Whether the device has learned a knob under the hash in use.
-    private var isSpoiled = false
+    private(set) var isSpoiled = false
+    /// The round that comes after this one, if another page has the next number.
+    var nextRound: Int?
+    /// The other plugins of the list, before and after this one.
+    var before: [RotoPluginDetails] = [], after: [RotoPluginDetails] = []
     /// Whether the page is to be listed again once learn mode ends.
     private var needsList = false
     /// The control offered last, and how many the device has taken since LEARN was pressed.
@@ -327,6 +332,29 @@ public struct MacroPageDriver: Sendable {
         forgetKnobs()
     }
 
+    /// The user chose this instrument while the device is in its learn mode: goes on with that, and lists the instrument
+    /// once it ends.
+    mutating func enterLearning() {
+        _ = enterPluginMode()
+        (isLearning, needsList) = (true, true)
+    }
+
+    /// The user chose this instrument on the device, which has the list: selects it there too, as Melbourne Instruments'
+    /// integrations do. The device then asks for its knobs (an inference from test 15; docs/ROTO-CONTROL.md).
+    mutating func enterChosenOnDevice() -> [MacroPageMessage] {
+        isInPluginMode = true
+        endLearning()
+        forgetKnobs()
+        // Under a new hash the device must have the list first.
+        return isSpoiled ? listed() : [selection(force: false), trackName]
+    }
+
+    /// Lists the plugins again, because another one of the list has changed.
+    mutating func relist() -> [MacroPageMessage] {
+        forgetKnobs()
+        return listed()
+    }
+
     private mutating func endLearning() { (isLearning, needsList, offered, learnedCount) = (false, false, nil, 0) }
 
     /// The user pressed LEARN: the device is in its learn mode, or has left it and asks for its knobs again.
@@ -351,6 +379,8 @@ public struct MacroPageDriver: Sendable {
         public var learning: Bool?
         /// The knob that took the control offered in learn mode.
         public var learned: LearnedKnob?
+        /// The instrument the user has now chosen on the device; only from `InstrumentPages`.
+        public var chosen: UUID?
     }
 
     /// Takes one message or control of PLUGIN mode from the Roto-Control.
@@ -498,24 +528,32 @@ public struct MacroPageDriver: Sendable {
     }
 
     /// Goes on to a new hash if the device has learned a knob under this one.
-    private mutating func startNewRound() { (round, isSpoiled) = (pageRound, false) }
+    private mutating func startNewRound() { (round, isSpoiled) = (isSpoiled ? nextRound ?? round + 1 : round, false) }
 
     /// The page as PLUGIN DETAILS describes it. Not under the hash Bitwig's integration uses, with which LEARN
     /// has been observed to send nothing (docs/ROTO-CONTROL.md, test 23).
-    static func details(name: String, pages: Int, round: Int) -> RotoPluginDetails {
-        var details = RotoPluginDetails.macro(index: 0, name: name, pages: pages)
+    static func details(index: Int = 0, name: String, pages: Int, round: Int) -> RotoPluginDetails {
+        var details = RotoPluginDetails.macro(index: index, name: name, pages: pages)
         details.hash = .of("performance-bridge instrument \(round)", length: 8)
         return details
     }
 
+    /// This instrument as PLUGIN DETAILS describes it, at a place in the list.
+    func details(index: Int) -> RotoPluginDetails {
+        Self.details(index: index, name: instrumentName ?? "", pages: layout.pageCount, round: round)
+    }
+
     private func pluginList(force: Bool) -> [MacroPageMessage] {
-        guard let instrumentName else {
+        guard instrumentName != nil else {
             return [.message(.pluginCount(0)), .message(.firstPlugin(0)), .message(.pluginDetailsEnd)]
         }
-        return [.message(.pluginCount(1)), .message(.firstPlugin(0)),
-                .message(.pluginDetails(Self.details(name: instrumentName, pages: layout.pageCount, round: round))),
-                .message(.pluginDetailsEnd),
-                .message(.dawSelectPlugin(index: 0, macroPage: pageIndex, force: force))]
+        let all = before + [details(index: before.count)] + after
+        return [.message(.pluginCount(all.count)), .message(.firstPlugin(0))] + all.map { .message(.pluginDetails($0)) }
+            + [.message(.pluginDetailsEnd), selection(force: force)]
+    }
+
+    private func selection(force: Bool) -> MacroPageMessage {
+        .message(.dawSelectPlugin(index: before.count, macroPage: pageIndex, force: force))
     }
 
     /// SET CURRENT TRACK NAME, the MENU window's bottom line: the preset's name, or empty while there is none, so

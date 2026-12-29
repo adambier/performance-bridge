@@ -34,7 +34,7 @@ import Sparkle
 /// What only an app delegate is told.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Shows the instrument's window, if one is loaded.
+    /// Shows the chosen instrument's window, if one is loaded.
     static var showInstrument: (() -> Void)?
 
     /// A click on the app's icon in the Dock, where it is while an instrument is loaded, with no window open.
@@ -149,7 +149,7 @@ struct PerformanceBridgeApp: App {
                 if let instruments = model.instruments { QuitItem(instruments: instruments) } else { QuitItem.button(asks: false) }
             }
             CommandGroup(after: .windowArrangement) {
-                if let instruments = model.instruments { InstrumentWindowItem(instruments: instruments) }
+                if let instruments = model.instruments { InstrumentWindowItems(instruments: instruments) }
             }
             // In place of "Performance Bridge Help": the app has no help book, and the guides are its help.
             CommandGroup(replacing: .help) { GuideItems(model: model) }
@@ -157,7 +157,7 @@ struct PerformanceBridgeApp: App {
             CommandMenu("Instrument") {
                 if let instruments = model.instruments {
                     InstrumentActions(instruments: instruments)
-                    InstrumentReloadItem(instruments: instruments)
+                    InstrumentReloadItems(instruments: instruments)
                 }
             }
         }
@@ -168,8 +168,7 @@ extension BridgeModel {
     /// What quitting would stop while an instrument is active, or `nil` when none is. The hardware controller is named only
     /// while it and TotalMix FX are connected.
     var quitWarning: String? {
-        guard let instruments, instruments.isActive else { return nil }
-        let first = instruments.status.phase == .loading ? "\(instruments.name) hasn’t finished loading." : "\(instruments.name) will stop playing."
+        guard let first = instruments?.quitWarning else { return nil }
         guard status.totalMixAnswering, let controller = connectedController else { return first }
         return first + " The \(controller) will stop controlling TotalMix FX."
     }
@@ -447,7 +446,7 @@ final class BridgeModel: ObservableObject {
     /// When the setup window opens by itself (SetupWatch in BridgeEngine).
     private var watch = SetupWatch(totalMixWorked: false, rotoWorked: false)
     private var watchTimer: Timer?
-    /// The instrument the app hosts itself, or `nil` with that feature off.
+    /// The instruments the app hosts itself, or `nil` with that feature off.
     let instruments: InstrumentController? = InstrumentController.isOn ? InstrumentController() : nil
     @Published private(set) var engine: BridgeEngine
     /// Ports given on the command line (`--in-port`, `--out-port`), which win over the saved ones.
@@ -562,7 +561,7 @@ final class BridgeModel: ObservableObject {
         if let instruments {
             DispatchQueue.main.async { [weak self] in
                 instruments.openSaved()
-                if instruments.isHeld, instruments.owner == .instruments { self?.showSettings(.instruments) }
+                if instruments.isHeld { self?.showSettings(.instruments) }
             }
         }
         watchTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -892,7 +891,7 @@ struct MenuContent: View {
             Text("Mute Master: Off")
         }
         if let instruments = model.instruments {
-            InstrumentStatusLine(instruments: instruments)
+            InstrumentStatusLines(instruments: instruments)
         }
         Divider()
         if let instruments = model.instruments {
