@@ -19,6 +19,14 @@ final class EffectPlayer {
     /// Called with the plugin's state once a change to it has settled.
     var onState: ((Data) -> Void)?
     var onLog: ((String) -> Void)?
+    /// Called with the control the user moved in the window, after `waitForMove()`.
+    var onMoved: ((PluginControl) -> Void)?
+    /// Called with the values and texts of its controls on the knobs, one for each knob, and the layout's revision, on a queue of its own.
+    var onValues: (@Sendable ([Double], [String], Int) -> Void)?
+    /// Called when `controlNames` changes.
+    var onNames: (() -> Void)?
+    /// How long it may take to answer before the user is told.
+    var answerSeconds = InstrumentPlayer.answerSeconds
 
     private var savedState: Data?
     private var isOn: Bool
@@ -45,6 +53,14 @@ final class EffectPlayer {
     private var askedAt: Double?, unanswered = 0
     /// Why the effect may have ended, until its answer says.
     private var endCause: String?
+    private var knobs: HostedKnobs?
+    private var isReadingKnobs = false
+    /// Whether it counts as not responding because of its knobs alone.
+    private var wereKnobsLate = false
+    private var allControls: [PluginControl] = [], controlsByNumber: [UInt64: PluginControl] = [:], parameters: [UInt64: AUParameter] = [:]
+    /// The names the plugin gives its controls on the knobs now.
+    private(set) var controlNames: [UInt64: String] = [:]
+    private var detector = MoveDetector(), watchesMoves = false
 
     init(_ setup: EffectSetup, isSeparate: Bool = true, endsStuckProcesses: Bool = true) {
         self.isSeparate = isSeparate
@@ -60,6 +76,8 @@ final class EffectPlayer {
     var answers: Bool { isReady && status.phase == .loaded }
     /// Whether it is being loaded.
     var isLoading: Bool { status.phase == .loading }
+    /// The controls that a knob can have, in the plugin's order, named as it opened; none while it doesn't answer.
+    var controls: [PluginControl] { answers ? allControls : [] }
     /// Whether the sound is to go through it.
     var isInChain: Bool { isReady && (isOn || !ignoresBypass) }
 
@@ -93,20 +111,30 @@ final class EffectPlayer {
         watch = ProcessWatch(plugin.processes, isVersion3: isVersion3) { [weak self] in self?.checkEnded($0) }
         log("its process: " + (plugin.processes.isEmpty ? "not found" : plugin.processes.sorted().map(String.init).joined(separator: ", ")))
         let source = PluginState(unit: plugin.unit, isVersion3: isVersion3), state = savedState, isOn = isOn
-        let changes = changes
+        let changes = changes, id = id
         ask {
+            // Before the state is restored, so that the names are never a preset's.
+            let tree = plugin.unit.auAudioUnit.parameterTree?.allParameters ?? []
+            let controls = tree.filter { $0.flags.contains(.flag_IsWritable) }.map { PluginControl(number: $0.address, name: $0.displayName, effect: id) }
             let restored = state.map(source.restore)
             // It joins the audio once it has answered, so it is asked also where it has no state yet.
             _ = source.answer(isNameOnly: true)
             let listener = PluginListener(plugin.unit, changes: changes)
             listener.waitUntilAdded()
-            return (restored: restored, listener: listener)
+            return Ready(restored: restored, listener: listener, parameters: tree, controls: controls, schedule: plugin.unit.auAudioUnit.scheduleParameterBlock)
         } ifClosed: {
             $0.listener.stop()
         } then: { [weak self] ready in
             guard let self else { return }
             let restored = ready.restored
             listener = ready.listener
+            allControls = ready.controls
+            controlsByNumber = Dictionary(allControls.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+            parameters = Dictionary(ready.parameters.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
+            knobs = HostedKnobs(unit: plugin.unit, macros: [], isVersion3: isVersion3, schedule: ready.schedule)
+            // What it reports as it settles wasn't moved by hand.
+            detector.presetChanged(now: InstrumentPlayer.now())
+            if watchesMoves { setWatchesMoves(true) }
             log("loaded" + (restored.map { $0 ? ", and its state restored" : "; its saved state could not be read" } ?? ""))
             // It may have been turned on or off meanwhile, which `setOn` left to this.
             isRestored = true
@@ -115,6 +143,10 @@ final class EffectPlayer {
             onChange?()
             if wantsWindow { showWindow() }
         }
+    }
+
+    private struct Ready: @unchecked Sendable {
+        let restored: Bool?, listener: PluginListener, parameters: [AUParameter], controls: [PluginControl], schedule: AUScheduleParameterBlock
     }
 
     /// Asks the plugin something away from the main thread, and hands the answer over on it, unless the effect has been let
@@ -134,7 +166,7 @@ final class EffectPlayer {
                     }
                     self.unanswered -= 1
                     self.askedAt = self.unanswered == 0 ? nil : InstrumentPlayer.now()
-                    if self.status.phase == .notResponding, self.isRestored {
+                    if self.status.phase == .notResponding, self.isRestored, !self.areKnobsLate {
                         self.log("it answers again")
                         self.change(to: .loaded)
                     }
@@ -147,8 +179,11 @@ final class EffectPlayer {
     /// Finds out that the plugin answers, and then calls `then`. Never if it doesn't.
     func check(then: @escaping @MainActor @Sendable () -> Void) {
         guard let loaded else { return then() }
-        let source = PluginState(unit: loaded.unit, isVersion3: isVersion3)
-        ask { _ = source.answer(isNameOnly: true) } then: { then() }
+        let source = PluginState(unit: loaded.unit, isVersion3: isVersion3), areKnobsFree = knobs?.ask()
+        ask {
+            _ = source.answer(isNameOnly: true)
+            _ = areKnobsFree?(.distantFuture)
+        } then: { then() }
     }
 
     /// Lets the sound go through the effect, or past it.
@@ -184,14 +219,103 @@ final class EffectPlayer {
 
     /// Called every 50 ms by the instrument's player.
     func tick(now: Double, lastPlayed: Double?) {
-        if let askedAt, status.phase == .loaded || (isLoading && loaded != nil), now - askedAt >= InstrumentPlayer.answerSeconds {
-            log("NOT RESPONDING: no answer for \(Int(InstrumentPlayer.answerSeconds)) s")
+        if let askedAt, status.phase == .loaded || (isLoading && loaded != nil), now - askedAt >= answerSeconds {
+            log("NOT RESPONDING: no answer for \(Int(answerSeconds)) s")
             change(to: .notResponding)
+        } else if status.phase == .loaded, areKnobsLate {
+            log("NOT RESPONDING: no answer for \(Int(answerSeconds)) s about its parameters")
+            wereKnobsLate = true
+            change(to: .notResponding)
+        } else if wereKnobsLate, askedAt == nil, !areKnobsLate {
+            wereKnobsLate = false
+            if status.phase == .notResponding {
+                log("it answers again")
+                change(to: .loaded)
+            }
         }
-        if !changes.take().isEmpty { schedule.changed(now: now) }
+        takeChanges()
+        if let number = detector.result(now: now), let control = controlsByNumber[number] {
+            log("MOVED: \(number) \"\(control.name)\"")
+            onMoved?(control)
+        }
         guard status.phase == .loaded, askedAt == nil, schedule.isDue(now: now, lastPlayed: lastPlayed) else { return }
         read()
     }
+
+    private func takeChanges() {
+        let changed = changes.take()
+        guard !changed.isEmpty else { return }
+        schedule.changed(now: InstrumentPlayer.now())
+        for (number, time) in changed where controlsByNumber[number] != nil { detector.value(number, now: time) }
+    }
+
+    // MARK: Knobs
+
+    private var areKnobsLate: Bool { (knobs?.silence(now: InstrumentPlayer.now()) ?? 0) >= answerSeconds }
+
+    /// Takes what the knobs control, of which only this effect's own controls are read. Nothing is read until there is one.
+    func setLayout(_ layout: KnobLayout) {
+        guard let knobs else { return }
+        let own = layout.contents.map { content -> AUParameter? in
+            guard case .control(let control) = content, control.effect == id else { return nil }
+            return parameters[control.number]
+        }
+        knobs.setParameters(own, revision: layout.revision)
+        guard !isReadingKnobs, own.contains(where: { $0 != nil }) else { return }
+        isReadingKnobs = true
+        let onValues = onValues
+        knobs.start(onValues: { onValues?($0, $1, $2) }, onNames: { [weak self] names in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.isClosed else { return }
+                    self.controlNames = names.controls
+                    self.onNames?()
+                }
+            }
+        })
+    }
+
+    /// Whether the knobs are on the Roto-Control now.
+    func setFast(_ on: Bool) { knobs?.setFast(on) }
+
+    /// Sets what a knob controls, as `HostedKnobs.set(_:to:revision:)` does, and says whether it is a control of this effect.
+    func setKnob(_ knob: Int, to value: Double, revision: Int?) -> Bool {
+        guard let number = knobs?.set(knob, to: value, revision: revision) else { return false }
+        let now = InstrumentPlayer.now()
+        detector.didSet(number, now: now)
+        schedule.changed(now: now)
+        return true
+    }
+
+    /// Reads a control's value and name, as `InstrumentPlayer.readValueAndName(of:then:)` does.
+    func readValueAndName(of control: PluginControl, then: @escaping @MainActor @Sendable (Double, String) -> Void) {
+        guard let parameter = parameters[control.number], let knobs else { return }
+        knobs.readFractionAndName(of: parameter) { [weak self] value, name in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.isClosed == false { then(value, name) } } }
+        }
+    }
+
+    /// Watches which control the user takes hold of in the window, also once it has loaded.
+    func setWatchesMoves(_ on: Bool) {
+        watchesMoves = on
+        guard on else {
+            detector.stop()
+            listener?.setMoves(nil)
+            return
+        }
+        listener?.setMoves { [weak self] moves in
+            guard let self, !isClosed else { return }
+            detector.take(moves, of: controlsByNumber, now: InstrumentPlayer.now())
+        }
+    }
+
+    /// Waits for the user to move one control in the window, and then calls `onMoved` once.
+    func waitForMove() {
+        takeChanges()
+        detector.start(now: InstrumentPlayer.now())
+    }
+
+    // MARK: The state and the window
 
     private func read() {
         guard let loaded else { return }
@@ -239,13 +363,17 @@ final class EffectPlayer {
     /// Asks for the state, as `InstrumentPlayer.settle(_:)` does, and returns what waits for it and hands it over.
     func askToSettle() -> ((DispatchTime) -> Void)? {
         guard status.phase == .loaded, let loaded else { return nil }
-        let wait = PluginState(unit: loaded.unit, isVersion3: isVersion3).ask(on: queue)
+        let wait = PluginState(unit: loaded.unit, isVersion3: isVersion3).ask(on: queue), areKnobsFree = knobs?.ask()
         return { [self] limit in
             guard let answer = wait(limit) else {
                 log("NOT RESPONDING: no state in time while closing")
                 return change(to: .notResponding)
             }
             take(answer)
+            // As with an instrument: stopping the audio could wait for it.
+            guard areKnobsFree?(limit) == false, status.phase == .loaded else { return }
+            log("NOT RESPONDING: no answer about its parameters while closing")
+            change(to: .notResponding)
         }
     }
 
@@ -253,7 +381,10 @@ final class EffectPlayer {
     /// ends or stops answering meanwhile.
     func retire(onChange: @escaping () -> Void) {
         closeWindow()
-        onState = nil
+        (onState, onMoved, onNames) = (nil, nil, nil)
+        setWatchesMoves(false)
+        knobs?.close()
+        knobs = nil
         self.onChange = onChange
     }
 
@@ -287,6 +418,8 @@ final class EffectPlayer {
     private func letGo() {
         isClosed = true
         closeWindow()
+        knobs?.close()
+        knobs = nil
         watch?.stop()
         watch = nil
         listener?.stop()

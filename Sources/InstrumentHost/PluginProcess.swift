@@ -7,7 +7,7 @@ import Foundation
 /// what a load started that was dropped for another or that failed. With more than one, a plugin's isn't known, and none is
 /// ended. A load that macOS never answers is never over, so everything started after it goes on counting.
 ///
-/// One of another loaded plugin counts only where no new one was started: macOS may have put both in it (not observed). Such a
+/// One of another loaded plugin counts only where no new one was started: macOS has been seen to put four in one. Such a
 /// process isn't ended either, since the other plugin would go with it. Pure.
 struct InstrumentProcesses {
     /// Those that may be each loaded plugin's, by the number of its load.

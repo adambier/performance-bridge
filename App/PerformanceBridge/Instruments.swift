@@ -347,8 +347,20 @@ final class InstrumentController: ObservableObject {
     var layout: KnobLayout { rack.selectedID.flatMap { layouts[$0] } ?? KnobLayout() }
 
     /// What the user has assigned for the chosen instrument.
-    var assignments: KnobAssignments { assignments(of: rack.selected) }
-    private func assignments(of setup: InstrumentSetup?) -> KnobAssignments { setup?.instrument.flatMap { savedAssignments[$0] } ?? KnobAssignments() }
+    var assignments: KnobAssignments { assigned(to: rack.selected).all }
+    /// Its own controls and, over them, those of its effects.
+    private func assigned(to setup: InstrumentSetup?) -> AssignedKnobs {
+        AssignedKnobs(own: setup?.instrument.flatMap { savedAssignments[$0] } ?? KnobAssignments(), effects: setup?.effectKnobs ?? KnobAssignments())
+    }
+
+    /// The effect of the chosen instrument whose control this is, or `nil` for the instrument's own.
+    func effect(of control: PluginControl) -> EffectSetup? { control.effect.flatMap { id in rack.selected?.effects.first { $0.id == id } } }
+
+    /// Whether an assigned control is missing only because its effect isn't loaded now.
+    func waitsForEffect(_ control: PluginControl) -> Bool {
+        guard let id = control.effect else { return false }
+        return rack.selectedID.flatMap { statuses[$0] }?.effects.first { $0.id == id }?.phase != .loaded
+    }
 
     /// The chosen instrument's controls, for choosing one.
     var controls: [PluginControl] { rack.selectedID.flatMap { players[$0]?.controls } ?? [] }
@@ -383,32 +395,39 @@ final class InstrumentController: ObservableObject {
     func restoreMacros() { change(rack.selectedID, .restoreMacros) }
 
     private func change(_ id: UUID?, _ change: KnobChange) {
-        guard let setup = rack[id], let instrument = setup.instrument else { return }
+        guard let id, let setup = rack[id] else { return }
         let count = macroCount(id)
-        setKnobs(of: instrument, change.applied(to: assignments(of: setup), macroCount: count), title: change.title(macroCount: count, hasWindowKnobs: id.flatMap { statuses[$0]?.hasWindowKnobs } ?? false))
+        setKnobs(of: id, change.applied(to: assigned(to: setup), macroCount: count), title: change.title(macroCount: count, hasWindowKnobs: statuses[id]?.hasWindowKnobs ?? false))
     }
 
     /// Takes changed assignments, which Undo can take back by the change's `title`.
-    private func setKnobs(of instrument: InstrumentID, _ changed: KnobAssignments, title: String) {
-        let before = savedAssignments[instrument] ?? KnobAssignments()
+    private func setKnobs(of id: UUID, _ changed: AssignedKnobs, title: String) {
+        guard let setup = rack[id], let instrument = setup.instrument else { return }
+        let before = assigned(to: setup)
         learningID.flatMap { players[$0] }?.waitForMove()
         if changed != before {
             // Undo is for the knobs that Settings shows.
-            if instrument == rack.selected?.instrument {
+            if id == rack.selectedID {
                 // While this is itself an undo, the same call registers the redo, and the other way round.
-                if knobUndo.isUndoing || knobUndo.isRedoing { undoneKnob = changed.firstDifference(from: before) }
+                if knobUndo.isUndoing || knobUndo.isRedoing { undoneKnob = changed.all.firstDifference(from: before.all) }
                 knobUndo.registerUndo(withTarget: self) { controller in
-                    MainActor.assumeIsolated { controller.setKnobs(of: instrument, before, title: title) }
+                    MainActor.assumeIsolated { controller.setKnobs(of: id, before, title: title) }
                 }
                 knobUndo.setActionName(title)
             }
-            savedAssignments[instrument] = changed
             // So that a log shows when an assignment changed, also from Settings.
-            let list = changed.all.map { "\($0.knob + 1) \($0.control.name)" }.joined(separator: " | ")
+            let list = changed.all.all.map { "\($0.knob + 1) \($0.control.name)" }.joined(separator: " | ")
             Self.log("Instrument (\(instrument.name)): knobs assigned: \(list.isEmpty ? "none" : list) (LEARN \(learningID == nil ? "off" : "on"))")
-            saveKnobs()
+            if changed.own != before.own {
+                savedAssignments[instrument] = changed.own
+                saveKnobs()
+            }
+            if changed.effects != before.effects {
+                rack.change(id) { $0.effectKnobs = changed.effects }
+                save()
+            }
         }
-        for item in rack.instruments where item.instrument == instrument { players[item.id]?.setAssignments(changed) }
+        for item in rack.instruments where item.instrument == instrument { players[item.id]?.setAssignments(assigned(to: item).all) }
     }
 
     private func saveKnobs() {
@@ -450,7 +469,7 @@ final class InstrumentController: ObservableObject {
         guard let setup = rack[id] else { return }
         let player = player(for: id)
         player.title = rack.names[id]
-        player.setAssignments(assignments(of: setup))
+        player.setAssignments(assigned(to: setup).all)
         // Before anything loads.
         mark(true)
         if isAgain { player.reload(setup) } else { player.load(setup) }
@@ -562,11 +581,10 @@ final class InstrumentController: ObservableObject {
     /// Chooses the instrument that Settings shows and that has the Roto-Control's knobs.
     func select(_ id: UUID, isFromDevice: Bool = false) {
         guard id != rack.selectedID, rack[id] != nil else { return }
-        let old = rack.selected?.instrument
         rack.select(id)
         save()
-        // They were another instrument's knobs.
-        if rack.selected?.instrument != old { knobUndo.removeAllActions() }
+        // They were another instrument's knobs, or those of another copy with its own effects.
+        knobUndo.removeAllActions()
         // The device has shown a choice of its own already, and may have made another since.
         if !isFromDevice { link.engine?.selectInstrument(id) }
         showKnobs()
@@ -664,9 +682,13 @@ final class InstrumentController: ObservableObject {
 
     /// Changes an instrument's output, keyboards, or effects.
     func change(_ id: UUID, _ edit: (inout InstrumentSetup) -> Void) {
+        let before = rack[id]?.effectKnobs
         rack.change(id, edit)
         save()
-        if let setup = rack[id] { players[id]?.update(setup) }
+        guard let setup = rack[id] else { return }
+        // Those of an effect that was removed went with it.
+        if setup.effectKnobs != before { players[id]?.setAssignments(assigned(to: setup).all) }
+        players[id]?.update(setup)
     }
 
     /// Changes the buffer size of all instruments.

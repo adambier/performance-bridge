@@ -248,8 +248,8 @@ struct InstrumentsView: View {
             .alert("Remove \(chosen?.effect.name ?? "the effect")?", isPresented: $isRemovingEffect, presenting: chosen) { effect in
                 Button("Remove", role: .destructive) { instruments.change(item.id) { $0.effects.removeAll { $0.id == effect.id } } }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("Its settings are removed too.")
+            } message: { effect in
+                Text(item.setup.effectKnobs.all.contains { $0.control.effect == effect.id } ? "Its settings are removed too, and its controls are taken off the knobs." : "Its settings are removed too.")
             }
         if let chosen {
             let phase = effectStatus(chosen, item)

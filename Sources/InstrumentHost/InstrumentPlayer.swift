@@ -25,7 +25,7 @@ public final class InstrumentPlayer {
     public var onState: ((Data) -> Void)?
     /// Called when what the knobs control changes while an instrument is loaded, with the knobs' names.
     public var onLayout: ((_ layout: KnobLayout, _ labels: [String?]) -> Void)?
-    /// Called with the control the user moved in the window, after `waitForMove()`.
+    /// Called with the control the user moved in the window, or in an effect's, after `waitForMove()`.
     public var onMoved: ((PluginControl) -> Void)?
     /// Called with the knobs' values (0–1) and texts and the layout's revision, on a queue of the knobs' own.
     /// Set it before `load`.
@@ -77,7 +77,9 @@ public final class InstrumentPlayer {
     private var macroParameters: [AUParameter] = []
     private var partMacros: (first: [AUParameter], both: [AUParameter], second: [AUParameter])?
     private var detector = MoveDetector()
+    private var watchesMoves = false
     private var isFast = false
+    private let effectValues = EffectValues()
     private var window: PluginWindow?
     private var wantsWindow = false
     /// Where the top left corner of the window was if it was open when the last instrument was let go, for `reload(_:)`.
@@ -333,8 +335,11 @@ public final class InstrumentPlayer {
         startKeyboards(ready.sendMIDI)
         log("loaded in \(next.isSeparate ? "a process of its own" : "the app’s own process"); \(parameterCount) parameters, \(found.count) macros")
         status = next
-        let load = generation, onValues = onValues
-        knobs.start(onValues: { values, texts, revision in onValues?(values, texts, revision) }, onNames: { [weak self] names in
+        let load = generation, onValues = onValues, effectValues = effectValues
+        knobs.start(onValues: { values, texts, revision in
+            guard let all = effectValues.merged(values, texts, revision: revision, now: Self.now()) else { return }
+            onValues?(all.values, all.texts, revision)
+        }, onNames: { [weak self] names in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, load == self.generation else { return }
@@ -656,6 +661,14 @@ public final class InstrumentPlayer {
             onEffectState?(id, state)
         }
         effect.onChange = { [weak self, weak effect] in self?.effectChanged(effect) }
+        effect.onMoved = { [weak self] in self?.onMoved?($0) }
+        effect.onNames = { [weak self] in self?.showPreset(cause: "an effect’s names") }
+        effect.onValues = { [effectValues] values, texts, revision in effectValues.take(values, texts, from: id, revision: revision) }
+        effect.answerSeconds = answerSeconds
+        if watchesMoves {
+            effect.setWatchesMoves(true)
+            effect.waitForMove()
+        }
         return effect
     }
 
@@ -711,6 +724,9 @@ public final class InstrumentPlayer {
     private func effectChanged(_ effect: EffectPlayer?) {
         status.effects = effects.map(\.status)
         chainChanged = Self.now()
+        effects.forEach { $0.setFast(isFast) }
+        // Its controls come and go with it.
+        if knobs != nil, layOut(macroCount: status.macroCount) { showLayout() }
         // One that has gone gives no answer, and one that has stopped answering doesn't join the audio.
         if let effect, !effect.isReady || !effect.answers && !running.contains(where: { $0 === effect }) { effectAnswered(effect) }
         takeChain()
@@ -744,7 +760,10 @@ public final class InstrumentPlayer {
     /// Sets what a knob (from 0) controls to a value from 0 to 1. A turn made with another `revision` of the
     /// layout is dropped, so that it can't move the control that came after.
     public func setKnob(_ knob: Int, to value: Double, revision: Int? = nil) {
-        guard let number = knobs?.set(knob, to: value, revision: revision) else { return }
+        guard let number = knobs?.set(knob, to: value, revision: revision) else {
+            _ = effects.contains { $0.setKnob(knob, to: value, revision: revision) }
+            return
+        }
         detector.didSet(number, now: Self.now())
         schedule.changed(now: Self.now())
     }
@@ -752,6 +771,7 @@ public final class InstrumentPlayer {
     /// Reads a control's value, from 0 to 1, away from the main thread, and hands it over on it, unless the
     /// instrument has been let go meanwhile.
     public func readValueAndName(of control: PluginControl, then: @escaping @MainActor @Sendable (Double, String) -> Void) {
+        if let id = control.effect { effects.first { $0.id == id }?.readValueAndName(of: control, then: then); return }
         guard let parameter = parameters[control.number], let knobs else { return }
         let load = generation
         knobs.readFractionAndName(of: parameter) { [weak self] value, name in
@@ -765,6 +785,7 @@ public final class InstrumentPlayer {
     public func setKnobsShown(_ shown: Bool) {
         isFast = shown
         knobs?.setFast(shown)
+        effects.forEach { $0.setFast(shown) }
     }
 
     /// Takes the controls the user has assigned, for the instrument loaded now or the next one.
@@ -772,6 +793,10 @@ public final class InstrumentPlayer {
         assignments = new
         guard knobs != nil else { return }
         layOut(macroCount: status.macroCount)
+        showLayout()
+    }
+
+    private func showLayout() {
         let labels = labels
         shownPreset?.labels = labels
         onLayout?(layout, labels)
@@ -786,26 +811,34 @@ public final class InstrumentPlayer {
         macroParameters = names.areOfBothParts ? partMacros.both : partMacros.first
         log("the preset has \(names.areOfBothParts ? "two parts" : "one part")")
         layOut(macroCount: status.macroCount)
-        let labels = labels
-        shownPreset?.labels = labels
-        onLayout?(layout, labels)
+        showLayout()
     }
 
-    private func layOut(macroCount: Int) {
-        let new = assignments.layout(macroCount: macroCount, controls: controls, macroSet: pluginNames.areOfBothParts ? 1 : 0,
+    /// Works out what the knobs control, and returns whether that changed.
+    @discardableResult
+    private func layOut(macroCount: Int) -> Bool {
+        let new = assignments.layout(macroCount: macroCount, controls: controls + effects.flatMap(\.controls), macroSet: pluginNames.areOfBothParts ? 1 : 0,
                                      revision: layout.revision)
-        guard new != layout || new.contents.isEmpty else { return }
+        let hasChanged = new != layout
+        guard hasChanged || new.contents.isEmpty else { return false }
         layout = new
         layout.revision += 1
+        effectValues.setLayout(layout, now: Self.now())
         knobs?.setParameters(layout.contents.map { content in
             switch content {
             case .macro(let macro): return macroParameters[macro]
-            case .control(let control): return parameters[control.number]
+            case .control(let control): return control.effect == nil ? parameters[control.number] : nil
             case .empty, .missing: return nil
             }
         }, revision: layout.revision)
-        let missing = layout.contents.filter { if case .missing = $0 { return true } else { return false } }.count
+        effects.forEach { $0.setLayout(layout) }
+        // Not those of an effect that isn't there now.
+        let missing = layout.contents.filter { content in
+            guard case .missing(let control) = content else { return false }
+            return control.effect == nil || effects.contains { $0.id == control.effect && $0.answers }
+        }.count
         if missing > 0 { log("\(missing) assigned control\(missing == 1 ? "" : "s") not found by number and name") }
+        return hasChanged
     }
 
     /// The knobs' names, as things stand.
@@ -814,41 +847,34 @@ public final class InstrumentPlayer {
         let labels = statePreset?.macroLabels ?? []
         return assignments.labels(layout, macros: partMacros == nil ? InstrumentMacros.names(plugin: names, labels: labels)
                                       : InstrumentMacros.names(ofParts: names, areBoth: pluginNames.areOfBothParts, labels: labels),
-                                  controls: pluginNames.controls)
+                                  controls: pluginNames.controls, effects: Dictionary(effects.map { ($0.id, $0.controlNames) }, uniquingKeysWith: { first, _ in first }))
     }
 
-    /// Watches which control the user takes hold of in the window, while the Roto-Control is learning.
+    /// Watches which control the user takes hold of in the window, or in an effect's, while the Roto-Control is learning.
     public func setWatchesMoves(_ on: Bool) {
         stopWatchingMoves()
+        watchesMoves = on
+        effects.forEach { $0.setWatchesMoves(on) }
         guard on else { return }
         let load = generation
-        listener?.setMoves { [weak self] count, events in
-            let copy = (0..<count).map { (events[$0].address, events[$0].eventType) }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, load == self.generation else { return }
-                    for (number, type) in copy where self.controlsByNumber[number] != nil {
-                        switch type {
-                        case .touch: self.detector.touch(number)
-                        case .release: self.detector.release(number)
-                        default: self.detector.value(number, now: Self.now())
-                        }
-                    }
-                }
-            }
+        listener?.setMoves { [weak self] moves in
+            guard let self, load == generation else { return }
+            detector.take(moves, of: controlsByNumber, now: Self.now())
         }
     }
 
     private func stopWatchingMoves() {
+        watchesMoves = false
         detector.stop()
         listener?.setMoves(nil)
     }
 
-    /// Waits for the user to move one control in the window, and then calls `onMoved` once.
+    /// Waits for the user to move one control in the window or an effect's, and then calls `onMoved`.
     public func waitForMove() {
         // What moved before now isn't the control waited for.
         takeChanges()
         detector.start(now: Self.now())
+        effects.forEach { $0.waitForMove() }
     }
 
     // MARK: The state and the preset

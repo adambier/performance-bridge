@@ -355,6 +355,103 @@ final class HostedPluginTests: XCTestCase {
         }
     }
 
+    /// What the knobs' own queues report, for the main thread to look at.
+    private final class Values: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last: (values: [Double], texts: [String], revision: Int) = ([], [], -1)
+        func take(_ values: [Double], _ texts: [String], _ revision: Int) { lock.lock(); last = (values, texts, revision); lock.unlock() }
+        var now: (values: [Double], texts: [String], revision: Int) { lock.lock(); defer { lock.unlock() }; return last }
+    }
+
+    /// The instrument's one parameter and the effect's have the same number and name.
+    func testAKnobReachesAnEffect() async throws {
+        let player = InstrumentPlayer(), values = Values()
+        player.asksForSeparateProcess = false
+        player.answerSeconds = 0.5
+        player.onValues = { values.take($0, $1, $2) }
+        var moved: [PluginControl] = [], layouts: [KnobLayout] = []
+        player.onMoved = { moved.append($0) }
+        player.onLayout = { layout, _ in layouts.append(layout) }
+        var setup = silentSetup
+        let effect = EffectSetup(effect: Self.effect), control = PluginControl(number: 0, name: "Macro 1", effect: effect.id)
+        setup.effects = [effect]
+        var assigned = KnobAssignments()
+        assigned.assign(control, to: 2)
+        player.setAssignments(assigned)
+        player.setKnobsShown(true)
+        player.load(setup)
+        try await wait { player.status.phase == .loaded && player.status.isSettled }
+        XCTAssertEqual(player.layout.contents, [.macro(0), .empty, .control(control)])
+        XCTAssertEqual(player.controls.map(\.effect), [nil], "the instrument’s own list has no control of an effect")
+
+        // Read from the one it belongs to.
+        let instrumentsOwn = try XCTUnwrap(StandIn.made.first { $0.componentDescription.componentType == kAudioUnitType_MusicDevice }?.parameterTree?.parameter(withAddress: 0))
+        let effects = try XCTUnwrap(StandIn.made.first { $0.componentDescription.componentType == kAudioUnitType_Effect }?.parameterTree?.parameter(withAddress: 0))
+        (instrumentsOwn.value, effects.value) = (0.25, 0.75)
+        try await wait { values.now.values == [0.25, 0, 0.75] }
+        XCTAssertEqual(values.now.values, [0.25, 0, 0.75])
+        XCTAssertEqual(values.now.texts, ["0.25", "", "0.75"])
+
+        // A knob set goes there too, and not with an earlier layout’s revision.
+        player.setKnob(2, to: 0.5, revision: player.layout.revision - 1)
+        player.setKnob(2, to: 0.5, revision: player.layout.revision)
+        try await wait { values.now.values == [0.25, 0, 0.5] }
+        XCTAssertEqual(values.now.values, [0.25, 0, 0.5])
+
+        // LEARN: one moved in the effect’s window.
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        player.setWatchesMoves(true)
+        player.waitForMove()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        effects.setValue(0.6, originator: nil, atHostTime: 0, eventType: .touch)
+        effects.setValue(0.7, originator: nil)
+        try await wait { !moved.isEmpty }
+        XCTAssertEqual(moved, [control])
+        var read: Double?
+        player.readValueAndName(of: control) { value, _ in read = value }
+        try await wait { read != nil }
+        XCTAssertEqual(try XCTUnwrap(read), 0.7, accuracy: 0.001)
+
+        // It stays while the effect is off, does nothing while the effect loads again, and comes back.
+        setup.effects[0].isOn = false
+        player.update(setup)
+        XCTAssertEqual(player.layout[2], .control(control))
+        layouts = []
+        player.reloadEffect(effect.id)
+        XCTAssertEqual(player.layout[2], .missing(control))
+        try await wait { player.status.isSettled }
+        XCTAssertEqual(layouts.map { $0[2] }, [.missing(control), .control(control)])
+        player.unload()
+    }
+
+    func testAnEffectWithStuckKnobsDoesNotHoldUpTheInstrument() async throws {
+        let isLetGo = DispatchSemaphore(value: 0), player = InstrumentPlayer()
+        player.asksForSeparateProcess = false
+        player.answerSeconds = 0.5
+        var setup = silentSetup
+        let effect = EffectSetup(effect: Self.effect), control = PluginControl(number: 0, name: "Macro 1", effect: effect.id)
+        setup.effects = [effect]
+        // Only the effect has something on a knob that is asked for its text.
+        var assigned = KnobAssignments()
+        assigned.assign(control, to: 0)
+        player.setAssignments(assigned)
+        player.load(setup)
+        try await wait { player.status.phase == .loaded && player.status.isSettled }
+        XCTAssertEqual(player.layout[0], .control(control))
+        StandIn.whileRead = { isLetGo.wait() }
+        defer { StandIn.whileRead = nil }
+        try await wait { player.status.effects.first?.phase == .notResponding }
+        XCTAssertEqual(player.status.effects.map(\.phase), [.notResponding])
+        XCTAssertEqual(player.status.phase, .loaded)
+        XCTAssertEqual(player.layout[0], .missing(control))
+        StandIn.whileRead = nil
+        for _ in 0..<4 { isLetGo.signal() }
+        try await wait { player.status.effects.first?.phase == .loaded }
+        XCTAssertEqual(player.status.effects.map(\.phase), [.loaded])
+        XCTAssertEqual(player.layout[0], .control(control))
+        player.unload()
+    }
+
     func testManyPluginsGetMoreTimeToClose() {
         XCTAssertEqual([0, 1, 6, 9, 72].map(InstrumentPlayer.closingSeconds(for:)), [3, 3, 3, 4.5, 10])
     }

@@ -102,7 +102,9 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
     /// (`InstrumentSetupStore`).
     public var soundID = UUID()
     /// The effects the sound goes through, in order.
-    public var effects: [EffectSetup] = []
+    public var effects: [EffectSetup] = [] { didSet { effectKnobs.keepEffects(Set(effects.map(\.id))) } }
+    /// The effects' controls that the user has assigned to knobs: only those of effects that are here.
+    public var effectKnobs = KnobAssignments() { didSet { effectKnobs.keepEffects(Set(effects.map(\.id))) } }
 
     /// Makes an empty setup.
     public init() {}
@@ -114,6 +116,9 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
         id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? id
         isActive = try values.decodeIfPresent(Bool.self, forKey: .isActive) ?? isActive
         effects = try values.decodeIfPresent([EffectSetup].self, forKey: .effects) ?? []
+        // Knobs that can't be read are no reason to lose the setup.
+        effectKnobs = (try? values.decodeIfPresent(KnobAssignments.self, forKey: .effectKnobs)) ?? effectKnobs
+        effectKnobs.keepEffects(Set(effects.map(\.id)))
         instrument = try values.decodeIfPresent(InstrumentID.self, forKey: .instrument)
         outputUID = try values.decodeIfPresent(String.self, forKey: .outputUID)
         outputName = try values.decodeIfPresent(String.self, forKey: .outputName)

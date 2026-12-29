@@ -289,8 +289,8 @@ final class ChangeNotes: @unchecked Sendable {
 /// (docs/INSTRUMENT-HOST.md, section 3). That function isn't used any more either: it observes `currentPreset` on the
 /// `AUAudioUnit`, as is done here directly.
 final class PluginListener: @unchecked Sendable {
-    /// Called on any thread; the events are only valid during the call.
-    typealias Moves = @Sendable (Int, UnsafePointer<AUParameterAutomationEvent>) -> Void
+    /// What the plugin says of controls moved in its window.
+    typealias Moves = @MainActor @Sendable ([(number: UInt64, type: AUParameterAutomationEventType)]) -> Void
 
     private let unit: AVAudioUnit
     private let queue = DispatchQueue(label: "Performance Bridge plugin listener", qos: .userInitiated)
@@ -321,7 +321,10 @@ final class PluginListener: @unchecked Sendable {
             if let moves { moves.tree.removeParameterObserver(moves.token) }
             moves = nil
             guard let report, let tree = unit.auAudioUnit.parameterTree else { return }
-            moves = (tree, tree.token(byAddingParameterAutomationObserver: { report($0, $1) }))
+            moves = (tree, tree.token(byAddingParameterAutomationObserver: { count, events in
+                let copy = (0..<count).map { (number: events[$0].address, type: events[$0].eventType) }
+                DispatchQueue.main.async { MainActor.assumeIsolated { report(copy) } }
+            }))
         }
     }
 
@@ -335,6 +338,19 @@ final class PluginListener: @unchecked Sendable {
             values = nil
             // The plugin itself is let go on the main thread, as it was made there.
             DispatchQueue.main.async { withExtendedLifetime(self) {} }
+        }
+    }
+}
+
+extension MoveDetector {
+    /// Takes what a plugin says of the controls moved in its window.
+    mutating func take(_ moves: [(number: UInt64, type: AUParameterAutomationEventType)], of controls: [UInt64: PluginControl], now: Double) {
+        for (number, type) in moves where controls[number] != nil {
+            switch type {
+            case .touch: touch(number)
+            case .release: release(number)
+            default: value(number, now: now)
+            }
         }
     }
 }

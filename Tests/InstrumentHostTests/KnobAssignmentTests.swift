@@ -224,4 +224,67 @@ final class KnobAssignmentTests: XCTestCase {
         XCTAssertEqual(moved.value(0, reported: 0.2), 0.8)
         XCTAssertEqual(moved.value(1, reported: 0.3), 0.3)
     }
+
+    // MARK: Effects' controls
+
+    func testAnEffectsControlGoesBeforeTheInstrumentsAndIsClearedWithIt() {
+        let id = UUID(), mix = PluginControl(number: 7, name: "Cutoff", effect: id)
+        var knobs = AssignedKnobs()
+        knobs = KnobChange.assign(cutoff, 2).applied(to: knobs, macroCount: 2)
+        knobs = KnobChange.assign(mix, 2).applied(to: knobs, macroCount: 2)
+        XCTAssertEqual(knobs.own[2]?.control, cutoff, "another copy of the instrument keeps it")
+        XCTAssertEqual(knobs.all.all, [KnobAssignment(knob: 2, control: mix)])
+        XCTAssertEqual(knobs.all.layout(macroCount: 2, controls: [cutoff, mix]).contents, [.macro(0), .macro(1), .control(mix)])
+        XCTAssertEqual(knobs.all.layout(macroCount: 2, controls: [cutoff])[2], .missing(mix), "the instrument's control of that number and name is another")
+
+        let renamed = KnobChange.rename(2, "Wet").applied(to: knobs, macroCount: 2)
+        XCTAssertEqual([renamed.own[2]?.label, renamed.effects[2]?.label], [nil, "Wet"])
+        let layout = knobs.all.layout(macroCount: 2, controls: [cutoff, mix])
+        XCTAssertEqual(knobs.all.labels(layout, macros: [], controls: [7: "Instrument’s"], effects: [id: [7: "Effect’s"]]), [nil, nil, "Effect’s"])
+        XCTAssertEqual(knobs.all.labels(layout, macros: [], controls: [7: "Instrument’s"]), [nil, nil, "Cutoff"])
+
+        XCTAssertEqual(KnobChange.clear(2).applied(to: knobs, macroCount: 2), AssignedKnobs())
+        XCTAssertEqual(KnobChange.restoreMacros.applied(to: knobs, macroCount: 3), AssignedKnobs())
+        XCTAssertEqual(KnobChange.assign(decay, 2).applied(to: knobs, macroCount: 2).all.all, [KnobAssignment(knob: 2, control: decay)])
+    }
+
+    func testEffectsControlsAreSavedWithTheSetupAndGoWithTheirEffect() throws {
+        let effect = EffectSetup(effect: InstrumentID(type: 1, subtype: 2, manufacturer: 3, name: "Delay", maker: "Maker"))
+        var setup = InstrumentSetup(), knobs = KnobAssignments()
+        knobs.assign(PluginControl(number: 7, name: "Mix", effect: effect.id), to: 3)
+        setup.effectKnobs = knobs
+        XCTAssertEqual(setup.effectKnobs, KnobAssignments(), "no such effect")
+        setup.effects = [effect]
+        setup.effectKnobs = knobs
+        var read = try PropertyListDecoder().decode(InstrumentSetup.self, from: try PropertyListEncoder().encode(setup))
+        XCTAssertEqual(read, setup)
+        XCTAssertEqual(read.effectKnobs, knobs)
+        read.effects[0].isOn = false
+        XCTAssertEqual(read.effectKnobs, knobs)
+        read.effects = []
+        XCTAssertEqual(read.effectKnobs, KnobAssignments())
+        // A setup of an earlier version.
+        var values = try XCTUnwrap(try PropertyListSerialization.propertyList(from: try PropertyListEncoder().encode(setup), format: nil) as? [String: Any])
+        values["effectKnobs"] = nil
+        let old = try PropertyListDecoder().decode(InstrumentSetup.self, from: try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0))
+        XCTAssertEqual(old.effects.count, 1)
+        XCTAssertEqual(old.effectKnobs, KnobAssignments())
+    }
+
+    func testValuesOfSeveralPluginsGoAsOneList() {
+        let id = UUID(), values = EffectValues()
+        let layout = KnobLayout([.macro(0), .control(PluginControl(number: 1, name: "Mix", effect: id)), .control(cutoff)], revision: 4)
+        values.setLayout(layout, now: 10)
+        func merged(_ now: Double, revision: Int = 4) -> [Double]? { values.merged([0.1, 0, 0.3], ["a", "", "c"], revision: revision, now: now)?.values }
+        XCTAssertNil(merged(10.5), "the effect hasn't reported yet")
+        XCTAssertEqual(merged(11), [0.1, 0, 0.3], "and isn't waited for any longer")
+        values.take([0, 0.9, 0], ["", "b", ""], from: id, revision: 3)
+        XCTAssertNil(merged(10.5), "that was of an earlier layout")
+        values.take([0, 0.2, 0], ["", "b", ""], from: id, revision: 4)
+        XCTAssertEqual(merged(10.5), [0.1, 0.2, 0.3])
+        XCTAssertEqual(values.merged([0.1, 0, 0.3], ["a", "", "c"], revision: 4, now: 10.5)?.texts, ["a", "b", "c"])
+        XCTAssertNil(merged(10.5, revision: 5))
+        values.setLayout(KnobLayout([.macro(0)], revision: 5), now: 12)
+        XCTAssertEqual(values.merged([0.1], ["a"], revision: 5, now: 12)?.values, [0.1])
+    }
 }

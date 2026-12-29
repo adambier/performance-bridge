@@ -3,7 +3,7 @@ import Foundation
 // What each of the Roto-Control's knobs controls in the hosted instrument: a macro, a control the user
 // has assigned, or nothing; and the file of assignments. No Apple code.
 
-/// One of an instrument's controls (an Audio Unit's parameter), by the number and the name the plugin gave
+/// One of an instrument's controls, or of an effect's after it (an Audio Unit's parameter), by the number and the name the plugin gave
 /// as it opened, before a preset could rename it. Both must match for it to be the same control: an
 /// update of the plugin may number its controls anew.
 public struct PluginControl: Codable, Hashable, Sendable {
@@ -11,11 +11,14 @@ public struct PluginControl: Codable, Hashable, Sendable {
     public var number: UInt64
     /// Its name.
     public var name: String
+    /// The effect whose control it is, by its place in the setup (`EffectSetup.id`), or `nil` for the instrument's own.
+    public var effect: UUID?
 
     /// Makes a control.
-    public init(number: UInt64, name: String) {
+    public init(number: UInt64, name: String, effect: UUID? = nil) {
         self.number = number
         self.name = name
+        self.effect = effect
     }
 }
 
@@ -44,8 +47,8 @@ public enum KnobContent: Equatable, Sendable {
     case macro(Int)
     /// A control the user assigned.
     case control(PluginControl)
-    /// A control the user assigned that the instrument no longer has under its number and name. The knob
-    /// does nothing.
+    /// A control the user assigned that the instrument no longer has under its number and name, or one of an effect that
+    /// isn't loaded now. The knob does nothing.
     case missing(PluginControl)
 
     /// Whether turning the knob moves something.
@@ -179,19 +182,35 @@ public struct KnobAssignments: Codable, Equatable, Sendable {
     }
 
     /// The knobs' names, before they are shortened: for a macro its own (`nil` for "Macro 1" and so on), and
-    /// for an assigned control the one the user typed, or else the one the plugin gives it now.
-    public func labels(_ layout: KnobLayout, macros: [String?], controls: [UInt64: String]) -> [String?] {
+    /// for an assigned control the one the user typed, or else the one the plugin gives it now: the instrument in `controls`,
+    /// and each effect in `effects`.
+    public func labels(_ layout: KnobLayout, macros: [String?], controls: [UInt64: String], effects: [UUID: [UInt64: String]] = [:]) -> [String?] {
         layout.contents.enumerated().map { knob, content in
             switch content {
             case .empty, .missing: return nil
             case .macro(let macro): return macros.indices.contains(macro) ? macros[macro] : nil
             case .control(let control):
                 if let label = self[knob]?.label { return label }
-                let name = controls[control.number]?.trimmingCharacters(in: .whitespaces) ?? ""
+                let names = control.effect.map { effects[$0] ?? [:] } ?? controls
+                let name = names[control.number]?.trimmingCharacters(in: .whitespaces) ?? ""
                 return name.isEmpty ? control.name : name
             }
         }
     }
+}
+
+/// All that the user has assigned for one instrument of the setup.
+public struct AssignedKnobs: Equatable, Sendable {
+    /// The instrument's own controls: the same for every copy of it.
+    public var own: KnobAssignments
+    /// The controls of the effects after this copy. On its knob, one of these goes before one of `own`.
+    public var effects: KnobAssignments
+
+    /// Makes the assignments of an instrument and its effects.
+    public init(own: KnobAssignments = KnobAssignments(), effects: KnobAssignments = KnobAssignments()) { (self.own, self.effects) = (own, effects) }
+
+    /// What is assigned to each knob.
+    public var all: KnobAssignments { KnobAssignments(effects.all + own.all) }
 }
 
 /// A change the user makes to the knobs, with its name for Undo in the Edit menu.
@@ -217,6 +236,22 @@ public enum KnobChange: Equatable, Sendable {
         return changed
     }
 
+    /// The same for an instrument with effects. A knob is cleared of both kinds, so that a control that was hidden by an
+    /// effect's doesn't come back in its place.
+    public func applied(to knobs: AssignedKnobs, macroCount: Int) -> AssignedKnobs {
+        var changed = knobs
+        switch self {
+        case .assign(let control, _) where control.effect != nil: changed.effects = applied(to: knobs.effects, macroCount: macroCount)
+        case .assign(_, let knob):
+            changed.own = applied(to: knobs.own, macroCount: macroCount)
+            changed.effects.clear(knob)
+        case .rename(let knob, _):
+            if knobs.effects[knob] != nil { changed.effects = applied(to: knobs.effects, macroCount: macroCount) } else { changed.own = applied(to: knobs.own, macroCount: macroCount) }
+        case .clear, .restoreMacros: changed = AssignedKnobs(own: applied(to: knobs.own, macroCount: macroCount), effects: applied(to: knobs.effects, macroCount: macroCount))
+        }
+        return changed
+    }
+
     /// The change's name, to follow "Undo", with a knob's number as Settings shows it (e.g., "Clear Knob 3 on Page 2").
     public func title(macroCount: Int, hasWindowKnobs: Bool = false) -> String {
         switch self {
@@ -234,6 +269,9 @@ public enum KnobChange: Equatable, Sendable {
 }
 
 extension KnobAssignments {
+    /// Takes away the controls of effects that aren't among these.
+    mutating func keepEffects(_ ids: Set<UUID>) { all.removeAll { $0.control.effect.map { !ids.contains($0) } ?? true } }
+
     /// The first knob whose assignment differs from `other`'s, to show where something changed.
     public func firstDifference(from other: KnobAssignments) -> Int? {
         (0..<KnobLayout.maximumKnobs).first { self[$0] != other[$0] }

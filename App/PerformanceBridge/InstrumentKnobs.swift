@@ -55,7 +55,7 @@ struct InstrumentKnobsView: View {
             chosenPage = knob / KnobLayout.pageSize
             instruments.undoneKnob = nil
         }
-        Text("Choose a control for a knob here, or use LEARN on the Roto-Control: in PLUGIN mode, press LEARN, turn a knob, then move a control in the instrument’s window. Press LEARN again when you’re done.")
+        Text("Choose a control for a knob here, or use LEARN on the Roto-Control: in PLUGIN mode, press LEARN, turn a knob, then move a control in the window of the instrument or of one of its effects. Press LEARN again when you’re done.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -75,7 +75,7 @@ struct InstrumentKnobsView: View {
     private var page: Int { min(chosenPage, pageCount - 1) }
 
     private var hasMissing: Bool {
-        instruments.layout.contents.contains { if case .missing = $0 { return true } else { return false } }
+        instruments.layout.contents.contains { if case .missing(let control) = $0 { return !instruments.waitsForEffect(control) } else { return false } }
     }
 
     private var rows: some View {
@@ -162,10 +162,13 @@ private struct KnobRow: View {
         switch instruments.layout[knob] {
         case .empty: return "None"
         case .macro(let macro): return instruments.title(ofMacro: macro)
-        case .control(let control): return control.name
-        case .missing(let control): return "\(control.name) (not found)"
+        case .control(let control): return title(control)
+        case .missing(let control): return title(control) + (instruments.waitsForEffect(control) ? " (effect not loaded)" : " (not found)")
         }
     }
+
+    /// A control's name, after its effect's if it is one of an effect's.
+    private func title(_ control: PluginControl) -> String { (instruments.effect(of: control).map { "\($0.effect.name): " } ?? "") + control.name }
 
     /// The name the knob has: one to type for an assigned control, and a macro's own.
     @ViewBuilder

@@ -255,8 +255,8 @@ is in, as if the device had said it again.
     Choir" the second's change was about as small as between two notes played alike.
   - In build 858 with a Roto-Control, a preset with one part, chosen in Analog Lab V's window, put its four names on the knobs. A
     Multi chosen there then put its own four on them. Both times the first knob moved the first macro in the window.[^names-sitting]
-  - Not yet seen: a saved Multi restored, and the knobs going back to a preset with one part after a Multi. The app froze twice
-    while it activated Analog Lab V with a Multi in its saved state, and the test ended there.[^names-sitting]
+  - Build 858 froze twice while it activated Analog Lab V with a Multi in its saved state.[^names-sitting] Build 874 activated it twice, and the Multi
+    came back with its four names and with knob 1 where it had been left. A preset with one part, chosen after it, then put its own names on the knobs.[^stage-b-sitting]
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
   pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
   other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
@@ -606,10 +606,10 @@ same plugin hash as an ordinary plugin. An instrument with 9 to 16 macros needs 
 
 ## 9. Assigning controls to knobs
 
-Any knob can be given a control of the loaded instrument, with a name of the user's choosing.
+Any knob can be given a control of the loaded instrument or, with LEARN, of one of its effects, with a name of the user's choosing.
 
 1. With the Roto-Control in PLUGIN mode, press LEARN. The device shows its own learn screens.
-2. Turn the knob to assign, and move the control in the instrument's window. The knob's screen takes the control's name.
+2. Turn the knob to assign, and move the control in the window of the instrument or of the effect. The knob's screen takes the control's name.
 3. Repeat for other knobs.
 4. Press LEARN again to finish. The other names come back, and each new knob goes to its control's position.
 
@@ -634,6 +634,11 @@ changed (Adam).
 - Assignments belong to the instrument, not to the preset, and are in "Knob Assignments.plist". The Roto-Control stores
   only what it learns with LEARN, which the app doesn't use again. A file that can't be read is kept under another name, never over an earlier one.
   One with assignments this version can't use (e.g., for a knob past the last page) is copied before anything is saved.
+- **An effect's control** (Adam, 2026-12-28) belongs to that one instrument in the list and is saved with it in "Instruments.plist", with the effect's place in the setup. So it
+  stays with the effect when the effect is moved or turned off, and it goes when the effect is removed. On its knob it goes before a control of the instrument's own. Clearing the knob takes
+  both away. While the effect isn't loaded or doesn't answer, the knob is blank and the Knobs list says "effect not loaded". Each effect is read on a queue of its own, so that one that
+  is stuck doesn't hold up the instrument's knobs, except for up to 1 s after a change to them. Run with stand-in plugins,[^stand-in] and not yet with a real effect or the Roto-Control. The Knobs list
+  doesn't offer the effects' controls yet, since that waits for a review of the screen.
 - A control is saved with its number and the name the plugin gave it as it opened, before a preset was
   restored. Both must match. Where they don't, the knob is blank and the list says "not found", so that another
   control isn't moved. This can't catch an update that swaps the numbers of two controls with the same name. None of the
@@ -655,7 +660,7 @@ changed (Adam).
 **How LEARN works** (`docs/ROTO-CONTROL.md`, tests 23 and 24). Under the hash Bitwig's integration uses, pressing LEARN sent nothing, so the
 app lists its page under one of its own.
 
-- In learn mode a turned knob sends nothing. The app offers each control the user moves (LEARN PARAM), and the device answers with the knob
+- In learn mode a turned knob sends nothing. The app watches the chosen instrument and its effects, and no other instrument. It offers each control the user moves (LEARN PARAM), and the device answers with the knob
   that took it, or not at all if none was turned. The app sends nothing else until LEARN is off.
 - After a knob was learned, the device asked for that knob alone under that hash. So the app lists the page under a new hash once
   LEARN is off. The number in the hash is kept in the app's preferences (`instrumentPageRound`). If it is lost, the app
@@ -808,7 +813,7 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     value sent again, Memory V's second copy had the old value in most runs. With it, the copy had the new one in all of them.
 ## 10. Several instruments, effects, and the tempo
 
-Stage B, built on 2026-12-28 to an outline that Adam decided on 2026-12-23 and 2026-12-24, and not yet run with real plugins or devices. What follows describes the code. What it expects of macOS, the plugins, and the
+Stage B, built on 2026-12-28 to an outline that Adam decided on 2026-12-23 and 2026-12-24. The first three of eight parts of a session with real plugins and the Roto-Control were run that day with build 874 ("First session", below). What follows describes the code. What it expects of macOS, the plugins, and the
 Roto-Control is an inference where it carries no footnote.
 
 **Several instruments.** Up to eight, one page of the Roto-Control's plugin list. Each has an `AVAudioEngine` of its own and plays to its
@@ -821,7 +826,7 @@ its macros go on the knobs, and Settings shows it. Choosing one in Settings give
 pages under a hash of its own, since the device stores what it has learned under the hash (section 9).
 
 **Loading.** Plugins load one after another, so that a new process can be told to be the new plugin's. The next one goes on once macOS has answered, or after 20 s. macOS has been observed
-to put a second instrument in the process of the one before (section 3), so a process that may hold more than one plugin is never ended. A plugin that hangs in such a process is
+to put a second instrument in the process of the one before (section 3), and to run Analog Lab V, Pigments, ValhallaDelay, and ValhallaRoom, all version 2 plugins, in one process.[^stage-b-sitting] If one of them crashes, all should stop (an inference). So a process that may hold more than one plugin is never ended. A plugin that hangs in such a process is
 left as it is.
 
 **Effects.** Up to eight after each instrument, in the order of the list, each an Audio Unit of the type `aufx` or `aumf` in a process of its own, with its own window and
@@ -846,12 +851,24 @@ saved state.
 
 **Stop All Notes,** in both menus, sends every instrument a note-off for each note it was sent, the pedals up, and "all notes off" and "all sound off" on each channel that was used.
 
+**First session on the devices (2026-12-28),** with build 874, Analog Lab V, Pigments, and a buffer of 128 samples.[^stage-b-sitting]
+
+- **Two instruments at once** played from one keyboard. Some static went away with another preset. macOS logged two overloads in the first minutes, 0.9 s apart, and none in the 3 min 40 s after them.
+- **MIDI inputs:** a keyboard unchecked for Pigments played only Analog Lab V, and played both once it was checked again.
+- **SEL** chose either instrument, both ways, with its names and positions on the knobs. LEARN then put Delay Volume on Analog Lab V's knob 5.
+  In a first try the control was moved in the window of the instrument that didn't have the knobs, and nothing said so.
+- **Effects:** ValhallaDelay and ValhallaRoom were heard on Pigments, were reordered, and could be turned off and on. Adding one while a chord was held and then let go left no note behind.
+  It also ends a note that is still held, since every note is ended once the audio is back.
+- **LEARN took no control of ValhallaDelay's.** It watched only the instrument then (section 9).
+- **An effect that quits:** Animoog Z Effect, a version 3 plugin, ran in a process of its own. That process was ended while Pigments played. The app started the audio again without it 10.3 s later and showed the effect's
+  warning. The wait is macOS's, which tells the app that late (section 3). Reload brought the effect back in about 2 s.
+
 **To try on the devices:**
 
-- two and three instruments at once: whether the sound is clean, and what the buffer size must be;
-- an input that plays two instruments, and one that plays only one;
-- choosing an instrument with SEL, and LEARN right after it;
-- an effect chain: adding, reordering, turning off, and an effect whose process ends;
+- three instruments at once, and what the buffer size must be then;
+- an effect's control on a knob, with LEARN;
+- Analog Lab V's knobs 5 to 8 and its sliders on page 2, with a Multi and with one part;
+- "MIDI clock" for each instrument;
 - a version 3 instrument (e.g., Model D) loaded after a version 2 one, whose process then ends: the app must say that it stopped;
 - a chord held while the audio interface is unplugged and let go before it is plugged in again: no note may stay;
 - the tempo and the transport in an arpeggiator and in a delay, by hand and from a clock;
@@ -863,6 +880,8 @@ saved state.
     window's knobs in the order 1, 5, 2, 6, 3, 7, 4, 8, entry 9 is Master, and entries 11 to 19 are the sliders. That order, and that a
     parameter's number in the table is the one a host gets, were checked against the values and the window of one Multi. For a preset
     with one part both are inferences. 1,385 of the tables were of one part and 143 of two.
+[^stage-b-sitting]: 2026-12-28, 6:59 to 8:01 p.m. PST, build 874 (commit `d6dc3f8`), macOS 27.2.1. What was heard and seen is Adam's report. The processes, the times, and the overloads are from macOS's log and the list
+    of processes.
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
