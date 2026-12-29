@@ -128,7 +128,7 @@ struct InstrumentsView: View {
                     .accessibilityLabel("Instrument")
                     .accessibilityValue(item.name)
                     if item.canLoad {
-                        Button(item.needsReload ? "Reload" : "Activate") { instruments.load(item.id) }
+                        Button(item.needsReload ? "Reload" : item.isWaiting ? "Try Again" : "Activate") { instruments.load(item.id) }
                             .fixedSize()
                     } else {
                         Button("Show Window") { instruments.showWindow(item.id) }
@@ -167,8 +167,8 @@ struct InstrumentsView: View {
         }
         if let state = state(item) { note(state.text, isProblem: state.isProblem) }
         if item.canLoadWithoutSound {
-            // Reload where the button beside the instrument says Reload.
-            let verb = item.needsReload ? "Reload" : "Activate"
+            // In step with the button beside the instrument.
+            let verb = item.needsReload ? "Reload" : item.isWaiting ? "Try" : "Activate"
             note("If \(item.name) doesn’t load with its saved sound, \(verb.lowercased()) it without that sound. The saved sound is then set aside.")
             Button("\(verb) Without Saved Sound") { instruments.loadWithoutSound(item.id) }
         }
@@ -198,8 +198,8 @@ struct InstrumentsView: View {
     /// What the instrument is doing, where it isn't simply playing.
     private func state(_ item: HostedInstrument) -> (text: String, isProblem: Bool)? {
         let name = item.name
-        if item.isHeld, item.setup.isActive {
-            return ("Performance Bridge quit while instruments were loading, so \(name) wasn’t activated this time. To try again, click Activate.", true)
+        if item.isWaiting {
+            return ("Performance Bridge quit while instruments were loading, so \(name) hasn’t been loaded again. To load it, click Try Again. To leave it off, click Deactivate.", true)
         }
         switch item.status.phase {
         case .none: return nil

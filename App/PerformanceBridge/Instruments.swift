@@ -34,6 +34,9 @@ struct HostedInstrument: Identifiable {
     /// Whether it stopped by itself, doesn't respond, or didn't load, so that it is reloaded, not activated.
     var needsReload: Bool { status.phase.isFault }
 
+    /// Whether it is active but not loaded, because the app last ended while instruments were loading: the user says when to try again.
+    var isWaiting: Bool { isHeld && setup.isActive }
+
     /// Whether there is something to load: it isn't loaded or loading.
     var canLoad: Bool { status.phase != .loading && status.phase != .loaded }
 
@@ -52,7 +55,7 @@ struct HostedInstrument: Identifiable {
 
     /// What it is doing, in a word or two.
     var state: String {
-        if isHeld, setup.isActive { return "Not Activated" }
+        if isWaiting { return "Waiting" }
         switch status.phase {
         case .none: return "Inactive"
         case .loading: return "Activating"
