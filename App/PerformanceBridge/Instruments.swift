@@ -718,7 +718,7 @@ struct InstrumentsView: View {
         }
         if let state { note(state.text, isProblem: state.isProblem) }
         if instruments.owner == .program {
-            note("While no instrument is active, Bitwig Studio can use the Roto-Control’s PLUGIN mode. In Bitwig Studio, choose “\(BridgeSettings.defaultRotoHostPortName)” as the MIDI input and output of its Roto-Control controller.")
+            note("While no instrument is active, the Roto-Control’s PLUGIN mode goes to the DAW, if one is connected (see the Connections tab).")
         }
         if instruments.canLoadWithoutSound {
             // Reload where the button beside the instrument says Reload.
@@ -767,7 +767,7 @@ struct InstrumentsView: View {
     private var state: (text: String, isProblem: Bool)? {
         let name = instruments.name
         if instruments.isHeld, instruments.owner == .instruments {
-            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t activated this time. To try again, click Activate. To let Bitwig Studio use PLUGIN mode, click Deactivate.", true)
+            return ("Performance Bridge quit while \(name) was loading, so \(name) wasn’t activated this time. To try again, click Activate. To leave PLUGIN mode to a DAW, click Deactivate.", true)
         }
         switch instruments.status.phase {
         case .none: return nil

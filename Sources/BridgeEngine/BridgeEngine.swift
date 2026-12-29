@@ -110,16 +110,23 @@ public struct BridgeSettings: Equatable, Sendable {
     /// 2026-11-01), so it turns this off when a Launch Control or the E16 is chosen.
     public var rotoEnabled = true
     /// The name of the virtual MIDI port the app publishes for a DAW's Roto-Control integration (run
-    /// with Bitwig Studio's), or `nil` for none (the default for now: docs/PLUGIN-MODE-PLAN.md). With it,
-    /// PLUGIN mode and the transport switches go to whatever uses the port; MIX mode stays on
-    /// TotalMix FX unless `rotoHostHasMixMode`.
+    /// with Bitwig Studio's), or `nil` for none, the default. With it, the transport switches go to whatever
+    /// uses the port, and so does PLUGIN mode unless `pluginModeOwner` is the app's instrument; MIX mode stays
+    /// on TotalMix FX unless `rotoHostHasMixMode`.
     public var rotoHostPortName: String?
     /// Whether the program on `rotoHostPortName` has MIX mode too: for a user without TotalMix FX,
-    /// or away from the interface (Adam, 2026-12-06). It changes only when set, never by itself.
+    /// or away from the interface (Adam, 2026-12-06). It changes only when the user changes it, never by
+    /// itself. Without that port it has no effect.
     public var rotoHostHasMixMode = false
-    /// Whether PLUGIN mode and the transport switches start with that program or with the instrument
-    /// the app hosts itself (`setPluginModeOwner(_:)` changes it).
+    /// Whether pressing both of the Roto-Control's arrow buttons chooses who has MIX mode (Adam, 2026-12-23):
+    /// TotalMix FX with "MIX-TRACKS" on the device's screen, and the program on `rotoHostPortName` with "MIX-RTN".
+    public var rotoArrowsChooseMixer = false
+    /// Whether PLUGIN mode starts with that program or with the instrument the app hosts itself
+    /// (`setPluginModeOwner(_:)` changes it).
     public var pluginModeOwner = RotoPluginModeOwner.program
+    /// Whether the app can host an instrument, so that the engine follows the Roto-Control's mode also without that
+    /// port, for an instrument activated while the device is in PLUGIN mode.
+    public var hostsInstruments = false
     /// Whether the SysEx passed between the Roto-Control and that program is logged, for tests.
     public var logsRotoRelay = false
     /// The usual name for `rotoHostPortName`. It must not contain the Roto-Control's own port name
@@ -156,9 +163,8 @@ public struct BridgeSettings: Equatable, Sendable {
         self.retryInterval = retryInterval
     }
 
-    /// Takes up the options for trying the relay to a DAW before the app has settings for
-    /// it: `--daw` publishes the port, `--mix-to-daw` gives it MIX mode too, and
-    /// `--log-relay` logs what passes.
+    /// Takes up the options for the relay to a DAW: `--daw` publishes the port, `--mix-to-daw` gives it MIX
+    /// mode too, both whatever the app's settings say, and `--log-relay` logs what passes.
     public mutating func takeRotoHostOptions(from arguments: [String]) {
         if arguments.contains("--daw") || arguments.contains("--mix-to-daw") { rotoHostPortName = Self.defaultRotoHostPortName }
         if arguments.contains("--mix-to-daw") { rotoHostHasMixMode = true }
@@ -220,10 +226,12 @@ public struct BridgeStatus: Equatable, Sendable {
     public var rotoHostPortOpen = false
     /// Whether something on that port has been heard and still answers.
     public var rotoHostAnswering = false
-    /// Whether that port has MIX mode too.
+    /// Whether that port has MIX mode.
     public var rotoHostHasMixMode = false
-    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on, or with the
-    /// app's own instrument as `pluginModeOwner`.
+    /// Whether the Roto-Control's arrow buttons choose who has it (`BridgeSettings.rotoArrowsChooseMixer`).
+    public var rotoArrowsChooseMixer = false
+    /// Whether the Roto-Control is in PLUGIN mode. Known only with the virtual port on, or where the app can host an
+    /// instrument (`BridgeSettings.hostsInstruments`).
     public var rotoInPluginMode = false
     /// Who has PLUGIN mode.
     public var pluginModeOwner = RotoPluginModeOwner.program
@@ -320,6 +328,9 @@ public final class BridgeEngine: @unchecked Sendable {
     /// Called with the new layout whenever the app changes it (order, new-page option, or labels),
     /// so the app can save it. Set it before `start()`.
     public var onLayoutChange: (@Sendable (PerformanceLayout) -> Void)?
+    /// Called with whether the program on the virtual port now has MIX mode, whenever the Roto-Control's arrow
+    /// buttons change that, so the app can save it: for the program, once it has answered. Called with the lock released.
+    public var onRotoHostHasMixModeChange: (@Sendable (Bool) -> Void)?
     /// Called with whether the E16 now uses channel strips whenever the layout changes, on the
     /// device's Shift page or in the app, so the app can save it (`e16FourChannelStrips`). Called
     /// with the lock released.
@@ -413,9 +424,11 @@ public final class BridgeEngine: @unchecked Sendable {
     init(settings: BridgeSettings, clock: @escaping @Sendable () -> Double) {
         self.settings = settings
         self.clock = clock
-        roto = RotoSession(id: rotoID, relays: settings.rotoEnabled && settings.rotoHostPortName != nil,
-                           hostHasMixMode: settings.rotoHostHasMixMode, pluginModeOwner: settings.pluginModeOwner)
+        let hasPort = settings.rotoHostPortName != nil
+        roto = RotoSession(id: rotoID, relays: settings.rotoEnabled && (hasPort || settings.hostsInstruments),
+                           hostHasMixMode: hasPort && settings.rotoHostHasMixMode, pluginModeOwner: settings.pluginModeOwner)
         roto.logsRelay = settings.logsRotoRelay
+        _ = roto.setArrowsChooseMixer(hasPort && settings.rotoArrowsChooseMixer, hub: &hub, now: 0)
         var rows: [LaunchControlModel: LaunchControlSendRows] = [:]
         for model in LaunchControlModel.allCases {
             rows[model] = LaunchControlSendRows(layout: model, choices: settings.launchControlSends[model] ?? [])
@@ -1026,14 +1039,24 @@ public final class BridgeEngine: @unchecked Sendable {
     /// Gives the Roto-Control's MIX mode to the program on the virtual port, or takes it back for
     /// TotalMix FX, at once. Does nothing without the port (`BridgeSettings.rotoHostPortName`).
     public func setRotoHostHasMixMode(_ on: Bool) {
+        guard settings.rotoHostPortName != nil else { return }
         lock.lock()
         carryOut(roto.setHostHasMixMode(on, hub: &hub, now: now))
         lock.unlock()
         publishStatusIfChanged()
     }
 
-    /// Gives PLUGIN mode and the transport switches to the app's own instrument or to the program on the
-    /// virtual port, at once.
+    /// Sets whether the Roto-Control's arrow buttons choose who has MIX mode, at once. Does nothing without
+    /// the port (`BridgeSettings.rotoHostPortName`).
+    public func setRotoArrowsChooseMixer(_ on: Bool) {
+        guard settings.rotoHostPortName != nil else { return }
+        lock.lock()
+        carryOut(roto.setArrowsChooseMixer(on, hub: &hub, now: now))
+        lock.unlock()
+        publishStatusIfChanged()
+    }
+
+    /// Gives PLUGIN mode to the app's own instrument or to the program on the virtual port, at once.
     public func setPluginModeOwner(_ owner: RotoPluginModeOwner) {
         lock.lock()
         carryOut(roto.setPluginModeOwner(owner, hub: &hub, now: now))
@@ -1116,13 +1139,16 @@ public final class BridgeEngine: @unchecked Sendable {
         if let round = step.pageRound { onInstrumentPageRound?(round) }
         if let learned = step.learnedKnob { onInstrumentKnobLearned?(learned) }
         if let learning = step.learning { onInstrumentLearning?(learning) }
+        if let hasIt = step.hostHasMixMode { onRotoHostHasMixModeChange?(hasIt) }
         publishStatusIfChanged()
     }
 
     private func fromRotoHost(_ bytes: [UInt8]) {
         lock.lock()
-        carryOut(roto.fromHost(bytes, hub: &hub, now: now))
+        let step = roto.fromHost(bytes, hub: &hub, now: now)
+        carryOut(step)
         lock.unlock()
+        if let hasIt = step.hostHasMixMode { onRotoHostHasMixModeChange?(hasIt) }
         publishStatusIfChanged()
     }
 
@@ -1200,7 +1226,8 @@ public final class BridgeEngine: @unchecked Sendable {
             dispatch(hub.refreshChannels(now: now))
         }
         dispatch(hub.tick(now: now))
-        carryOut(roto.tick(hub: &hub, now: now))
+        let rotoStep = roto.tick(hub: &hub, now: now)
+        carryOut(rotoStep)
         if var lc = lcDriver {
             let step = lc.tick(hub: &hub, now: now)
             lcDriver = lc
@@ -1214,6 +1241,7 @@ public final class BridgeEngine: @unchecked Sendable {
             dispatch(step.core)
         }
         lock.unlock()
+        if let hasIt = rotoStep.hostHasMixMode { onRotoHostHasMixModeChange?(hasIt) }
         publishStatusIfChanged()
     }
 
@@ -1277,6 +1305,7 @@ public final class BridgeEngine: @unchecked Sendable {
         status.rotoHostPortOpen = hostPort != nil
         status.rotoHostAnswering = roto.hostAnswers
         status.rotoHostHasMixMode = roto.hostHasMixMode
+        status.rotoArrowsChooseMixer = roto.arrowsChooseMixer
         status.rotoInPluginMode = roto.isInPluginMode
         status.pluginModeOwner = roto.pluginModeOwner
         status.controllerSourceIDs = Set([midi, lcMIDI, e16MIDI].compactMap { $0?.source.uniqueID })

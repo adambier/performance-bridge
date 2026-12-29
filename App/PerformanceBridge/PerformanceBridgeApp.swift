@@ -4,9 +4,9 @@
 // outgoing port and the Roto-Control's MIDI ports. make-app.sh builds the app bundle, with Sparkle.
 // The hardware controller is chosen in Settings → Connections. `--launch-control xl3`, `lc3`, or
 // `lc3-sim` (`LaunchControlSetting(arguments:)`) overrides it, e.g., for the Launch Control 3's
-// layout on an XL 3, which Settings doesn't offer. `--daw` publishes a MIDI port for a
-// DAW's Roto-Control integration, which then has PLUGIN mode; `--mix-to-daw` gives it MIX mode
-// too; `--log-relay` prints what passes (docs/PLUGIN-MODE-PLAN.md, "In the app").
+// layout on an XL 3, which Settings doesn't offer. `--daw` turns on the DAW connection whatever
+// Settings says, and `--mix-to-daw` starts it with MIX mode too; `--log-relay` prints what passes
+// (docs/PLUGIN-MODE-PLAN.md, "In the app").
 
 import AppKit
 import SwiftUI
@@ -395,6 +395,34 @@ struct SavedSettings: Equatable {
     }
 }
 
+/// The settings of the Roto-Control's connection to a DAW, in the user defaults.
+struct DAWSettings: Equatable {
+    /// Whether the app publishes a MIDI port for the DAW. Off by default, except with the Instruments feature on, which
+    /// always had that port before there was a setting.
+    var isOn = false
+    /// Whether the DAW has MIX mode, and not TotalMix FX.
+    var hasMixer = false
+    /// Whether pressing both of the Roto-Control's arrow buttons switches between the two.
+    var arrowsChooseMixer = true
+
+    private enum Key {
+        static let isOn = "connectsDAW"
+        static let hasMixer = "dawHasMixer"
+        static let arrowsChooseMixer = "arrowsChooseMixer"
+    }
+
+    static func load(_ defaults: UserDefaults = .standard) -> DAWSettings {
+        DAWSettings(isOn: defaults.object(forKey: Key.isOn) as? Bool ?? InstrumentController.isOn,
+                    hasMixer: defaults.bool(forKey: Key.hasMixer),
+                    arrowsChooseMixer: defaults.object(forKey: Key.arrowsChooseMixer) as? Bool ?? true)
+    }
+
+    // Each is saved alone, so that a default the user hasn't touched stays a default.
+    func saveIsOn(_ defaults: UserDefaults = .standard) { defaults.set(isOn, forKey: Key.isOn) }
+    func saveHasMixer(_ defaults: UserDefaults = .standard) { defaults.set(hasMixer, forKey: Key.hasMixer) }
+    func saveArrowsChooseMixer(_ defaults: UserDefaults = .standard) { defaults.set(arrowsChooseMixer, forKey: Key.arrowsChooseMixer) }
+}
+
 /// The engine and its latest status, for the menu.
 @MainActor
 final class BridgeModel: ObservableObject {
@@ -467,6 +495,40 @@ final class BridgeModel: ObservableObject {
     func setE16Meters(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.e16MetersKey)
         engine.setE16Meters(on)
+    }
+
+    /// The DAW connection's settings, saved when changed here or, for the mixer, with the Roto-Control's arrow buttons.
+    @Published private(set) var daw = DAWSettings.load()
+    /// Whether the DAW connection was turned on from the command line, so that Settings can't turn it off.
+    let dawFromCommandLine: Bool = {
+        var settings = BridgeSettings()
+        settings.takeRotoHostOptions(from: CommandLine.arguments)
+        return settings.rotoHostPortName != nil
+    }()
+    /// Whether the DAW connection is on, by either.
+    var connectsDAW: Bool { daw.isOn || dawFromCommandLine }
+
+    /// Turns the DAW connection on or off, and saves it. The engine makes its MIDI port when it starts, so it starts
+    /// again, unless it uses another hardware controller.
+    func setConnectsDAW(_ on: Bool) {
+        guard on != daw.isOn else { return }
+        daw.isOn = on
+        daw.saveIsOn()
+        if engine.settings.rotoEnabled { apply(SavedSettings.load(), chosenByUser: false) }
+    }
+
+    /// Gives the Roto-Control's MIX mode to the DAW or to TotalMix FX: at once, and saved.
+    func setDAWHasMixer(_ on: Bool) {
+        daw.hasMixer = on
+        daw.saveHasMixer()
+        engine.setRotoHostHasMixMode(on)
+    }
+
+    /// Sets whether the Roto-Control's arrow buttons switch MIX mode between the two: at once, and saved.
+    func setArrowsChooseMixer(_ on: Bool) {
+        daw.arrowsChooseMixer = on
+        daw.saveArrowsChooseMixer()
+        engine.setRotoArrowsChooseMixer(on)
     }
 
     /// The key for one layout's send rows: the XL 3 has two and the Launch Control 3 one (its top
@@ -670,11 +732,13 @@ final class BridgeModel: ObservableObject {
             ?? saved.controller.launchControl.map { LaunchControlSetting(layout: $0) }
         settings.e16Enabled = settings.launchControl == nil && saved.controller == .e16
         settings.rotoEnabled = settings.launchControl == nil && !settings.e16Enabled
+        let daw = DAWSettings.load()
+        if daw.isOn { settings.rotoHostPortName = BridgeSettings.defaultRotoHostPortName }
+        settings.rotoHostHasMixMode = daw.hasMixer
+        settings.rotoArrowsChooseMixer = daw.arrowsChooseMixer
         settings.takeRotoHostOptions(from: CommandLine.arguments)
-        // With the app's own instrument, the port is there for the other choice too, so that a program
-        // can be set up for it once.
         if InstrumentController.isOn {
-            settings.rotoHostPortName = BridgeSettings.defaultRotoHostPortName
+            settings.hostsInstruments = true
             settings.pluginModeOwner = InstrumentController.savedOwner
         }
         if let brightness = UserDefaults.standard.object(forKey: e16BrightnessKey) as? Double {
@@ -725,6 +789,13 @@ final class BridgeModel: ObservableObject {
         engine.onE16LayoutChange = { four in
             UserDefaults.standard.set(four, forKey: "e16FourChannelStrips")
         }
+        engine.onRotoHostHasMixModeChange = { [weak self, weak engine] hasIt in
+            Task { @MainActor in
+                guard let self, let engine, self.engine === engine else { return }
+                self.daw.hasMixer = hasIt
+                self.daw.saveHasMixer()
+            }
+        }
         engine.onE16SendsChange = { outputs in
             UserDefaults.standard.set(outputs.map { $0 ?? -1 }, forKey: "e16Sends")
         }
@@ -749,6 +820,8 @@ final class BridgeModel: ObservableObject {
                 self.instruments?.engineChanged(status)
             }
         }
+        // As the engine starts, which `--mix-to-daw` can make other than what is saved.
+        daw.hasMixer = engine.settings.rotoHostHasMixMode
         instruments?.attach(engine)
         engine.start()
     }

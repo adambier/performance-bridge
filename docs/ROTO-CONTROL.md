@@ -76,13 +76,15 @@ words ("inference", "untested").
     firmware 4.0.0.
 [^test-25]: [Test 25](#test-25-2026-12-26-the-second-page-and-learn-on-it) (2026-12-26), section 9; firmware not read again.
 [^test-26]: [Test 26](#test-26-2026-12-26-a-page-past-the-last-one) (2026-12-26), section 9; firmware not read again.
+[^test-27]: [Test 27](#test-27-2026-12-28-the-daw-connection-in-settings-with-bitwig-studio) (2026-12-28), section 9; firmware not read again.
+[^mcu-806]: Two logs of build 806 of the app with `--log-relay` (2026-12-26). In each, 16 SysEx messages beginning `F0 00 00 66` came in on the app's port: `10 00`, `11 00`, `17 00`, and so on. The first 16 came in MIX mode and were dropped; the second 16 came in PLUGIN mode and were passed on.
 [^totalmix-test-5]: Test 5 (2026-10-28) of the TotalMix FX tests,
     [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#test-5-2026-10-28-does-totalmix-fx-echo-a-command),
     section 6.
 [^totalmix-meters]: [docs/TOTALMIX-OSC.md](TOTALMIX-OSC.md#3-addresses-this-project-uses),
     section 3, "Meter colors".
 
-**Status.** Twenty-four tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21 to 24. Section 8 lists what is still
+**Status.** Twenty-seven tests so far (section 9), with firmware 3.3.0 where it was read, and 4.0.0 in tests 21 to 24. Section 8 lists what is still
 open.
 
 ## 1. Two interfaces
@@ -146,7 +148,7 @@ The Roto-Control drives MIX mode, and the host answers.
 |---|---|---|
 | SET MIX ALL TRACKS MODE | `0C 01 <set> <knobs> <switches> <send>` | All-tracks mode: eight tracks, one per knob. `set` is audio tracks (`00`) or master and return tracks (`01`). `knobs` is level (`00`), pan (`01`), or a send (`02`). `switches` is mute (`00`), solo (`01`), or record arm (`02`). `send` is the 0-based send the knobs control in send mode. |
 | SET MIX TRACK MODE | `0C 02 <page>` | Single-track mode: the controls of one track, in pages of eight. `page` is a page number (0, 1, 2), not the multiple of 8 the SysEx doc gives[^test-2]; see "Single-track pages" below. |
-| SET ALL TRACKS MODE | `0C 05 <set>` | The user switched between audio and master/return tracks. |
+| SET ALL TRACKS MODE | `0C 05 <set>` | The user switched between audio and master/return tracks, by pressing both arrow buttons. The arrows blink while the second set is shown. The press has been observed to do nothing in the single-track view and while the transport switches show.[^test-27] |
 | SET FIRST TRACK | `0A 06 <first:2>` | The user paged the tracks; `first` is a multiple of 8. |
 | ROTO SELECT TRACK | `0A 09 <index:2>` | The user selected a track. |
 | TOGGLE TRACK GROUPING | `0C 06 <index:2>` | The user toggled grouping on the selected track. Pressing the (+) button by itself sends nothing; it blinks green until pressed again (seen).[^test-12] |
@@ -188,7 +190,7 @@ table (the SysEx doc's Appendix A, not reproduced here), and `grouped` is `00` o
 - **Strips outlast the host.** Left in MIX mode between the host quitting and a new handshake, the Roto-Control keeps the strips it was last sent: track 1's name and color, sent in one run, still showed in the next. A power cycle clears them, and so does switching to another mode and back[^test-2].[^test-3] So a host should send all eight strips on every connection, blanking any it does not use.
 - **Track colors.** The color scheme in TRACK DETAILS sets each strip's color, and the SysEx doc's table gives the colors seen.[^test-2]
 - **Meter thresholds.** Ableton uses 87 and 113; Logic 106 and 120.[^ableton][^logic]
-- **Meter dimming.** Ableton also sends `0C 0C` with eight bytes, one per track of the page, which the SysEx doc does not list. Ableton sends 1 for an unmuted track and 0 for a muted one, or, while any track is soloed, 1 for soloed tracks and 0 for the rest.[^ableton] The inference is that 0 dims a track's meter. `RotoControl` can send it, marked as undocumented.
+- **Meter dimming.** Ableton also sends `0C 0C` with eight bytes, one per track of the page, which the SysEx doc does not list. Ableton sends 1 for an unmuted track and 0 for a muted one, or, while any track is soloed, 1 for soloed tracks and 0 for the rest.[^ableton] The inference is that 0 dims a track's meter. After all of Bitwig Studio's tracks had been muted, a TotalMix FX channel's meter was as bright as usual once TotalMix FX had MIX mode again, with no `0C 0C` from the app.[^test-27] `RotoControl` can send it, marked as undocumented.
 
 ## 4a. PLUGIN mode
 
@@ -332,6 +334,12 @@ bits is from Bitwig's and Logic's code.[^bitwig][^logic] The rest:
 - **CC 64.** The Roto-Control sends it, with a knob's index as the value, and Ableton then sets that knob's parameter to its default.[^ableton] The SysEx doc names it "level at 0 dB" without saying what triggers it. With type `01`, in all-tracks level mode, the Roto-Control sent it each time a knob landed in its 0 dB indent: ten times out of ten passes, always with the knob reporting exactly 13926 in the same millisecond, and the knob then said nothing for 32–601 ms. Seen: the indent was too weak to feel. With type `02` there was no CC 64 in 31 passes of knob 1 through 13926 (12 in level mode, 19 in pan mode).[^test-3] Melbourne Instruments' release notes add 0 dB indents for volume (3.0.1, Logic) and for volume and send knobs (3.1.0, all three DAWs).[^release-notes] Sends, and the exact position of the `02` indent (section 3), are untested. With type `01`, CC 64 has therefore been observed only as a notice that a knob reached the indent, not as a reset gesture; a TotalMix FX driver that claims `02` will not see it.
 - **Meters hold.** A meter has been observed to stay where it was set until the host sets it again; the host sends the falls as well as the rises.[^test-2]
 - **Meter values.** Ableton sends a track's meter as Live's meter reading (0–1) times 127, at most 12 times a second.[^ableton] How Live scales that reading is not in the integration, so the mapping from TotalMix FX's dB levels to 0–127 is this project's choice, still to be made.
+
+**Other programs on the app's port.** A program can send to every MIDI port there is. Mackie Control messages have been
+observed to arrive on the app's virtual port, 16 each time the app was opened, and to be passed on to the Roto-Control
+in PLUGIN mode, with no fault seen.[^mcu-806] Which program sent them wasn't recorded. The app now passes on only the
+Roto-Control's own SysEx and control changes on channel 16, which is all that Melbourne Instruments' Bitwig extension sends
+(a reading of its code).
 
 ## 6. Feedback to the Roto-Control
 
@@ -1475,3 +1483,35 @@ page) under the project's own hashes. What the screens showed is Adam's report. 
 **Consequence.** A host can't count on the device to stop at the last page it gave. In test 22, with one page, the arrows sent nothing. The app used
 Bitwig's hash then, so the hash may make the difference. A page remembered from an earlier listing may too. Both are inferences. How far past the
 last page the device goes was not tried.
+
+### Test 27 (2026-12-28): the DAW connection in Settings, with Bitwig Studio
+
+**Setup.** Adam's Roto-Control with build 858 of the app (`47678f6`), TotalMix FX, and Bitwig Studio 6.1.10 with a project of fewer
+than eight tracks. The connection was set in Settings, with no command-line option. The app wrote no log, so everything here is
+Adam's report of what the screens, the knobs, and the two programs did. Where a step's result was reported as "as expected" or "yep",
+it is given here as the step had described it.
+
+**With Bitwig Studio closed.**
+
+- Both arrow buttons left the TotalMix FX channels on the knob screens. The MENU screen said "MIX-RTN" and the arrows blinked. A knob still
+  moved its channel.
+- Both arrows again brought the MENU screen back and the blinking stopped. So the blinking marks the second track set.
+
+**With Bitwig Studio open.**
+
+- **Settings** said "DAW found".
+- **Both arrows** gave MIX mode to Bitwig Studio. Its tracks showed, the screens past the last one were empty, and a knob moved a track's
+  volume. Both arrows again gave it back to TotalMix FX. The setting in the app did the same in both directions.
+- **Meters.** All of Bitwig Studio's tracks were muted before MIX mode went back. A TotalMix FX channel's meter was then as bright as usual.
+- **Transport.** Play and stop reached Bitwig Studio while TotalMix FX had MIX mode, and also in PLUGIN mode while the app's own
+  instrument had that. The channels and the instrument came back when the tape button was pressed again.
+- **Both arrows while the transport switches showed, and in the single-track view (FUNC),** did nothing.
+- **PLUGIN mode** went to Bitwig Studio's instrument, and a knob moved its control. Both arrows there went to a blank page. It was gone
+  when PLUGIN mode was looked at again, with no arrow pressed for it. The app doesn't switch MIX mode in PLUGIN mode and only passes
+  messages on. That the device paged past the plugin's last page, as in test 26, is a guess.
+- **Bitwig Studio quit while it had MIX mode.** The knob screens went black. One press of both arrows brought the TotalMix FX channels
+  back, and a knob moved its channel. What blanked the screens was not logged. By a reading of its code, the extension sends nothing of its own on
+  quitting, so the inference is that it reported the project's tracks as gone.
+
+**Consequences.** The connection works as designed in every case tried. The app leaves MIX mode with a DAW that has quit until the user
+presses the arrows or changes the setting (`docs/PLUGIN-MODE-PLAN.md`, "In the app").

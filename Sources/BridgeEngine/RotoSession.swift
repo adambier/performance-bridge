@@ -15,7 +15,7 @@ import SurfaceCore
 import InstrumentHost
 #endif
 
-/// Who has the Roto-Control's PLUGIN mode and its transport switches.
+/// Who has the Roto-Control's PLUGIN mode.
 public enum RotoPluginModeOwner: String, Sendable {
     /// Another program, on the app's virtual port.
     case program
@@ -39,32 +39,52 @@ struct RotoSessionStep {
     var learnedKnob: LearnedKnob?
     /// The page's new `MacroPageDriver.pageRound`, to be kept.
     var pageRound: Int?
+    /// Whether the program now has MIX mode, where the device's arrow buttons changed that.
+    var hostHasMixMode: Bool?
     /// What changed or was passed on, for the log.
     var log: [String] = []
 }
 
-/// The Roto-Control's two owners behind its one port: `RotoDriver`, which has MIX mode on TotalMix
-/// FX and the handshake, and a host on the app's virtual port (a DAW's Roto-Control integration; run
-/// with Melbourne Instruments' Bitwig Studio extension), which has PLUGIN mode and the transport switches through `RotoRelay`. Without a
-/// relay everything goes to the driver, as before there was one.
+extension RotoSessionStep {
+    /// Adds what a later call produced.
+    mutating func append(_ next: RotoSessionStep) {
+        toDevice += next.toDevice
+        toHost += next.toHost
+        core.append(next.core)
+        turns += next.turns
+        learning = next.learning ?? learning
+        learnedKnob = next.learnedKnob ?? learnedKnob
+        pageRound = next.pageRound ?? pageRound
+        hostHasMixMode = next.hostHasMixMode ?? hostHasMixMode
+        log += next.log
+    }
+}
+
+/// The Roto-Control's owners behind its one port, each with a part of the device (Adam, 2026-12-24):
 ///
-/// Only one owner writes to the device at a time: the relay drops what the host sends while the
-/// driver has the device, and the driver is told to hold its output while the host has it.
+/// - MIX mode: `RotoDriver`, on TotalMix FX, which also has the handshake; or the program on the app's virtual
+///   port (a DAW's Roto-Control integration; run with Melbourne Instruments' Bitwig Studio extension). It changes
+///   only when the user changes it (`setHostHasMixMode`), or with the device's arrow buttons (`arrowsChooseMixer`).
+/// - PLUGIN mode: that program, or the instrument the app hosts itself (`setPluginModeOwner`).
+/// - The transport switches: that program, in either mode, since nothing else here has a transport.
+///
+/// Without a relay everything goes to the driver, as before there was one. A session for the app's instrument always
+/// has one.
+///
+/// Only one owner writes to the device at a time: the relay drops what the host sends while another
+/// has the device, and the driver is told to hold its output while it doesn't have it.
 ///
 /// Whether a host is there is known only from what it sends, since a virtual port can't tell who
 /// listens to it. So each message a host should answer is passed on in every case; if none has
 /// been heard, the driver answers too, as it does without a relay, and if one that was heard
 /// doesn't answer within `hostTimeout`, the driver answers then. A host heard later takes over.
 ///
-/// The instrument the app hosts itself can take that program's place (`setPluginModeOwner`). Its page
-/// (`MacroPageDriver`) sits behind a relay of its own, so the same rules decide what reaches the
-/// device, but it is told of each change of mode directly and always answers. What the program is
-/// sent, while it has PLUGIN mode, is the same as before there was an instrument.
+/// The app's instrument (`MacroPageDriver`) is told of each change of mode directly and always answers.
 ///
 /// Pure: no input or output, and the time is passed in.
 struct RotoSession {
-    /// How long a host that has been heard may take to answer SET PLUGIN MODE or REQUEST TRANSPORT
-    /// STATUS before it is taken to be gone, in seconds. A starting value: Bitwig Studio has been
+    /// How long a host that has been heard may take to answer SET PLUGIN MODE, REQUEST TRANSPORT STATUS, or,
+    /// after a press of both arrow buttons, the MIX mode it was given, before it is taken to be gone, in seconds. A starting value: Bitwig Studio has been
     /// observed to answer within 8 ms (docs/ROTO-CONTROL.md, test 15).
     static let hostTimeout: Double = 1
 
@@ -75,16 +95,18 @@ struct RotoSession {
     private(set) var pluginModeOwner = RotoPluginModeOwner.program
     /// The app's own instrument's page, kept up to date whoever has PLUGIN mode.
     private(set) var page = MacroPageDriver()
-    /// The relay between the device and `page`, used while it has PLUGIN mode.
-    private var instrumentRelay = RotoRelay()
     private var instrumentInput = RotoInputDecoder()
     /// Whether the device still has a preset's name from `page` for the MENU window's bottom line. It
     /// keeps the last one it was sent, so another owner's PLUGIN mode would show it too.
     private var presetNameIsOnDevice = false
-    /// Whether the program is to have MIX mode too while it has PLUGIN mode.
-    private var programHasMixMode: Bool
     /// Whether the host has been heard, and has not since failed to answer.
     private(set) var hostAnswers = false
+    /// Whether the device's track sets choose who has MIX mode: "MIX-TRACKS" is TotalMix FX and "MIX-RTN" the host.
+    /// Pressing both arrow buttons changes the set, which the firmware does by itself and shows on its MENU screen
+    /// (docs/ROTO-CONTROL.md, test 10). Only a press counts: the set the device starts with changes nothing.
+    private(set) var arrowsChooseMixer = false
+    /// When the arrow buttons gave the host MIX mode, until it is heard. Only then is the change reported, to be saved.
+    private var arrowsGaveMixMode: Double?
     /// Whether SysEx passed between the device and the host is logged, for hardware tests.
     var logsRelay = false
 
@@ -92,25 +114,23 @@ struct RotoSession {
     /// The messages the host has yet to answer, and when each was passed on, oldest first.
     private var unanswered: [(message: [UInt8], since: Double)] = []
 
-    /// A session for the surface `id`, with a relay if `relays`.
+    /// A session for the surface `id`, with a relay if `relays` or if the app's instrument has PLUGIN mode.
     init(id: SurfaceID, relays: Bool = false, hostHasMixMode: Bool = false, pluginModeOwner: RotoPluginModeOwner = .program) {
         self.id = id
         self.pluginModeOwner = pluginModeOwner
-        programHasMixMode = relays && hostHasMixMode
         driver = RotoDriver(id: id)
-        guard relays else { return }
+        guard relays || pluginModeOwner == .instruments else { return }
         var relay = RotoRelay()
-        if pluginModeOwner == .program { _ = relay.setHostHasMixMode(hostHasMixMode) }
+        _ = relay.setHostHasMixMode(relays && hostHasMixMode)
+        _ = relay.setHostHasPluginMode(pluginModeOwner == .program)
         self.relay = relay
         driver.hostHasMixMode = self.hostHasMixMode
     }
 
-    /// Whether the host has MIX mode as well as PLUGIN mode.
+    /// Whether the host has MIX mode.
     var hostHasMixMode: Bool { relay?.hostHasMixMode ?? false }
-    /// Whether the Roto-Control is in PLUGIN mode, as far as the relay in use knows; false without one.
-    var isInPluginMode: Bool { activeRelay?.knobMode == .plugin }
-    /// The relay the device's messages go through now.
-    private var activeRelay: RotoRelay? { pluginModeOwner == .instruments ? instrumentRelay : relay }
+    /// Whether the Roto-Control is in PLUGIN mode, as far as the relay knows; false without one.
+    var isInPluginMode: Bool { relay?.knobMode == .plugin }
 
     // MARK: The device's connection
 
@@ -120,11 +140,11 @@ struct RotoSession {
         driver = RotoDriver(id: id)
         driver.hostHasMixMode = hostHasMixMode
         relay?.deviceRestarted()
-        instrumentRelay.deviceRestarted()
         instrumentInput = RotoInputDecoder()
         page.leavePluginMode()
         presetNameIsOnDevice = false
         unanswered = []
+        // `arrowsGaveMixMode` stays: whether the host answers has nothing to do with the device's connection.
     }
 
     /// Starts the handshake for ports just opened: the bytes for the device.
@@ -138,11 +158,16 @@ struct RotoSession {
     /// Takes bytes from the Roto-Control.
     mutating func fromDevice(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
-        guard let output = relayFromDevice(bytes) else {
+        guard relay != nil else {
             toDriver(bytes, hub: &hub, now: now, into: &step)
             return step
         }
-        carryOut(output, hub: &hub, now: now, into: &step)
+        // One message at a time, since a message can change who the next one is for.
+        for byte in bytes {
+            if let output = relay?.fromDevice([byte]), !output.decisions.isEmpty {
+                carryOut(output, hub: &hub, now: now, into: &step)
+            }
+        }
         return step
     }
 
@@ -155,71 +180,85 @@ struct RotoSession {
             if !hostAnswers { step.log.append("A program is sending Roto-Control messages to the app's MIDI port") }
             hostAnswers = true
             unanswered = []
+            if arrowsGaveMixMode != nil { step.hostHasMixMode = true }
+            arrowsGaveMixMode = nil
         }
         carryOut(output, hub: &hub, now: now, into: &step)
         return step
     }
 
-    /// Gives MIX mode to the host, or takes it back; nothing without a relay. While the app's
-    /// instrument has PLUGIN mode it is only noted, for when the program has it again.
+    /// Gives MIX mode to the host, or takes it back; nothing without a relay.
     mutating func setHostHasMixMode(_ on: Bool, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
-        guard relay != nil else { return step }
-        programHasMixMode = on
-        guard pluginModeOwner == .program, let output = relay?.setHostHasMixMode(on) else { return step }
+        arrowsGaveMixMode = nil
+        guard let output = relay?.setHostHasMixMode(on) else { return step }
         driver.hostHasMixMode = on
         if on { driver.handToHost() }
         carryOut(output, hub: &hub, now: now, into: &step)
         return step
     }
 
+    /// Sets whether the arrow buttons choose who has MIX mode. A host that has it is told the mode again, since the track
+    /// set it is told of can change.
+    mutating func setArrowsChooseMixer(_ on: Bool, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
+        var step = RotoSessionStep()
+        guard on != arrowsChooseMixer else { return step }
+        arrowsChooseMixer = on
+        relay?.trackSetsAreLocal = on
+        if driver.isConnected, let output = relay?.mixModeForHost { carryOut(output, hub: &hub, now: now, into: &step) }
+        return step
+    }
+
+    /// The user pressed both arrow buttons, and the device now shows the track set `set`.
+    private mutating func chooseMixer(by set: RotoTrackSet, _ bytes: [UInt8], hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
+        let toHost = set != .audio
+        if toHost, hostHasMixMode, let output = relay?.mixModeForHost {
+            // Chosen in the app or kept from the last launch, with the device on the other set until now. The host has to
+            // answer here too, so that a press always brings TotalMix FX back where there is no host.
+            carryOut(output, hub: &hub, now: now, into: &step)
+            arrowsGaveMixMode = now
+        } else if toHost != hostHasMixMode, !toHost || hostAnswers {
+            step.append(setHostHasMixMode(toHost, hub: &hub, now: now))
+            if toHost { arrowsGaveMixMode = now } else { step.hostHasMixMode = false }
+            step.log.append("The arrow buttons gave MIX mode to " + (toHost ? "the program on the app's MIDI port" : "TotalMix FX"))
+        } else {
+            // TotalMix FX has it already, or keeps it because there is no host that could take it.
+            if toHost { step.log.append("The arrow buttons left MIX mode with TotalMix FX: no program has been heard on the app's MIDI port") }
+            toDriver(bytes, hub: &hub, now: now, into: &step)
+        }
+    }
+
     /// Gives PLUGIN mode to the app's own instrument or to the program on the virtual port, at once,
     /// whatever the device is showing. The owner before is told nothing, as a program never is when the
     /// device leaves PLUGIN mode; what it sends from then on reaches the device no more. A session without
-    /// a relay (the app never makes one with an instrument) doesn't know the device's mode here, so the
+    /// a relay (the app never makes one with an instrument) gets one here and doesn't know the device's mode, so the
     /// instrument's page waits for the device to say it.
     mutating func setPluginModeOwner(_ owner: RotoPluginModeOwner, hub: inout SurfaceHub, now: Double) -> RotoSessionStep {
         var step = RotoSessionStep()
         guard owner != pluginModeOwner else { return step }
-        let mode = activeRelay
-        let hadMixMode = hostHasMixMode
-        if mode?.knobMode == .plugin { blankPresetName(into: &step) }
-        // The one that loses the device goes on as if the device were in MIX mode, where a relay
-        // drops what its host sends but still remembers a program's track page.
-        page.leavePluginMode()
-        _ = relay?.setHostHasMixMode(false)
-        relay?.deviceRestarted()
-        instrumentRelay.deviceRestarted()
-        instrumentInput = RotoInputDecoder()
-        unanswered = []
         pluginModeOwner = owner
-        guard let mode else {
-            driver.hostHasMixMode = false
-            return step
+        if relay == nil {
+            relay = RotoRelay()
+            relay?.trackSetsAreLocal = arrowsChooseMixer
         }
-        // The new owner's relay hears what the device last said of its mode, as if said again.
-        _ = relayFromDevice(mode.lastMixMode)
-        if owner == .program, programHasMixMode, let output = relay?.setHostHasMixMode(true), mode.knobMode == .mix {
-            driver.handToHost()
-            carryOut(output, hub: &hub, now: now, into: &step)
+        if isInPluginMode { blankPresetName(into: &step) }
+        page.leavePluginMode()
+        instrumentInput = RotoInputDecoder()
+        // An answer for PLUGIN mode is no longer the program's to give; one for the transport switches is.
+        unanswered.removeAll { $0.message != Self.requestTransportStatus }
+        guard let output = relay?.setHostHasPluginMode(owner == .program) else { return step }
+        carryOut(output, hub: &hub, now: now, into: &step)
+        // As when the device says them, the program has to answer.
+        if owner == .program, let relay, relay.knobMode == .plugin {
+            passedToHost(Self.setPluginMode, hub: &hub, now: now, into: &step)
+            if relay.transportSwitchesActive { passedToHost(Self.requestTransportStatus, hub: &hub, now: now, into: &step) }
         }
-        driver.hostHasMixMode = hostHasMixMode
-        if mode.knobMode == .plugin {
-            repeatFromDevice(Self.setPluginMode, hub: &hub, now: now, into: &step)
-        } else if hadMixMode {
-            repeatFromDevice(mode.lastMixMode, hub: &hub, now: now, into: &step)
-        }
-        if mode.transportSwitchesActive { repeatFromDevice(Self.requestTransportStatus, hub: &hub, now: now, into: &step) }
         return step
     }
 
     /// SET PLUGIN MODE (`0B 01`) with macro page 0, and REQUEST TRANSPORT STATUS (`0A 0A`), as the
     /// device sends them.
     private static let setPluginMode = RotoSysEx.frame(.plugin, 0x01, [0]), requestTransportStatus = RotoSysEx.frame(.general, 0x0A)
-
-    private mutating func repeatFromDevice(_ bytes: [UInt8], hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
-        if let output = relayFromDevice(bytes) { carryOut(output, hub: &hub, now: now, into: &step) }
-    }
 
     // MARK: The app's own instrument
 
@@ -251,10 +290,9 @@ struct RotoSession {
         fromInstrument(page.setValues(values, texts: texts, revision: revision, now: now))
     }
 
-    /// The page's messages for the device, by the rules a program's messages follow.
+    /// The page's messages for the device, none unless it has PLUGIN mode.
     private mutating func fromInstrument(_ messages: [MacroPageMessage]) -> RotoSessionStep {
         var step = RotoSessionStep()
-        guard pluginModeOwner == .instruments else { return step }
         for message in messages { sendFromInstrument(message, into: &step) }
         return step
     }
@@ -267,12 +305,12 @@ struct RotoSession {
     }
 
     private mutating func sendFromInstrument(_ message: MacroPageMessage, into step: inout RotoSessionStep) {
-        for decision in instrumentRelay.fromHost(message.bytes).decisions {
-            if logsRelay, decision.bytes.first == 0xF0 { step.log.append(decision.description) }
-            guard decision.route == .toDevice else { continue }
-            step.toDevice += decision.bytes
-            if case .message(.currentTrackName(let name)) = message { presetNameIsOnDevice = !name.isEmpty }
+        guard pluginModeOwner == .instruments, isInPluginMode else { return }
+        if logsRelay, case .message = message {
+            step.log.append(RotoRelayDecision(source: .local, route: .toDevice, bytes: message.bytes, rule: "the app's instrument").description)
         }
+        step.toDevice += message.bytes
+        if case .message(.currentTrackName(let name)) = message { presetNameIsOnDevice = !name.isEmpty }
     }
 
     /// A message the relay has routed to the app's instrument.
@@ -291,8 +329,7 @@ struct RotoSession {
             if let turn = answer.turn { step.turns.append(turn) }
             if let learning = answer.learning { step.learning = learning }
             if let learned = answer.learned { step.learnedKnob = learned }
-            // The rest of PLUGIN mode's messages, and the transport switches, get the driver's own
-            // answers, as with no program on the port.
+            // The rest of PLUGIN mode's messages get the driver's own answers, as with no program on the port.
             if case .message = input { toDriver(bytes, hub: &hub, now: now, into: &step) }
         }
     }
@@ -309,6 +346,19 @@ struct RotoSession {
             step.log.append("No answer on the app's MIDI port; the app answers the Roto-Control itself")
             for message in messages { toDriver(message, hub: &hub, now: now, into: &step) }
         }
+        // The arrow buttons can be pressed by accident, so they leave no mixer without anyone behind it.
+        if let since = arrowsGaveMixMode, now - since >= Self.hostTimeout {
+            hostAnswers = false
+            relay?.forgetHost()
+            let waiting = unanswered.map(\.message)
+            unanswered = []
+            step.append(setHostHasMixMode(false, hub: &hub, now: now))
+            step.hostHasMixMode = false
+            for message in waiting where message != Self.requestTransportStatus { toDriver(message, hub: &hub, now: now, into: &step) }
+            // The transport switches are waiting for a status, or show the lights of a host that is gone.
+            if relay?.transportSwitchesActive == true { toDriver(Self.requestTransportStatus, hub: &hub, now: now, into: &step) }
+            step.log.append("No answer on the app's MIDI port; MIX mode is back with TotalMix FX")
+        }
         return step
     }
 
@@ -319,16 +369,14 @@ struct RotoSession {
 
     // MARK: Routing
 
-    /// The device's bytes through the relay in use; `nil` without one.
-    private mutating func relayFromDevice(_ bytes: [UInt8]) -> RotoRelayOutput? {
-        pluginModeOwner == .instruments ? instrumentRelay.fromDevice(bytes) : relay?.fromDevice(bytes)
-    }
-
     private mutating func carryOut(_ output: RotoRelayOutput, hub: inout SurfaceHub, now: Double, into step: inout RotoSessionStep) {
+        // The page is told at once, before the driver draws MIX mode or the program does.
+        defer { if page.isInPluginMode, !isInPluginMode { page.leavePluginMode() } }
         for decision in output.decisions {
             if logsRelay, decision.bytes.first == 0xF0 { step.log.append(decision.description) }
+            if page.isInPluginMode, !isInPluginMode { page.leavePluginMode() }
             switch decision.route {
-            case .toHost where decision.source == .device && pluginModeOwner == .instruments:
+            case .forLocalPlugin:
                 toInstrument(decision.bytes, hub: &hub, now: now, into: &step)
             case .toHost:
                 step.toHost += decision.bytes
@@ -336,9 +384,11 @@ struct RotoSession {
             case .toDevice:
                 step.toDevice += decision.bytes
             case .forLocal:
-                // The page is told at once, before the driver draws MIX mode.
-                if pluginModeOwner == .instruments, page.isInPluginMode, instrumentRelay.knobMode == .mix { page.leavePluginMode() }
-                toDriver(decision.bytes, hub: &hub, now: now, into: &step)
+                if arrowsChooseMixer, !isInPluginMode, driver.isConnected, case .trackSet(let set)? = RotoIncoming(sysEx: decision.bytes) {
+                    chooseMixer(by: set, decision.bytes, hub: &hub, now: now, into: &step)
+                } else {
+                    toDriver(decision.bytes, hub: &hub, now: now, into: &step)
+                }
             case .dropped:
                 break
             }
@@ -375,7 +425,10 @@ struct RotoSession {
         step.toDevice += result.midi
         step.core.append(result.core)
         // The handshake has just ended and the host has MIX mode: it is told the mode, to draw its page.
-        if !wasConnected, driver.isConnected, let relay, relay.hostHasMixMode { step.toHost += relay.lastMixMode }
+        if !wasConnected, driver.isConnected, let output = relay?.mixModeForHost {
+            step.toHost += output.toHost.flatMap { $0 }
+            step.toDevice += output.toDevice.flatMap { $0 }
+        }
         // Back in MIX mode, an answer for PLUGIN mode or the transport switches is no longer due.
         if let message = RotoIncoming(sysEx: bytes) {
             switch message {

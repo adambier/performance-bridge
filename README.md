@@ -48,13 +48,13 @@ app's own Setup Guide (in its menu) checks each step as it goes.
     but not yet on a Launch Control 3 (`docs/LAUNCH-CONTROL-3.md`).
 
 The app has a menu with the connection states, a Setup Guide, and Settings for TotalMix FX's host and
-ports, the hardware controller, a Launch Control's send rows, the E16's layout, send rows, meters, and ring brightness, and the
+ports, the hardware controller, the Roto-Control's connection to a DAW, a Launch Control's send rows, the E16's layout, send rows, meters, and ring brightness, and the
 order and labels of the channels. Everything TotalMix FX can configure itself (e.g., names, colors, and which channels
 each OSC Controller sees) is set in TotalMix FX and read from it.
 
 Planned for later releases: the Roto-Control's PLUGIN mode, for the parts of TotalMix FX that MIX mode
-can't reach (e.g., the control room); more than one hardware controller at once; and a connection to
-a DAW, for arming tracks and controlling the transport, starting with Logic Pro and Bitwig Studio.
+can't reach (e.g., the control room); more than one hardware controller at once; and more of the
+connection to a DAW: arming tracks while TotalMix FX has MIX mode, and Logic Pro.
 
 ## What the repository holds
 

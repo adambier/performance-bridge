@@ -315,7 +315,7 @@ final class RelaySession: @unchecked Sendable {
                 log(relayLine(decision.direction, bytes, decision.rule + (bytes == decision.bytes ? "" : "; name replaced")), at: time)
                 sendToDevice(bytes, gap: decision.source == .relay)
                 if let extra = changed?.output { carryOut(extra) }
-            case .forLocal, .dropped:
+            case .forLocal, .forLocalPlugin, .dropped:
                 log(relayLine(decision.direction, decision.bytes, decision.rule), at: time)
             }
         }
