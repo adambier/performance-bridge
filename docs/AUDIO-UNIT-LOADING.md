@@ -1,11 +1,12 @@
 # How Performance Bridge loads an Audio Unit
 
-This page is for a plugin's developer, or anyone else who wants to see what this app does as a host. The app can load one software
-instrument (an Audio Unit of type `aumu`) at a time. The app's own text calls it the instrument, and this page calls it the plugin. The
+This page is for a plugin's developer, or anyone else who wants to see what this app does as a host. The app can load several software
+instruments (Audio Units of type `aumu`) and, after each, effects (`aufx` and `aumf`). This page calls them all plugins. The
 feature is in development. It is not in a released version yet, and it is off until you turn it on (below).
 
-Most of the code is in [`InstrumentPlayer.swift`](../Sources/InstrumentHost/InstrumentPlayer.swift). The names in parentheses are its
-functions. The audio engine is in [`InstrumentAudio.swift`](../Sources/InstrumentHost/InstrumentAudio.swift), and the save times are in
+Most of the code is in [`InstrumentPlayer.swift`](../Sources/InstrumentHost/InstrumentPlayer.swift) and
+[`PluginLoader.swift`](../Sources/InstrumentHost/PluginLoader.swift). The names in parentheses are functions and types there. Effects are handled in the same way in
+[`EffectPlayer.swift`](../Sources/InstrumentHost/EffectPlayer.swift), with their own names for the steps. The audio engine is in [`InstrumentAudio.swift`](../Sources/InstrumentHost/InstrumentAudio.swift), and the save times are in
 [`InstrumentSetup.swift`](../Sources/InstrumentHost/InstrumentSetup.swift) (`SaveSchedule`). [`INSTRUMENT-HOST.md`](INSTRUMENT-HOST.md) has
 the full record, with the evidence for what is said here about macOS and plugins.
 
@@ -13,23 +14,24 @@ Performance Bridge is not affiliated with or endorsed by the makers of the plugi
 
 ## Loading
 
-1. **Find the plugin** (`load`). `AVAudioUnitComponentManager` gives the component. Its `isV3AudioUnit` flag says whether the plugin is
+1. **Find the plugin** (`component`). `AVAudioUnitComponentManager` gives the component. Its `isV3AudioUnit` flag says whether the plugin is
    version 2 or 3.
 2. **Load it in a process of its own** (`instantiate`). The app calls `AVAudioUnit.instantiate(with:options:)` with `.loadOutOfProcess`,
-   away from its main thread.
+   away from its main thread. Plugins load one after another.
 3. **Restore the saved state, if there is one** (`loaded`). The app sets `AUAudioUnit.fullState` from a background queue, for version 2 and
    version 3 alike.
 4. **Listen for changes** (`watchChanges`). The app adds a listener for `kAudioUnitProperty_PresentPreset` and an observer on the parameter
    tree.
 5. **Start the sound** (`start`). The app sets the format of the plugin's first output bus (stereo, at the output device's sample rate),
    after `deallocateRenderResources()` if the plugin was ready to render. It then connects the plugin to an `AVAudioEngine` and sends notes to
-   its `scheduleMIDIEventBlock`.
+   its `scheduleMIDIEventBlock`. For an effect it sets the first input bus too. It sets `musicalContextBlock` and `transportStateBlock` before the
+   engine starts.
 6. **Show the window** (`showWindow`). It opens once a newly chosen plugin has loaded, unless that is turned off in Settings, or when the
    user asks for it. The view comes from `requestViewController` and goes in an ordinary `NSWindow`.
 
 ## Asking for the state
 
-The app asks for the state on one background queue, one request at a time (`StateSource`). Its main thread doesn't wait for the answer,
+The app asks for the state on a background queue, one for each plugin, one request at a time (`PluginState`). Its main thread doesn't wait for the answer,
 except when the app lets the plugin go (`settle`): then it waits for up to 3 seconds.
 
 | Plugin | Call |
@@ -76,7 +78,7 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 ```
 
 Run this way, the app prints a log in Terminal, with a line for each state it reads. Click the app's icon in the menu bar, choose
-Settings…, and choose the plugin in the Instruments tab. You can skip the Setup Guide that opens the first time: TotalMix FX and a
+Settings…, and add the plugin in the Instruments tab. You can skip the Setup Guide that opens the first time: TotalMix FX and a
 hardware controller aren't needed to load a plugin.
 
 To see the app ask with `fullState`, run `git checkout 47d77cd` before `./make-app.sh debug`. That is the last commit before the change.

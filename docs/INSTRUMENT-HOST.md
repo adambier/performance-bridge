@@ -1,9 +1,9 @@
 # The instrument host: what was built, and what it relies on
 
-Performance Bridge can load one software instrument (an Audio Unit) itself, play it from MIDI
-keyboards through an audio interface, and put its macros on the Roto-Control's PLUGIN mode, while
-MIX mode stays on TotalMix FX. This is stage A of three. The feature is hidden unless it is turned on
-(section 1).
+Performance Bridge can load software instruments (Audio Units) itself, play them from MIDI
+keyboards through an audio interface, and put the macros of the chosen one on the Roto-Control's PLUGIN mode, while
+MIX mode stays on TotalMix FX. This is stage B of three: up to eight instruments at once, effects after each, and one tempo
+for all (section 10). The feature is hidden unless it is turned on (section 1).
 
 [AUDIO-UNIT-LOADING.md](AUDIO-UNIT-LOADING.md) is a shorter page for a plugin's developer, on how the app loads an Audio Unit and asks for its state.
 
@@ -86,7 +86,11 @@ passed with Pigments and with Model D, so both took the audio format given befor
   log). Serum 2 loaded and played, and its first knob moved its first macro (Adam's report). Ctrl-E's process ended when Serum 2 was chosen, and
   Ctrl-E's saved sound stayed as it was. For this and the knobs above, only the parts without Mac-only code have automated tests.
 
-**Status (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
+**Stage B (2026-12-28).** It is built, and its tests pass. **None of it has been run with a real plugin, an audio device, a keyboard, or a
+Roto-Control yet** (section 10 lists what is to be tried). What sections 3 to 9 say was observed was observed with stage A, which loaded one
+instrument at a time.
+
+**Status of stage A (2026-12-24).** Built, run with a Roto-Control and a KeyLab 61 mk3 on 2026-12-23 and 2026-12-24
 (section 6), and checked with 111 instruments without anyone at the controls (section 5). The macro names added on 2026-12-24, apart from Airteq's, and the rule for a value that reads
 back late (section 3) have been checked with `sbdev instrument`, not on the devices. Assigning controls to the
 knobs (section 9) was built on 2026-12-24 and first used on the devices on 2026-12-25.
@@ -100,24 +104,26 @@ defaults write org.biers.performancebridge showsInstruments -bool true
 Quit and reopen the app afterward. `-bool false` turns it off. With it off, there is no Instruments
 tab, no menu item, no instrument, and no virtual MIDI port unless the DAW connection is turned on in the Connections tab (or with `--daw`).
 
-With it on, the menu has Show, Choose Instrument, and Activate or Deactivate Instrument, and Settings has
-an Instruments tab. Every setting there takes effect at once:
+With it on, the menu has a status line and a Show item for each instrument, and Settings has an Instruments tab: a list of the instruments,
+with the chosen one's settings beside it in four parts (Instrument, Effects, Knobs, and MIDI Inputs) and what all of them share below. Every
+setting there takes effect at once. What stage B added is in section 10. The reports below are from stage A, with one instrument:
 
-- **Who has PLUGIN mode** isn't a setting. The app's instrument has it while it is active. With none active, a program on the virtual
+- **Who has PLUGIN mode** isn't a setting. The app's instruments have it while any is active. With none active, a program on the virtual
   port "Performance Bridge" can have it, if the DAW connection is on in the Connections tab (it is by default with this feature on). That program has the transport switches in either case. An instrument that quits by itself, stops responding, or doesn't load keeps it, so
   that a fault while playing doesn't hand the knobs to that program. So does one that waits because the app quit while loading it, until it is deactivated in Settings. A checkbox, Host Instruments, decided it until 2026-12-26 (Adam:
   one switch instead of two). One that was off then is a deactivated instrument now.
-- **Instrument,** from a menu with the last five chosen and a submenu for each maker, with a button that
-  shows its window, or activates it when it isn't active. None is the last choice in the menu, since it silences the instrument.
-- **Activate Instrument and Deactivate Instrument,** one item whose label changes, in the menu-bar icon's menu and, while the app is in the Dock,
-  in an Instrument menu at the top of the screen (Adam, 2026-12-26). Settings has a button for each. A deactivated instrument isn't loaded. It stays chosen, so that activating
-  it brings it back as it was, and it stays deactivated when the app opens again. One that quit by itself or didn't load can be deactivated too. Choosing None leaves no instrument chosen. The words are Bitwig Studio's,
+- **Add Instrument and Replace,** two menus with the last five chosen and a submenu for each maker, in both menus of the app. Replace puts another
+  instrument in the chosen one's place, with the same output, MIDI inputs, and effects. In Settings the first is the Add button (+) under the list and the second is the
+  chosen instrument's own menu.
+- **Activate and Deactivate,** a button in Settings for each instrument, and one item for all of them, whose label changes, in the menu-bar icon's menu and, while the app is in the Dock,
+  in an Instrument menu at the top of the screen (Adam, 2026-12-26). A deactivated instrument isn't loaded. It stays in the list, so that activating
+  it brings it back as it was, and it stays deactivated when the app opens again. One that quit by itself or didn't load can be deactivated too. The words are Bitwig Studio's,
   for tracks and devices that stop running and keep their place and settings, and Logic Pro has inactive tracks.[^activate] "Turn Off" was
   considered and left out: in Ableton Live a device that is turned off is bypassed and stays in place. The items say "Instrument", since "Deactivate Pigments" could be read as
   giving up its license.
 - **Reload,** for an instrument that isn't responding, has quit unexpectedly, or couldn't be loaded. It is in Settings, in place of Activate,
-  and in the menus as Reload Instrument (Adam, 2026-12-26): in the menu-bar icon's menu it takes the place of the item that shows the
-  window, and in the Instrument menu it is dimmed until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
+  and in the menus (Adam, 2026-12-26), with the instrument's name since stage B: in the menu-bar icon's menu it takes the place of the item that shows the
+  window, and in the Instrument menu one dimmed item, Reload Instrument, stands there until it is needed. In build 783 Reload in Settings brought back Ctrl-E after it had
   stopped answering, in 1.4 s, and in build 784 Reload Instrument in the menu-bar icon's menu did, in 1.3 s. Both times the second try after
   error −10875 (section 3) was needed and worked (the logs). The window stayed closed both times. Reload now opens it again where it was, if it
   was open. With build 786 and Ctrl-E's process stopped on purpose, Reload Instrument brought back the sound that was saved last and opened the
@@ -128,7 +134,7 @@ an Instruments tab. Every setting there takes effect at once:
   using alerts sparingly, and not for common actions that can be undone. This one is for a slip during a performance. The item is
   "Quit Performance Bridge…" while it asks and has no ellipsis otherwise. An older edition of the HIG gives the ellipsis to a command that always
   asks for confirmation (Restart, Shut Down, and Log Out) and not to one that sometimes does.[^ellipsis]
-- **Open the instrument's window when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
+- **Open the window of an instrument or effect when you choose it,** a checkbox, on by default (Adam, 2026-12-24). The window
   opens once the instrument has loaded. It doesn't open by itself when the app opens or an instrument is
   activated. The window opened when an instrument was chosen and stayed closed when the app opened (build 736,
   Adam's report).
@@ -139,7 +145,7 @@ an Instruments tab. Every setting there takes effect at once:
   Pigments' window was closed (Adam's report). That could look as if the app had quit, though the instrument played on.
   Apple's HIG says nothing about that for macOS, but advises against relying on the menu-bar icon (The menu bar),
   which macOS hides when room is short.
-- **The Window menu** has an item with the instrument's name, which shows its window whether it is open, closed, or
+- **The Window menu** has an item with each instrument's name, which shows its window whether it is open, closed, or
   minimized (Adam, 2026-12-26). It is dimmed until the instrument has loaded. Apple's HIG (The menu bar) keeps
   commands for particular windows out of the View menu and puts them in the Window menu.
 - **The Help menu** has the Setup Guide and the Controls Guide, as the menu-bar icon's menu does (Adam, 2026-12-26). They take
@@ -159,18 +165,24 @@ an Instruments tab. Every setting there takes effect at once:
 
 | Part | What it does |
 |---|---|
-| `InstrumentPlayer` | Loads the Audio Unit, watches its process, reads its state, and shows its window |
+| `InstrumentPlayer` | One instrument: its loading, its state, its effects, and its window |
+| `EffectPlayer` | One effect after it, likewise |
+| `PluginLoader`, `InstrumentProcesses` | Loads every plugin, one after another, and keeps which runs in which process (the second is pure) |
+| `ProcessWatch`, `PluginState`, `PluginWindow` (in `PluginLoader.swift`) | What instruments and effects have in common: noticing that a process ended, reading and restoring the state, and the window |
+| `TempoKeeper`, `TempoFeed` | The tempo in use, from the settings or a MIDI clock, and what each plugin is told of it for each buffer |
+| `TempoSettings`, `ClockFollower`, `BeatPosition` | The tempo and the position worked out from a clock's ticks (pure) |
 | `InstrumentAudio`, `AudioOutputs` | The audio engine on a chosen device and pair of outputs, and the counts of overloads, late cycles, and gaps |
 | `KeyboardInput`, `KeyboardMessages` | MIDI from the keyboards; channel messages only, so no clock and no SysEx |
 | `HostedKnobs` | The values, texts, and names of what is on the knobs |
 | `KnobAssignments`, `KnobLayout` | What each knob controls, the user's assignments, and their file (pure) |
 | `ControlSearch` | The searchable list of controls to choose from, and its arrow keys (pure) |
 | `MoveDetector` | Which control the user moved in the plugin's window (pure) |
-| `MacroPageDriver` | The Roto-Control's PLUGIN page (pure) |
+| `InstrumentPages`, `MacroPageDriver` | The Roto-Control's plugin list, and one instrument's pages in it (pure) |
 | `MacroReadings` | A macro's value when a plugin's report lags behind (pure) |
-| `InstrumentNames`, `InstrumentSetup` | Names from a state; the saved setup, its file, and when to save (pure) |
+| `InstrumentNames` | Names from a state (pure) |
+| `InstrumentRack`, `InstrumentSetup` | The saved setup, one instrument's part of it, their file, and when to save (pure) |
 | `RotoSession` (in `BridgeEngine`) | Which owner has MIX mode, PLUGIN mode, and the transport switches |
-| `InstrumentController` (in the app) | Connects the player, the file, and the engine |
+| `InstrumentController` (in the app) | Connects the players, the file, and the engine |
 
 The pure parts are tested on every platform. The rest is a placeholder outside macOS.
 
@@ -344,21 +356,24 @@ Use the bundle from `make-app.sh` to work on this feature.
 
 ## 4. The saved setup
 
-`~/Library/Application Support/Performance Bridge/Instrument Setup.plist` holds one setup: the
-instrument, the output, the keyboards turned off, the buffer size, and the plugin's state.
+`~/Library/Application Support/Performance Bridge/Instruments.plist` holds one setup: the instruments in order, and for each its
+output, the keyboards turned off, its state, whether it is active, and its effects with their states. It also holds which instrument is chosen,
+the buffer size, and the tempo.
 
-- Each instrument keeps its last state (Adam, 2026-12-26). When another is chosen, or None, the state of the one before goes to a file of its
-  own in the folder "Instrument States", named by the Audio Unit's codes. The instrument opens with it when it is chosen again.
+- Stage A kept its one instrument in "Instrument Setup.plist". Where there is no "Instruments.plist" yet, the app reads that file. It never changes
+  it, so that an older build still opens as it was.
+- Each instrument keeps its last state (Adam, 2026-12-26). When it is replaced or removed, its state goes to a file of its
+  own in the folder "Instrument States", named by the Audio Unit's codes. The instrument opens with it when it is added again. An effect that is removed keeps nothing, so the app asks first.
   With build 768, Pigments came back with an unsaved preset and cutoff after Model D had been chosen (Adam's report, 2026-12-26). The log shows
   the state restored at the size it was saved with, twice for Pigments and once for Model D.
 - An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
   tab. That sets the state aside in a file beside the others ("… .discarded.plist"), which the app doesn't read back.
 - A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
   note has been played for 2 s, or 60 s after the first unsaved change, and when the instrument is closed.
-- A file named "Instrument Setup Loading" is there while a setup loads. If the app finds it when it
-  opens, it doesn't load the setup. It says so, in the Instruments tab, and waits for Load.
+- A file named "Instrument Setup Loading" is there while any instrument or effect loads. If the app finds it when it
+  opens, it loads none of them. It says so, in the Instruments tab, and waits for Activate.
 - What the user has assigned to the knobs is in a file of its own, "Knob Assignments.plist" (section 9).
-- A setup file that can't be read is kept as "Instrument Setup (unreadable).plist".
+- A setup file that can't be read is kept as "Instruments (unreadable).plist".
 
 ## 5. Checks without anyone at the controls
 
@@ -479,7 +494,6 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
   set (it read 0 after its state was restored; `sbdev instrument`, 2026-12-23);
 - a notarized build, and one on another Mac.
 
-The app gives the instrument no tempo yet.
 
 ## 8. Stepping presets
 
@@ -727,6 +741,54 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     Pigments, Acid V, Buchla Easel V, Clavinet V, VOX Continental V2, Vital, Serum 2, and Manis Iteritas. Runs in which
     the audio didn't start were left out and made again. `sbdev instrument` sets macro 1 right after a note-off. Without the
     value sent again, Memory V's second copy had the old value in most runs. With it, the copy had the new one in all of them.
+## 10. Several instruments, effects, and the tempo
+
+Stage B, built on 2026-12-28 to an outline that Adam decided on 2026-12-23 and 2026-12-24, and not yet run with real plugins or devices. What follows describes the code. What it expects of macOS, the plugins, and the
+Roto-Control is an inference where it carries no footnote.
+
+**Several instruments.** Up to eight, one page of the Roto-Control's plugin list. Each has an `AVAudioEngine` of its own and plays to its
+own pair of outputs, so that levels, pans, and mutes stay in TotalMix FX. A new one gets the next free pair and the keyboards of the last one in the list. Each has its own list of MIDI
+inputs, and an input that is on two lists plays both instruments. The buffer size is one for all, since it is the device's. Two copies of one instrument share their knob
+assignments, and the second is called, e.g., "Pigments 2".
+
+**On the Roto-Control.** The active instruments are the plugin list, in the order of the list in Settings. Holding SEL shows their names, and a press chooses one:
+its macros go on the knobs, and Settings shows it. Choosing one in Settings gives it the knobs too. One that is loading or has stopped keeps its place, with blank knobs. Each has
+pages under a hash of its own, since the device stores what it has learned under the hash (section 9).
+
+**Loading.** Plugins load one after another, so that a new process can be told to be the new plugin's. The next one goes on once macOS has answered, or after 20 s. macOS has been observed
+to put a second instrument in the process of the one before (section 3), so a process that may hold more than one plugin is never ended. A plugin that hangs in such a process is
+left as it is.
+
+**Effects.** Up to eight after each instrument, in the order of the list, each an Audio Unit of the type `aufx` or `aumf` in a process of its own, with its own window and
+saved state.
+
+- An effect that is turned off is told to pass the sound on (`shouldBypassEffect`). If it doesn't take that, the audio is started again without it.
+- An effect that fails to load, stops by itself, or refuses the audio format is left out, and the instrument plays without it.
+- Adding, removing, or reordering effects stops that instrument's sound for a moment, since the engine is started again. Before it stops, the instrument and each effect in the
+  chain must have answered a question, as in stage A for the instrument alone. While several effects load, the app waits up to 5 s for all of them, so that the sound stops once.
+- An effect that doesn't answer is offered for loading again. Its process is ended if it is known for certain. If it isn't, the whole instrument is loaded again and the old copy
+  is left as it is, since the audio holds both.
+
+**The tempo.** One for all instruments and effects, set by hand (20 to 400 BPM) or taken from the MIDI clock of a chosen source.
+
+- A plugin is told through `musicalContextBlock` and `transportStateBlock`, for each buffer: the tempo, the position in beats, 4/4, and whether the transport runs. They are set before the engine starts, since Apple's header says that a plugin should read them before it renders. Two stand-in plugins in the test program get them that way.[^stand-in] Whether they
+  reach a plugin in a process of its own is not known.
+- With the tempo set by hand the transport stands still. With a clock, the clock's start, stop, and continue move it (Adam, 2026-12-28).
+- The tempo comes from a line through the last 96 ticks (four beats), so that jitter doesn't show in it. After six ticks in a row that are more than 2.5 ms off the line, all to the same side, the line starts again.
+- If no tick comes for 0.5 s, the clock counts as lost. The tempo then stays at the one the clock last gave or, if it gave none, the one set by hand.
+
+**Stop All Notes,** in both menus, sends every instrument a note-off for each note it was sent, the pedals up, and "all notes off" and "all sound off" on each channel that was used.
+
+**To try on the devices:**
+
+- two and three instruments at once: whether the sound is clean, and what the buffer size must be;
+- an input that plays two instruments, and one that plays only one;
+- choosing an instrument with SEL, and LEARN right after it;
+- an effect chain: adding, reordering, turning off, and an effect whose process ends;
+- the tempo and the transport in an arpeggiator and in a delay, by hand and from a clock;
+- quitting and reopening with several instruments and effects;
+- the Settings tab and the menus, for the UI review.
+
 [^prototype]: `sbdev host`, runs 1 to 13 and its self-checks, 2026-12-23, on macOS 27.2 with Pigments
     7.0.1 and Serum 2 2.1.5: `docs/OWN-HOST-PROTOTYPE.md` on the
     [own-host branch](https://github.com/adambier/performance-bridge/blob/own-host/docs/OWN-HOST-PROTOTYPE.md).
@@ -769,3 +831,5 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
 [^activate]: Bitwig Studio's user guide, [Intro to Tracks](https://www.bitwig.com/userguide/latest/intro_to_tracks/) (Activate and Deactivate) and [Plug-in Handling and Options](https://www.bitwig.com/userguide/latest/vst_plug-in_handling_and_options) (Reload Plug-in); Apple, [About dynamic plug-in loading in Logic Pro for Mac](https://support.apple.com/en-us/101962); Ableton, [Working with Instruments and Effects](https://www.ableton.com/en/live-manual/12/working-with-instruments-and-effects/) (Activator toggles). Read 2026-12-26, the first through a search summary.
 [^assign]: `sbdev presets --moves` and `sbdev instrument --assign`, 2026-12-24, with Pigments 7.0.1, Serum 2 2.1.5, and Model D 1.6.0, each
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.
+[^stand-in]: `Tests/InstrumentHostTests/HostedPluginTests.swift`: Audio Units written for the test, in the test program's own process, rendered
+    offline by an `AVAudioEngine`. No sound device and no maker's plugin is involved.
