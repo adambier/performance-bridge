@@ -194,7 +194,7 @@ public struct MacroPageDriver: Sendable {
         layout = new
         defer { newPage = nil }
         resize()
-        let changed = (0..<values.count).filter { old[$0] != new[$0] }
+        let changed = (0..<values.count).filter { new.differs(from: old, at: $0) }
         untold.formUnion(changed)
         for knob in changed { (values[knob], texts[knob]) = (0, "") }
         let renamed = rename(labels)

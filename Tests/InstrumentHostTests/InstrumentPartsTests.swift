@@ -125,6 +125,62 @@ final class InstrumentPartsTests: XCTestCase {
         XCTAssertEqual(InstrumentMacros.names(plugin: macros, labels: [nil, "Grit", nil, nil]), ["Brightness", "Grit", "Time", "Movement"])
     }
 
+    /// Analog Lab V's list as it has been observed around its macros, with a part 1 that a preset has named.
+    private func analogLabNames(part1: [Int: String], part2InUse: Bool = false, both: [String]) -> [String] {
+        let first = (0..<20).map { "P1 " + (part1[$0] ?? "Param\($0)") }
+        let second = (0..<20).map { part2InUse && $0 % 2 == 1 ? "P2 Name \($0)" : "P2 Param\($0)" }
+        // Three names of part 1 that stand elsewhere in the list, too few to be the part itself.
+        return ["Volume", "P1 Volume", "P1 Pan", "P1 Active", "Tempo"] + first + second + both + ["Last"]
+    }
+
+    func testAnalogLabVsMacrosAreFoundByItsParts() {
+        let numbers = ["Macro 1", "Macro 2", "Macro 3", "Macro 4"], shared = ["Brightness", "Timbre", "Time", "Movement"]
+        let named = [0: "Volume", 1: "Color", 2: "FX A", 3: "Morph", 5: "Time", 7: "Motion"]
+        for names in [analogLabNames(part1: named, both: numbers), analogLabNames(part1: named, part2InUse: true, both: shared),
+                      analogLabNames(part1: [:], both: numbers)] {
+            let parts = InstrumentMacros.parts(in: names)
+            XCTAssertEqual(parts, InstrumentMacros.Parts(first: [6, 8, 10, 12], both: [45, 46, 47, 48], second: 25..<45))
+            XCTAssertEqual(InstrumentMacros.indices(in: names), [6, 8, 10, 12])
+            XCTAssertEqual(InstrumentMacros.indices(in: names, maximum: 2), [6, 8])
+        }
+        // The order of its VST3: more of each part after the twenty. The numbered four are found as before.
+        let vst3 = (0..<24).map { "P1 Param\($0)" } + (0..<20).map { "P2 Param\($0)" } + ["P2 Volume", "P2 Pan", "P2 Active", "P2 Send"] + numbers
+        XCTAssertNil(InstrumentMacros.parts(in: vst3))
+        XCTAssertEqual(InstrumentMacros.indices(in: vst3), [48, 49, 50, 51])
+        // Cut off before the four, one part short, and other instruments.
+        XCTAssertNil(InstrumentMacros.parts(in: Array(analogLabNames(part1: named, both: numbers).prefix(48))))
+        XCTAssertNil(InstrumentMacros.parts(in: (0..<60).map { "P1 Param\($0)" }))
+        XCTAssertNil(InstrumentMacros.parts(in: numbers))
+        XCTAssertNil(InstrumentMacros.parts(in: []))
+    }
+
+    func testPart2IsInUseWhereAnyOfItsValuesIsNotZero() {
+        XCTAssertFalse(InstrumentMacros.usesPart2([Float](repeating: 0, count: 20)))
+        XCTAssertTrue(InstrumentMacros.usesPart2([Float](repeating: 0, count: 19) + [0.4]))
+        XCTAssertFalse(InstrumentMacros.usesPart2([]))
+    }
+
+    func testAPart2ControlTheAppHasSetTellsNothing() {
+        XCTAssertEqual(InstrumentMacros.telling([1, 2, 3, 4], set: [2], onKnobs: [9, 3]), [1, 4])
+    }
+
+    func testPart1sNamesLoseTheirPrefix() {
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["P1 Color", "P1 Morph", "P1 Time", "P1 Param7"], labels: []), ["Color", "Morph", "Time", nil])
+        // Only where every name has it, and only "P1 ".
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["P1 Color", "Morph"], labels: []), ["P1 Color", "Morph"])
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["P2 Color", "P2 Morph"], labels: []), ["P2 Color", "P2 Morph"])
+        XCTAssertEqual(InstrumentMacros.names(plugin: ["Brightness", "Timbre", "Time", "Movement"], labels: []), ["Brightness", "Timbre", "Time", "Movement"])
+    }
+
+    func testMiniFreakVsFourMacrosAreFoundAfterItsOwnTwo() {
+        let shared = ["Brightness", "Timbre", "Macro 1", "Macro 2"]
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Cutoff", "Macro 1", "Macro 2", "Uni Spread"] + shared), [4, 5, 6, 7])
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 1", "Macro 2"] + shared, maximum: 3), [2, 3, 4])
+        XCTAssertEqual(InstrumentMacros.names(plugin: shared, labels: [nil, nil, nil, nil]), shared, "none is a default name in its place")
+        XCTAssertEqual(InstrumentMacros.indices(in: ["Macro 1", "Macro 2", "Macro 3", "Macro 4", "Brightness", "Timbre", "Time", "Movement"]),
+                       [0, 1, 2, 3], "CZ V and DX7 V")
+    }
+
     func testMacrosAreFoundInAGroup() {
         let names = ["Volume", "Macros: Shine", "Macros: Grit", "Macros: Air", "A Macro Shine: Amount 1", "Macros: Later"]
         XCTAssertEqual(InstrumentMacros.indices(in: names), [1, 2, 3], "the first ones in a row")

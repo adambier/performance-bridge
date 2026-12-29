@@ -611,6 +611,8 @@ What test 16 suggests:
    From the survey of the plugins' parameters (`docs/ARTURIA.md`, test 11): only Analog Lab V
    has the "P1" names, so dropping them touches no other plugin. Part 2's parameters load as
    "P2 Param0" to "P2 Param19"; if a Multi renames them (not seen), that tells a Multi by name.
+   (Since then: the names are no sure sign in the Audio Unit, but part 2's values told the two
+   apart for six presets. `docs/INSTRUMENT-HOST.md`, section 3.)
    And the FX knobs' names can't come from Bitwig: the plugin has no parameter that says which
    effect a slot holds. They can come by Performance Bridge's relay, which has taken "Chorus
    Mix" from the instrument's messages to a KeyLab mk3 (`docs/ARTURIA.md`, test 9). With the

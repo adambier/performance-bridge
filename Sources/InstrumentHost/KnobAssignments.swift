@@ -66,15 +66,19 @@ public struct KnobLayout: Equatable, Sendable {
 
     /// What each knob controls, up to the last that isn't empty.
     public private(set) var contents: [KnobContent]
+    /// Which of an instrument's sets of macros `.macro` means: 0, or 1 for those of a preset with two parts
+    /// (Analog Lab V). With another set, every knob with a macro controls something else.
+    public var macroSet: Int
     /// Counts the changes, so that a value read or a turn made before one isn't taken for the control
     /// that came after it.
     public var revision: Int
 
     /// Makes a layout; empty knobs at the end are left out, and any past `maximumKnobs`.
-    public init(_ contents: [KnobContent] = [], revision: Int = 0) {
+    public init(_ contents: [KnobContent] = [], macroSet: Int = 0, revision: Int = 0) {
         var kept = Array(contents.prefix(Self.maximumKnobs))
         while kept.last == .empty { kept.removeLast() }
         self.contents = kept
+        self.macroSet = macroSet
         self.revision = revision
     }
 
@@ -85,6 +89,12 @@ public struct KnobLayout: Equatable, Sendable {
 
     /// What a knob controls.
     public subscript(knob: Int) -> KnobContent { contents.indices.contains(knob) ? contents[knob] : .empty }
+
+    /// Whether a knob controls something else than in another layout.
+    func differs(from other: KnobLayout, at knob: Int) -> Bool {
+        if case .macro = self[knob], macroSet != other.macroSet { return true }
+        return self[knob] != other[knob]
+    }
 
     /// The number of pages: as many as hold every knob that isn't empty, at least one, and at most four.
     public var pageCount: Int { max(1, (contents.count + Self.pageSize - 1) / Self.pageSize) }
@@ -158,14 +168,14 @@ public struct KnobAssignments: Codable, Equatable, Sendable {
     /// What each knob controls, for an instrument with `macroCount` macros and these controls. A control
     /// counts as there only with its number and its name, so that an update which numbers the controls anew
     /// moves no other one. (Two controls with one name couldn't be told apart.)
-    public func layout(macroCount: Int, controls: [PluginControl], revision: Int = 0) -> KnobLayout {
+    public func layout(macroCount: Int, controls: [PluginControl], macroSet: Int = 0, revision: Int = 0) -> KnobLayout {
         var contents = KnobLayout.macros(macroCount).contents
         contents += [KnobContent](repeating: .empty, count: KnobLayout.maximumKnobs - contents.count)
         let there = Set(controls)
         for assignment in all {
             contents[assignment.knob] = there.contains(assignment.control) ? .control(assignment.control) : .missing(assignment.control)
         }
-        return KnobLayout(contents, revision: revision)
+        return KnobLayout(contents, macroSet: macroSet, revision: revision)
     }
 
     /// The knobs' names, before they are shortened: for a macro its own (`nil` for "Macro 1" and so on), and
