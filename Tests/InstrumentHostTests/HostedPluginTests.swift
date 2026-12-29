@@ -254,6 +254,27 @@ final class HostedPluginTests: XCTestCase {
         player.unload()
     }
 
+    /// One that is let go while it gets ready counts as stuck, which can make a later load be given up, but only until it answers.
+    func testAPluginLetGoWhileItGetsReadyIsNotStuckForGood() async throws {
+        let isLetGo = DispatchSemaphore(value: 0), isHeld = Flag(), before = PluginLoader.shared.stuck.count
+        StandIn.whileObserved = {
+            guard !Thread.isMainThread else { return }
+            isHeld.raise()
+            isLetGo.wait()
+        }
+        defer { StandIn.whileObserved = nil }
+        let player = InstrumentPlayer()
+        player.asksForSeparateProcess = false
+        player.load(silentSetup)
+        try await wait { isHeld.isRaised }
+        player.unload()
+        XCTAssertEqual(PluginLoader.shared.stuck.count, before + 1)
+        StandIn.whileObserved = nil
+        for _ in 0..<4 { isLetGo.signal() }
+        try await wait { PluginLoader.shared.stuck.count == before }
+        XCTAssertEqual(PluginLoader.shared.stuck.count, before)
+    }
+
     func testAPluginThatHoldsUpItsKnobsDoesNotHoldUpTheApp() async throws {
         let isLetGo = DispatchSemaphore(value: 0), isHeld = Flag(), wasOnMain = Flag()
         let player = InstrumentPlayer()

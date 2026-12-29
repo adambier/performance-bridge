@@ -41,8 +41,8 @@ final class PluginLoader {
     /// Plugins left as they are, for good: letting one that doesn't answer go could make the app wait, also once its process was
     /// ended, since what macOS keeps of it in the app may still wait.
     private var left: [AVAudioUnit] = []
-    /// How many of those don't answer and still have their process.
-    private var stuckCount = 0
+    /// Plugins that didn't answer when they were let go and still have their process, by the number of their load.
+    private(set) var stuck: [Int: AVAudioUnit] = [:]
     /// How long after ending a stuck process a load that fails is tried again.
     private static let retrySeconds = 5.0
 
@@ -83,7 +83,7 @@ final class PluginLoader {
     /// A load that macOS hasn't answered after a while holds up no other.
     private func checkLate(_ job: Job) {
         guard current == job.load else { return }
-        if job.isWanted(), let reason = LoadCheck.problem(job.plugin.name, stuck: stuckCount + processes.unanswered(before: job.load)) {
+        if job.isWanted(), let reason = LoadCheck.problem(job.plugin.name, stuck: stuck.count + processes.unanswered(before: job.load)) {
             job.then(.failure(PluginLoadError(text: reason)))
         }
         isOver(job)
@@ -145,17 +145,22 @@ final class PluginLoader {
     func released(_ load: Int) { processes.released(load) }
 
     /// Ends the process of a plugin that has stopped answering, so that letting it go can't make the app wait for it too,
-    /// and returns its ID, or `nil` where it isn't certain which it is or `mayEnd` is false. The plugin is kept as it is, for good.
+    /// and returns its ID, or `nil` where it isn't certain which it is or `mayEnd` is false. The plugin is kept as it is: for good, or
+    /// until `answered(_:)` where its process stays.
     func endStuck(_ plugin: LoadedPlugin, mayEnd: Bool) -> pid_t? {
-        keep(plugin.unit)
         guard mayEnd, let pid = processes.certain(plugin.load, running: PluginProcess.running()) else {
-            stuckCount += 1
+            stuck[plugin.load] = plugin.unit
             return nil
         }
+        keep(plugin.unit)
         kill(pid, SIGKILL)
         stuckEnded = InstrumentPlayer.now()
         return pid
     }
+
+    /// A plugin that was let go has answered after all (e.g., one that was still restoring its sound), so it isn't stuck and holds
+    /// up no other's load.
+    func answered(_ load: Int) { stuck[load] = nil }
 
     /// Keeps a plugin as it is, for good.
     func keep(_ unit: AVAudioUnit) { left.append(unit) }

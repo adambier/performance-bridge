@@ -254,7 +254,7 @@ public final class InstrumentPlayer {
         let count = parameters.count
         // Away from the main thread, as when it is asked for its state: a plugin that is busy or stuck may
         // not answer. In the app's own process (only for comparing) it is restored where a host usually does.
-        let load = generation, box = RestoreBox(state: PluginState(unit: unit, isVersion3: isVersion3), parameters: found)
+        let load = generation, number = loaded.load, box = RestoreBox(state: PluginState(unit: unit, isVersion3: isVersion3), parameters: found)
         let state = setup.state, changes = changes, onPreset = presetNoted()
         isRestoring = true
         let restoredHere = plugin.isLoadedInProcess ? state.map(box.state.restore) : nil
@@ -264,7 +264,10 @@ public final class InstrumentPlayer {
             let ready = ReadyPlugin(box.state, PluginListener(box.state.unit, changes: changes, onPreset: onPreset))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, load == self.generation else { return ready.listener.stop() }
+                    guard let self, load == self.generation else {
+                        ready.listener.stop()
+                        return PluginLoader.shared.answered(number)
+                    }
                     self.isRestoring = false
                     if let state, let restored { self.log(restored ? "restored its state (\(state.count) bytes)" : "its saved state could not be read") }
                     if self.status.phase == .notResponding {

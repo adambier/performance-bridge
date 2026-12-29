@@ -53,6 +53,7 @@ let usage = """
       sbdev roto ports
       sbdev midi <port name>    prints what a MIDI device sends (e.g., an ARC USB's keys)
       sbdev vport <port name>   publishes virtual MIDI ports and prints what programs send to them
+      sbdev clock               a MIDI clock on a virtual port, with a tempo, a start, and a stop
       sbdev roto [options]      (sbdev roto --help for the options)
       sbdev relay [options]     relays between a Roto-Control and Bitwig Studio (sbdev relay --help)
       sbdev arturia [options]   an Arturia instrument on a Roto-Control's PLUGIN mode (sbdev arturia --help)
@@ -323,6 +324,7 @@ case "roto": roto(arguments.dropFirst())
 case "bridge": bridge(arguments.dropFirst())
 case "midi": midiMonitor(arguments.dropFirst())
 case "vport": virtualPort(arguments.dropFirst())
+case "clock": clockSource(arguments.dropFirst())
 case "relay": relay(arguments.dropFirst())
 case "arturia": arturia(arguments.dropFirst())
 case "arturia-files": arturiaFiles(arguments.dropFirst())

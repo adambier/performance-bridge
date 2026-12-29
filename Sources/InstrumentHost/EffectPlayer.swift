@@ -122,11 +122,16 @@ final class EffectPlayer {
     private func ask<Answer: Sendable>(_ question: @escaping @Sendable () -> Answer, ifClosed: (@Sendable (Answer) -> Void)? = nil, then: @escaping @MainActor @Sendable (Answer) -> Void) {
         unanswered += 1
         askedAt = askedAt ?? InstrumentPlayer.now()
+        let load = loaded?.load
         queue.async { [weak self] in
             let answer = question()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, !self.isClosed else { ifClosed?(answer); return }
+                    guard let self, !self.isClosed else {
+                        ifClosed?(answer)
+                        if let load { PluginLoader.shared.answered(load) }
+                        return
+                    }
                     self.unanswered -= 1
                     self.askedAt = self.unanswered == 0 ? nil : InstrumentPlayer.now()
                     if self.status.phase == .notResponding, self.isRestored {

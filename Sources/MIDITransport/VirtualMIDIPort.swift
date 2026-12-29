@@ -45,8 +45,9 @@ public final class VirtualMIDIPort: @unchecked Sendable {
     deinit { close() }
 
     /// Sends complete MIDI 1.0 messages out of the virtual source, as a device would send them:
-    /// every program listening to the source receives them (see `UniversalPackets.words(fromBytes:)`).
-    public func send(_ bytes: [UInt8]) throws {
+    /// every program listening to the source receives them (see `UniversalPackets.words(fromBytes:)`). `time` is the
+    /// time they carry, in the system's host ticks (`mach_absolute_time`), or 0 for none, which means now.
+    public func send(_ bytes: [UInt8], at time: UInt64 = 0) throws {
         let words = UniversalPackets.words(fromBytes: bytes)
         guard !words.isEmpty else { return }
         // At most one packet per word, each with a header of 12 bytes or less: a strict bound.
@@ -57,7 +58,7 @@ public final class VirtualMIDIPort: @unchecked Sendable {
         var packet: UnsafeMutablePointer<MIDIEventPacket>? = MIDIEventListInit(list, ._1_0)
         for chunk in UniversalPackets.packets(words) {
             let packetWords = Array(chunk)
-            packet = packetWords.withUnsafeBufferPointer { MIDIEventListAdd(list, size, packet!, 0, packetWords.count, $0.baseAddress!) }
+            packet = packetWords.withUnsafeBufferPointer { MIDIEventListAdd(list, size, packet!, time, packetWords.count, $0.baseAddress!) }
             guard packet != nil else { throw MIDIConnectionError.coreMIDI(call: "MIDIEventListAdd", status: -1) }
         }
         try Self.check("MIDIReceivedEventList", MIDIReceivedEventList(virtualSource, list))
@@ -89,7 +90,7 @@ public final class VirtualMIDIPort: @unchecked Sendable {
     }
 
     /// Throws `MIDIConnectionError.unsupportedPlatform`.
-    public func send(_ bytes: [UInt8]) throws { throw MIDIConnectionError.unsupportedPlatform }
+    public func send(_ bytes: [UInt8], at time: UInt64 = 0) throws { throw MIDIConnectionError.unsupportedPlatform }
 
     /// Does nothing on this platform.
     public func close() {}
