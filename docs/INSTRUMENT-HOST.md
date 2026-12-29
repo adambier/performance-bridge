@@ -205,7 +205,8 @@ is in, as if the device had said it again.
     in either place, the change was no larger than between two notes played alike, so what they do there is not
     settled.
   - Setting any of the eight from a host has been observed to leave the other seven as they were. The rest of the list was
-    not compared. Whether a macro turned in MiniFreak V's window reaches these four has not been checked.
+    not compared. In build 858, the Roto-Control's knobs and
+    MiniFreak V's window have been observed to stay in sync, checked with Brightness turned on the device and "Macro 1" dragged in the window.[^names-sitting]
 - **Analog Lab V's two parts.** It has been observed to give a host twenty parameters for part 1 ("P1 …"), twenty for
   part 2 ("P2 …"), and then four more. A preset has one part or, as a Multi, two.[^two-parts]
   - With one part, the preset's macros are the second, fourth, sixth, and eighth of part 1, and their names follow the
@@ -225,8 +226,10 @@ is in, as if the device had said it again.
     also for one Multi straight after another and with a part 2 control set on a knob. In four of the five the sound was
     measured with the first two macros turned. The first changed it in all four, and the second in three. In "Like A Prayer
     Choir" the second's change was about as small as between two notes played alike.
-  - Not yet run in the app or on the Roto-Control: the switch between the two sets of knobs, a preset chosen in Analog Lab V's
-    window, and a saved Multi restored.
+  - In build 858 with a Roto-Control, a preset with one part, chosen in Analog Lab V's window, put its four names on the knobs. A
+    Multi chosen there then put its own four on them. Both times the first knob moved the first macro in the window.[^names-sitting]
+  - Not yet seen: a saved Multi restored, and the knobs going back to a preset with one part after a Multi. The app froze twice
+    while it activated Analog Lab V with a Multi in its saved state, and the test ended there.[^names-sitting]
 - **More than eight macros.** The Roto-Control's arrow buttons change the page, as a stand-in plugin of two
   pages showed (`docs/ROTO-CONTROL.md`, test 15). Macros 9 to 16 are on the second, which has been seen to show Ctrl-E's
   other eight and to work in both directions (build 730 of the app, 2026-12-23). A knob with no macro there is
@@ -374,7 +377,7 @@ All passed with these instruments, `--stop-process` and `--unknown-process` with
 |---|---|---|
 | Pigments 7.0.1 | 4 | passed |
 | Serum 2 2.1.5 | 8 | not tried |
-| MiniFreak V 5.1.2 | 2 (four since 2026-12-28, not run again) | not tried |
+| MiniFreak V 5.1.2 | 2 (four since 2026-12-28, in the app[^names-sitting]) | not tried |
 
 Pigments and MiniFreak V have been observed to give one overload in about the first 0.1 s after
 loading in some runs, and none later in these short runs, apart from the one at the moment the process
@@ -717,6 +720,9 @@ and Model D ("Cutoff Frequency"). Nothing the check set itself was taken for a c
     rendered to memory with a parameter at 0.05 and at 0.95. MiniFreak V 5.1.2, as it opened and, in the second, with two
     factory presets. Analog Lab V 5.12.6, as it opened and with factory presets put in its state in turn: three with one part
     and two Multis in the first and third, and the same but for one with one part in the second.
+[^names-sitting]: 2026-12-28, build 858 of the app on macOS 27.2.1, with a Roto-Control in PLUGIN mode, MiniFreak V 5.1.2, and Analog
+    Lab V 5.12.6. The results are Adam's report, given as "yes" to what each step described, and as "knob and screen are in sync" for MiniFreak
+    V. The names of the presets were not reported. The setup saved before the first freeze held the Multi "Lotus Clouds". The app wrote no log.
 [^late]: `sbdev instrument` and small test programs, 2026-12-24, on macOS 27.2.1. The same plugins reported
     the value at once in other runs. Leaving out the reading of the state, the preset's name, the texts, or
     the names, or asking one question at a time, did not reliably prevent it.
