@@ -1,6 +1,17 @@
 import Foundation
 
-/// What the hosted instrument is doing, for the app's menu and settings.
+/// What one effect after an instrument is doing.
+public struct EffectStatus: Equatable, Identifiable, Sendable {
+    /// Its place in the setup (`EffectSetup.id`).
+    public var id: UUID
+    /// The stage. With `.failed` and `.ended` the instrument plays on without it.
+    public var phase = InstrumentStatus.Phase.loading
+
+    /// One that is loading.
+    public init(id: UUID) { self.id = id }
+}
+
+/// What a hosted instrument is doing, for the app's menu and settings.
 public struct InstrumentStatus: Equatable, Sendable {
     /// The stages of an instrument's life.
     public enum Phase: Equatable, Sendable {
@@ -30,6 +41,11 @@ public struct InstrumentStatus: Equatable, Sendable {
     public var macroCount = 0
     /// Whether macOS runs it in a process of its own.
     public var isSeparate = false
+    /// Its effects, in order.
+    public var effects: [EffectStatus] = []
+
+    /// Whether nothing is being loaded.
+    public var isSettled: Bool { phase != .loading && !effects.contains { $0.phase == .loading } }
 
     /// Nothing loaded.
     public init() {}

@@ -121,7 +121,7 @@ public struct BridgeSettings: Equatable, Sendable {
     /// Whether pressing both of the Roto-Control's arrow buttons chooses who has MIX mode (Adam, 2026-12-23):
     /// TotalMix FX with "MIX-TRACKS" on the device's screen, and the program on `rotoHostPortName` with "MIX-RTN".
     public var rotoArrowsChooseMixer = false
-    /// Whether PLUGIN mode starts with that program or with the instrument the app hosts itself
+    /// Whether PLUGIN mode starts with that program or with the instruments the app hosts itself
     /// (`setPluginModeOwner(_:)` changes it).
     public var pluginModeOwner = RotoPluginModeOwner.program
     /// Whether the app can host an instrument, so that the engine follows the Roto-Control's mode also without that
@@ -340,16 +340,18 @@ public final class BridgeEngine: @unchecked Sendable {
     /// with the lock released.
     public var onE16SendsChange: (@Sendable ([Int?]) -> Void)?
 
-    /// Called with each knob of the app's own instrument that the user turns on the Roto-Control, and its
+    /// Called with each knob of one of the app's own instruments that the user turns on the Roto-Control, and its
     /// value from 0 to 1, with the lock released. Set it before `start()`.
-    public var onInstrumentTurn: (@Sendable (KnobTurn) -> Void)?
+    public var onInstrumentTurn: (@Sendable (UUID, KnobTurn) -> Void)?
+    /// Called with the instrument the user chooses on the Roto-Control, with the lock released. Set it before `start()`.
+    public var onInstrumentChosen: (@Sendable (UUID) -> Void)?
     /// Called when the user presses LEARN on the Roto-Control with the instrument's page on it: with true as
     /// the device enters its learn mode and false as it leaves it. While it is on, give it each control the
     /// user moves (`offerInstrumentControl`). With the lock released; set it before `start()`.
     public var onInstrumentLearning: (@Sendable (Bool) -> Void)?
     /// Called with the knob that took the control offered in learn mode, with the lock released. Set it
     /// before `start()`.
-    public var onInstrumentKnobLearned: (@Sendable (LearnedKnob) -> Void)?
+    public var onInstrumentKnobLearned: (@Sendable (UUID, LearnedKnob) -> Void)?
     /// Called with a number to keep and to give to `setInstrumentPageRound` in the next launch, with the lock
     /// released. Set it before `start()`.
     public var onInstrumentPageRound: (@Sendable (Int) -> Void)?
@@ -1056,7 +1058,7 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
-    /// Gives PLUGIN mode to the app's own instrument or to the program on the virtual port, at once.
+    /// Gives PLUGIN mode to the app's own instruments or to the program on the virtual port, at once.
     public func setPluginModeOwner(_ owner: RotoPluginModeOwner) {
         lock.lock()
         carryOut(roto.setPluginModeOwner(owner, hub: &hub, now: now))
@@ -1064,53 +1066,61 @@ public final class BridgeEngine: @unchecked Sendable {
         publishStatusIfChanged()
     }
 
-    /// Takes the instrument the app has loaded and what its knobs control, or `nil` when it was closed
-    /// or its process ended, which blanks its page on the Roto-Control.
-    public func setInstrument(name: String?, layout: KnobLayout) {
-        lock.lock()
-        carryOut(roto.setInstrument(name: name, layout: layout))
-        lock.unlock()
-        publishStatusIfChanged()
+    /// Takes the active instruments, in the order in which the Roto-Control lists them (the first eight), and which of them has
+    /// the knobs. Each is blank there until `setInstrumentLoaded`.
+    public func setInstruments(_ instruments: [(id: UUID, name: String)], selected: UUID?) {
+        locked { $0.setInstruments(instruments, selected: selected) }
     }
 
-    /// Takes a changed list of what the instrument's knobs control, with their names.
-    public func setInstrumentLayout(_ layout: KnobLayout, labels: [String?]) {
-        lock.lock()
-        carryOut(roto.setInstrumentLayout(layout, labels: labels))
-        lock.unlock()
-        publishStatusIfChanged()
+    /// Gives the Roto-Control's knobs to another instrument.
+    public func selectInstrument(_ id: UUID) {
+        locked { $0.selectInstrument(id) }
     }
 
-    /// Offers a control the user has moved, with the name the plugin gives it now and its value (0–1), to the knob
-    /// the Roto-Control is learning.
-    public func offerInstrumentControl(_ control: PluginControl, name: String, value: Double) {
-        lock.lock()
-        carryOut(roto.offerInstrumentControl(control, name: name, value: value))
-        lock.unlock()
+    /// Takes what the knobs of an instrument that has loaded control, or `nil` when it was closed or its process ended,
+    /// which blanks its page on the Roto-Control.
+    public func setInstrumentLoaded(_ id: UUID, layout: KnobLayout?) {
+        locked { $0.setInstrumentLoaded(id, layout: layout) }
     }
 
-    /// Takes the number last given to `onInstrumentPageRound`, before `start()`.
+    /// Takes a changed list of what an instrument's knobs control, with their names.
+    public func setInstrumentLayout(_ id: UUID, _ layout: KnobLayout, labels: [String?]) {
+        locked { $0.setInstrumentLayout(id, layout, labels: labels) }
+    }
+
+    /// Offers a control the user has moved in an instrument's window, with the name the plugin gives it now and its value
+    /// (0–1), to the knob the Roto-Control is learning.
+    public func offerInstrumentControl(_ id: UUID, _ control: PluginControl, name: String, value: Double) {
+        locked { $0.offerInstrumentControl(id, control, name: name, value: value) }
+    }
+
+    /// Takes the number last given to `onInstrumentPageRound`, before `start()` and before `setInstruments`.
     public func setInstrumentPageRound(_ round: Int) {
         lock.lock()
         roto.setInstrumentPageRound(round)
         lock.unlock()
     }
 
-    /// Takes the name of the instrument's preset and its knobs' names (`nil` for "Macro 1" and so on).
-    public func setInstrumentPreset(name: String?, labels: [String?]) {
-        lock.lock()
-        carryOut(roto.setInstrumentPreset(name: name, labels: labels))
-        lock.unlock()
-        publishStatusIfChanged()
+    /// Takes the name of an instrument's preset and its knobs' names (`nil` for "Macro 1" and so on).
+    public func setInstrumentPreset(_ id: UUID, name: String?, labels: [String?]) {
+        locked { $0.setInstrumentPreset(id, name: name, labels: labels) }
     }
 
-    /// Takes the values (0–1) and value texts of what the instrument's knobs control, and the
-    /// layout's revision they belong to. Call it every 20 ms or so
+    /// Takes the values (0–1) and value texts of what an instrument's knobs control, and the
+    /// layout's revision they belong to. Call it every 20 ms or so for the instrument with the knobs
     /// while the Roto-Control is in PLUGIN mode.
-    public func setInstrumentValues(_ values: [Double], texts: [String], revision: Int) {
+    public func setInstrumentValues(_ id: UUID, _ values: [Double], texts: [String], revision: Int) {
         lock.lock()
-        carryOut(roto.setInstrumentValues(values, texts: texts, revision: revision, now: now))
+        carryOut(roto.setInstrumentValues(id, values, texts: texts, revision: revision, now: now))
         lock.unlock()
+    }
+
+    /// Carries out a change to the instruments' pages.
+    private func locked(_ change: (inout RotoSession) -> RotoSessionStep) {
+        lock.lock()
+        carryOut(change(&roto))
+        lock.unlock()
+        publishStatusIfChanged()
     }
 
     // MARK: Input
@@ -1135,9 +1145,10 @@ public final class BridgeEngine: @unchecked Sendable {
         let step = roto.fromDevice(bytes, hub: &hub, now: now)
         carryOut(step)
         lock.unlock()
-        for turn in step.turns { onInstrumentTurn?(turn) }
+        for turn in step.turns { onInstrumentTurn?(turn.id, turn.content) }
+        if let chosen = step.chosenInstrument { onInstrumentChosen?(chosen) }
         if let round = step.pageRound { onInstrumentPageRound?(round) }
-        if let learned = step.learnedKnob { onInstrumentKnobLearned?(learned) }
+        if let learned = step.learnedKnob { onInstrumentKnobLearned?(learned.id, learned.content) }
         if let learning = step.learning { onInstrumentLearning?(learning) }
         if let hasIt = step.hostHasMixMode { onRotoHostHasMixModeChange?(hasIt) }
         publishStatusIfChanged()

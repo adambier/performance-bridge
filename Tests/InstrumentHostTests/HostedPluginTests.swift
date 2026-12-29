@@ -1,0 +1,179 @@
+#if os(macOS)
+import AVFoundation
+import XCTest
+@testable import InstrumentHost
+
+/// What the stand-in plugins below were told by the host as they rendered, and what they were sent.
+private final class Heard: @unchecked Sendable {
+    static let shared = Heard()
+    private let lock = NSLock()
+    private var tempos: [(tempo: Double, beat: Double, isMoving: Bool)] = []
+    func note(_ tempo: Double, _ beat: Double, _ isMoving: Bool) { lock.lock(); tempos.append((tempo, beat, isMoving)); lock.unlock() }
+    func take() -> [(tempo: Double, beat: Double, isMoving: Bool)] { lock.lock(); defer { tempos = []; lock.unlock() }; return tempos }
+}
+
+/// A stand-in plugin that runs in this program: as an instrument it gives samples of 1, as an effect it adds its amount to
+/// what comes in and doubles that. Nothing of a maker's is loaded, and nothing is played.
+private class StandIn: AUAudioUnit {
+    static let maker: OSType = 0x54657374 // "Test"
+    private var input: AUAudioUnitBusArray!, output: AUAudioUnitBusArray!
+    private var amount: Float = 0
+    /// What the host gave, kept where Apple's header says to: before rendering, when the resources are allocated.
+    private final class Given: @unchecked Sendable {
+        var context: AUHostMusicalContextBlock?, transport: AUHostTransportStateBlock?
+    }
+    private let given = Given()
+    private var isEffect: Bool { componentDescription.componentType == kAudioUnitType_Effect }
+
+    override init(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = []) throws {
+        try super.init(componentDescription: componentDescription, options: options)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+        output = AUAudioUnitBusArray(audioUnit: self, busType: .output, busses: [try AUAudioUnitBus(format: format)])
+        input = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: isEffect ? [try AUAudioUnitBus(format: format)] : [])
+        maximumFramesToRender = 4096
+    }
+
+    override var inputBusses: AUAudioUnitBusArray { input }
+    override var outputBusses: AUAudioUnitBusArray { output }
+    override var fullState: [String: Any]? {
+        get { ["amount": Double(amount)] }
+        set { amount = Float(newValue?["amount"] as? Double ?? 0) }
+    }
+
+    override func allocateRenderResources() throws {
+        try super.allocateRenderResources()
+        (given.context, given.transport) = (musicalContextBlock, transportStateBlock)
+    }
+
+    override var internalRenderBlock: AUInternalRenderBlock {
+        let given = given, isEffect = isEffect, amount = amount
+        return { _, time, frames, _, buffers, _, pull in
+            let list = UnsafeMutableAudioBufferListPointer(buffers)
+            var tempo = 0.0, beat = -1.0, flags = AUHostTransportStateFlags()
+            _ = given.context?(&tempo, nil, nil, &beat, nil, nil)
+            _ = given.transport?(&flags, nil, nil, nil)
+            Heard.shared.note(tempo, beat, flags.contains(.moving))
+            if isEffect {
+                var pulled = AudioUnitRenderActionFlags()
+                guard let status = pull?(&pulled, time, frames, 0, buffers), status == noErr else { return kAudioUnitErr_NoConnection }
+            }
+            for buffer in list {
+                guard let samples = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                for frame in 0..<Int(frames) { samples[frame] = isEffect ? (samples[frame] + amount) * 2 : 1 }
+            }
+            return noErr
+        }
+    }
+}
+
+@MainActor
+final class HostedPluginTests: XCTestCase {
+    private static let instrument = InstrumentID(type: kAudioUnitType_MusicDevice, subtype: 0x69_6E_73_74, manufacturer: StandIn.maker, name: "Stand-in", maker: "Tests")
+    private static let effect = InstrumentID(type: kAudioUnitType_Effect, subtype: 0x65_66_66_78, manufacturer: StandIn.maker, name: "Stand-in Effect", maker: "Tests")
+
+    private static let register: Void = {
+        for plugin in [instrument, effect] { AUAudioUnit.registerSubclass(StandIn.self, as: code(plugin), name: "Tests: \(plugin.name)", version: 1) }
+    }()
+
+    private static func code(_ plugin: InstrumentID) -> AudioComponentDescription {
+        AudioComponentDescription(componentType: plugin.type, componentSubType: plugin.subtype, componentManufacturer: plugin.manufacturer, componentFlags: 0, componentFlagsMask: 0)
+    }
+
+    override func setUp() async throws { _ = Self.register }
+
+    private func load(_ plugin: InstrumentID, amount: Double = 0) async throws -> AVAudioUnit {
+        let unit = try await AVAudioUnit.instantiate(with: Self.code(plugin), options: [])
+        unit.auAudioUnit.fullState = ["amount": amount]
+        return unit
+    }
+
+    /// Renders offline, with no output device.
+    func testTheEffectsAreInOrderAndEveryPluginIsToldTheTempo() async throws {
+        let instrument = try await load(Self.instrument), first = try await load(Self.effect, amount: 1), second = try await load(Self.effect, amount: 10)
+        let engine = AVAudioEngine(), format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        let tempo = SharedTempo(), feed = TempoFeed(source: tempo, rate: 48000)
+        let refused = InstrumentAudio.connect(instrument, through: [(UUID(), first), (UUID(), second)], in: engine, format: format, feed: feed)
+        XCTAssertEqual(refused, [:])
+        try engine.start()
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512))
+        _ = Heard.shared.take()
+        tempo.set(TempoLine(tempo: 90, beat: 8, time: 100, beatsPerSecond: 1.5, isMoving: true))
+        for cycle in 0..<3 {
+            feed.begin(at: 100 + Double(cycle) * 512 / 48000, sample: Double(cycle) * 512, frames: 512)
+            XCTAssertEqual(try engine.renderOffline(512, to: buffer), .success)
+        }
+        // (1 + 1) × 2 = 4, and (4 + 10) × 2 = 28.
+        XCTAssertEqual(try XCTUnwrap(buffer.floatChannelData)[0][511], 28, accuracy: 0.001)
+        let heard = Heard.shared.take()
+        XCTAssertEqual(heard.count, 9, "three plugins, three buffers")
+        XCTAssertTrue(heard.allSatisfy { $0.tempo == 90 && $0.isMoving }, "\(heard)")
+        XCTAssertEqual(try XCTUnwrap(heard.first).beat, 8, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(heard.last).beat, 8 + 2 * 512.0 / 48000 * 1.5, accuracy: 0.0001)
+        engine.stop()
+    }
+
+    private func wait(_ seconds: Double = 5, until condition: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    /// The player with a device that isn't there, so that nothing plays, and with no keyboard.
+    func testAnInstrumentAndItsEffectsLoadChangeAndGo() async throws {
+        let player = InstrumentPlayer(tempo: TempoKeeper())
+        player.asksForSeparateProcess = false
+        var states: [UUID: Data] = [:], statuses: [InstrumentStatus] = []
+        player.onEffectState = { states[$0] = $1 }
+        player.onStatus = { statuses.append($0) }
+        var setup = InstrumentSetup()
+        (setup.instrument, setup.outputUID, setup.outputName) = (Self.instrument, "none", "No Device")
+        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
+        var effect = EffectSetup(effect: Self.effect)
+        effect.state = try PropertyListSerialization.data(fromPropertyList: ["amount": 3.0], format: .binary, options: 0)
+        var missing = Self.effect
+        (missing.subtype, missing.name) = (1, "Missing")
+        setup.effects = [effect, EffectSetup(effect: missing)]
+        player.load(setup)
+        XCTAssertFalse(player.status.isSettled)
+        try await wait { player.status.phase != .loading && player.status.isSettled }
+        XCTAssertEqual(player.status.phase, .loaded)
+        XCTAssertEqual(player.status.audioProblem, "“No Device” isn’t connected.")
+        XCTAssertEqual(player.status.effects.map(\.phase), [.loaded, .failed("Missing isn’t installed on this Mac.")])
+        player.stopNotes()
+
+        // Its state comes back as it was restored.
+        player.settle()
+        let state = try XCTUnwrap(states[effect.id] ?? effect.state)
+        XCTAssertEqual((try PropertyListSerialization.propertyList(from: state, format: nil) as? [String: Any])?["amount"] as? Double, 3)
+
+        // One is taken out, one put in front, and the first is turned off.
+        let added = EffectSetup(effect: Self.effect)
+        effect.isOn = false
+        setup.effects = [added, effect]
+        player.update(setup)
+        XCTAssertEqual(player.status.effects.map(\.id), [added.id, effect.id])
+        try await wait { player.status.isSettled }
+        XCTAssertEqual(player.status.effects.map(\.phase), [.loaded, .loaded])
+        player.reloadEffect(added.id)
+        XCTAssertEqual(player.status.effects.first?.phase, .loading)
+        try await wait { player.status.isSettled }
+        XCTAssertEqual(player.status.effects.first?.phase, .loaded)
+
+        player.unload()
+        XCTAssertEqual(player.status, InstrumentStatus())
+        XCTAssertEqual(statuses.last, InstrumentStatus())
+    }
+
+    func testSeveralPlayersLoadOneAfterAnother() async throws {
+        var setup = InstrumentSetup()
+        (setup.instrument, setup.outputUID) = (Self.instrument, "none")
+        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
+        let players = (0..<3).map { _ in InstrumentPlayer() }
+        players.forEach { $0.asksForSeparateProcess = false; $0.load(setup) }
+        players[1].unload()
+        try await wait { players[0].status.phase == .loaded && players[2].status.phase == .loaded }
+        XCTAssertEqual(players.map(\.status.phase), [.loaded, .none, .loaded])
+        players.forEach { $0.unload() }
+    }
+}
+#endif

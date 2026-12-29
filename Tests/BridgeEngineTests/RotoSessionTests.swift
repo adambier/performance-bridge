@@ -18,6 +18,8 @@ private struct Rig {
     var core = CoreOutput()
     var turns: [KnobTurn] = []
     let id = SurfaceID("roto")
+    /// The stand-in instrument.
+    let synth = UUID()
 
     static let pluginMode = sx(0x0B, 0x01, 0x00), mixMode = sx(0x0C, 0x01, 0, 0, 0, 0)
     static let transport = sx(0x0A, 0x0A), dawStarted = sx(0x0A, 0x01)
@@ -48,12 +50,13 @@ private struct Rig {
         device += step.toDevice
         host += step.toHost
         core.append(step.core)
-        turns += step.turns
+        turns += step.turns.map(\.content)
     }
     /// Loads a stand-in instrument with two macros.
     mutating func loadInstrument() {
-        take(session.setInstrument(name: "Synth", layout: .macros(2)))
-        take(session.setInstrumentValues([0, 0], texts: ["", ""], now: now))
+        take(session.setInstruments([(synth, "Synth")], selected: synth))
+        take(session.setInstrumentLoaded(synth, layout: .macros(2)))
+        take(session.setInstrumentValues(synth, [0, 0], texts: ["", ""], now: now))
     }
     mutating func setOwner(_ owner: RotoPluginModeOwner) { take(session.setPluginModeOwner(owner, hub: &hub, now: now)) }
     mutating func fromDevice(_ bytes: [UInt8]) { take(session.fromDevice(bytes, hub: &hub, now: now)) }
@@ -338,7 +341,7 @@ final class RotoSessionTests: XCTestCase {
             XCTAssertEqual(rig.device, [], "MIX mode is not touched")
             rig.fromDevice(Rig.pluginMode)
             XCTAssertTrue(rig.deviceHas(onePlugin))
-            XCTAssertTrue(rig.session.page.isInPluginMode)
+            XCTAssertTrue(rig.session.pages.isInPluginMode)
             XCTAssertTrue(rig.session.isInPluginMode)
             rig.clear()
             rig.totalMix(rename)
@@ -354,11 +357,11 @@ final class RotoSessionTests: XCTestCase {
             rig.clear()
             rig.fromDevice(Rig.mixMode)
             rig.wait(0.2)
-            XCTAssertFalse(rig.session.page.isInPluginMode)
+            XCTAssertFalse(rig.session.pages.isInPluginMode)
             XCTAssertTrue(rig.pageDrawn || rig.deviceHas(Array("Renamed".utf8)))
             rig.clear()
-            rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: ["Shine"]))
-            rig.take(rig.session.setInstrumentValues([1, 1], texts: ["", ""], now: rig.now))
+            rig.take(rig.session.setInstrumentPreset(rig.synth, name: "Glass", labels: ["Shine"]))
+            rig.take(rig.session.setInstrumentValues(rig.synth, [1, 1], texts: ["", ""], now: rig.now))
             XCTAssertEqual(rig.device, [], "nothing in MIX mode")
             rig.fromDevice([0xBF, 20, 0x7F])
             XCTAssertEqual(rig.core.messages.count, 1, "the mutes are TotalMix FX's")
@@ -372,9 +375,9 @@ final class RotoSessionTests: XCTestCase {
         rig.fromDevice(Rig.pluginMode)
         XCTAssertEqual(rig.session.fromDevice(Rig.sx(0x0B, 0x09, 0x01), hub: &rig.hub, now: rig.now).learning, true)
         let control = PluginControl(number: 70, name: "Cutoff")
-        XCTAssertFalse(rig.session.offerInstrumentControl(control, value: 0.5).toDevice.isEmpty)
+        XCTAssertFalse(rig.session.offerInstrumentControl(rig.synth, control, value: 0.5).toDevice.isEmpty)
         let step = rig.session.fromDevice(Rig.sx(0x0B, 0x11, 0x00, 0x05), hub: &rig.hub, now: rig.now)
-        XCTAssertEqual(step.learnedKnob, LearnedKnob(knob: 5, control: control))
+        XCTAssertEqual(step.learnedKnob, OfInstrument(id: rig.synth, content: LearnedKnob(knob: 5, control: control)))
         XCTAssertEqual(step.pageRound, 1)
         let end = rig.session.fromDevice(Rig.sx(0x0B, 0x09, 0x00), hub: &rig.hub, now: rig.now)
         XCTAssertEqual(end.learning, false)
@@ -382,12 +385,28 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertFalse(end.toDevice.isEmpty, "the page is listed again")
     }
 
+    func testAPickOnTheDeviceGivesTheKnobsToAnotherInstrument() {
+        var rig = Rig(owner: .instruments)
+        rig.loadInstrument()
+        let other = UUID()
+        rig.take(rig.session.setInstruments([(rig.synth, "Synth"), (other, "Organ")], selected: rig.synth))
+        rig.take(rig.session.setInstrumentLoaded(other, layout: .macros(2)))
+        rig.take(rig.session.setInstrumentValues(other, [0, 0], texts: ["", ""], now: rig.now))
+        rig.fromDevice(Rig.pluginMode)
+        XCTAssertTrue(rig.deviceHas(RotoOutgoing.pluginCount(2).bytes))
+        let step = rig.session.fromDevice(Rig.sx(0x0B, 0x07, 0x01), hub: &rig.hub, now: rig.now)
+        XCTAssertEqual(step.chosenInstrument, other)
+        XCTAssertTrue(rig.contains(step.toDevice, RotoOutgoing.dawSelectPlugin(index: 1, macroPage: 0, force: false).bytes))
+        rig.fromDevice([0xF0, 0x00, 0x22, 0x03, 0x02, 0x0B, 0x0B, 0, 1, 1, 2, 3, 4, 5, 6, 0, 0, 1, 0xF7])
+        XCTAssertEqual(rig.session.fromDevice([0xBF, 12, 0x01, 0xBF, 44, 0x00], hub: &rig.hub, now: rig.now).turns.map(\.id), [other])
+    }
+
     func testAnInstrumentThatEndsLeavesABlankPage() {
         var rig = Rig(owner: .instruments)
         rig.loadInstrument()
         rig.fromDevice(Rig.pluginMode)
         rig.clear()
-        rig.take(rig.session.setInstrument(name: nil, layout: KnobLayout()))
+        rig.take(rig.session.setInstrumentLoaded(rig.synth, layout: nil))
         XCTAssertTrue(rig.deviceHas(Rig.noPlugins))
         rig.clear()
         rig.loadInstrument()
@@ -434,7 +453,7 @@ final class RotoSessionTests: XCTestCase {
         rig.clear()
         rig.wait(RotoSession.hostTimeout + 0.1)
         XCTAssertEqual(rig.device, RotoOutgoing.transportStatus(RotoTransportStatus()).bytes)
-        XCTAssertTrue(rig.session.page.isInPluginMode)
+        XCTAssertTrue(rig.session.pages.isInPluginMode)
     }
 
     func testUnpluggingInPluginModeEndsThePage() {
@@ -442,7 +461,7 @@ final class RotoSessionTests: XCTestCase {
         rig.loadInstrument()
         rig.fromDevice(Rig.pluginMode)
         rig.session.disconnect()
-        XCTAssertFalse(rig.session.page.isInPluginMode)
+        XCTAssertFalse(rig.session.pages.isInPluginMode)
         _ = rig.session.start(now: rig.now)
         rig.clear()
         rig.fromDevice(Rig.sx(0x0A, 0x02) + Rig.sx(0x0A, 0x0C) + Rig.pluginMode)
@@ -470,8 +489,8 @@ final class RotoSessionTests: XCTestCase {
         XCTAssertEqual(rig.host, [0xBF, 12, 0x22, 0xBF, 44, 0x01])
         XCTAssertTrue(rig.turns.isEmpty)
         rig.clear()
-        rig.take(rig.session.setInstrumentValues([1, 1], texts: ["", ""], now: rig.now))
-        rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: ["Shine"]))
+        rig.take(rig.session.setInstrumentValues(rig.synth, [1, 1], texts: ["", ""], now: rig.now))
+        rig.take(rig.session.setInstrumentPreset(rig.synth, name: "Glass", labels: ["Shine"]))
         XCTAssertEqual(rig.device, [], "the instrument is held back")
 
         rig.setOwner(.instruments)
@@ -487,7 +506,7 @@ final class RotoSessionTests: XCTestCase {
         // In PLUGIN mode: at once.
         var rig = Rig(owner: .instruments)
         rig.loadInstrument()
-        rig.take(rig.session.setInstrumentPreset(name: "Glass", labels: []))
+        rig.take(rig.session.setInstrumentPreset(rig.synth, name: "Glass", labels: []))
         rig.fromDevice(Rig.pluginMode)
         rig.clear()
         rig.setOwner(.program)
@@ -545,7 +564,7 @@ final class RotoSessionTests: XCTestCase {
         rig.fromHost([0xBF, 12, 0x11] + Rig.sx(0x0A, 0x04, 0x00, 0x02))
         XCTAssertEqual(rig.device, [], "and its MIX page stays off the instrument's")
         rig.fromDevice(Rig.mixMode)
-        XCTAssertFalse(rig.session.page.isInPluginMode)
+        XCTAssertFalse(rig.session.pages.isInPluginMode)
         XCTAssertEqual(rig.host, Rig.mixMode, "the program draws MIX mode again")
         rig.totalMix(rename)
         rig.wait(1)

@@ -453,9 +453,11 @@ func presetProbe(_ arguments: ArraySlice<String>) -> Never {
         while let argument = rest.popFirst() {
             switch argument {
             case "--state":
-                // A copy of the app's setup file, or a state by itself.
+                // A copy of the app's setup file (then the chosen instrument's state), or a state by itself.
                 guard let data = FileManager.default.contents(atPath: value(argument)) else { fail("The state could not be read.") }
-                probe.state = (try? PropertyListDecoder().decode(InstrumentSetup.self, from: data))?.state ?? data
+                let decoder = PropertyListDecoder()
+                probe.state = (try? decoder.decode(InstrumentRack.self, from: data))?.selected?.state
+                    ?? (try? decoder.decode(InstrumentSetup.self, from: data))?.state ?? data
             case "--seconds": probe.seconds = Double(value(argument)) ?? 2.5
             case "--window": probe.showsWindow = true
             case "--window-behind": probe.showsWindowBehind = true

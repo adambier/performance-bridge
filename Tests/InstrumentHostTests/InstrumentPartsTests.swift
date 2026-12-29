@@ -317,15 +317,24 @@ final class InstrumentPartsTests: XCTestCase {
     func testTheSetupIsSavedAndReadBack() throws {
         try inTemporaryFolder { store in
             XCTAssertNil(try store.load())
-            var setup = InstrumentSetup()
-            setup.choose(synth)
-            setup.state = Data([1, 2])
-            setup.outputUID = "uid"
-            setup.firstOutput = 3
-            setup.bufferSize = 128
-            setup.setPlays(false, KeyboardID(uniqueID: 5, name: "Keys DAW"))
-            try store.save(setup)
-            XCTAssertEqual(try store.load(), setup)
+            var rack = InstrumentRack()
+            let first = try XCTUnwrap(rack.add(synth, state: Data([1, 2])) { _ in 8 })
+            _ = rack.add(synth, state: nil) { _ in 8 }
+            rack.change(first) {
+                $0.outputUID = "uid"
+                $0.firstOutput = 3
+                $0.isActive = false
+                var effect = EffectSetup(effect: synth)
+                (effect.isOn, effect.state) = (false, Data([3]))
+                $0.effects = [effect]
+                $0.setPlays(false, KeyboardID(uniqueID: 5, name: "Keys DAW"))
+            }
+            rack.bufferSize = 128
+            rack.tempo.beatsPerMinute = 93.5
+            rack.tempo.clockSource = KeyboardID(uniqueID: 6, name: "Drums")
+            rack.select(first)
+            try store.save(rack)
+            XCTAssertEqual(try store.load(), rack)
         }
     }
 
@@ -343,7 +352,7 @@ final class InstrumentPartsTests: XCTestCase {
 
     func testAnUnreadableFileIsKept() throws {
         try inTemporaryFolder { store in
-            try store.save(InstrumentSetup())
+            try store.save(InstrumentRack())
             try Data([9]).write(to: store.file)
             XCTAssertThrowsError(try store.load())
             XCTAssertEqual(try Data(contentsOf: store.unreadableFile), Data([9]))
@@ -441,7 +450,7 @@ final class InstrumentPartsTests: XCTestCase {
             var setup = InstrumentSetup()
             setup.choose(synth)
             setup.state = Data([1])
-            try store.save(setup)
+            try store.save(InstrumentRack())
             // A file where the folder should be.
             try Data().write(to: store.statesFolder)
             XCTAssertThrowsError(try store.choose(other, in: &setup))
@@ -506,17 +515,20 @@ final class InstrumentPartsTests: XCTestCase {
         var processes = InstrumentProcesses()
         processes.began(1, running: [10])
         processes.loaded(1, running: [10, 20])
-        XCTAssertEqual(processes.current, [20])
+        XCTAssertEqual(processes.owned[1], [20])
         // macOS uses the same one for the next instrument, or a new one, and the last one's may still be there.
+        processes.released(1)
         processes.began(2, running: [10, 20])
         processes.loaded(2, running: [10, 20])
-        XCTAssertEqual(processes.current, [20])
+        XCTAssertEqual(processes.owned[2], [20])
+        processes.released(2)
         processes.began(3, running: [10, 20])
         processes.loaded(3, running: [10, 20, 30])
-        XCTAssertEqual(processes.current, [20, 30], "either")
+        XCTAssertEqual(processes.owned[3], [20, 30], "either")
+        processes.released(3)
         processes.began(4, running: [10, 30])
         processes.loaded(4, running: [10, 40])
-        XCTAssertEqual(processes.current, [40], "those that have ended don't count")
+        XCTAssertEqual(processes.owned[4], [40], "those that have ended don't count")
     }
 
     func testTheProcessOfADroppedLoadCounts() {
@@ -527,18 +539,19 @@ final class InstrumentPartsTests: XCTestCase {
         over.began(2, running: [20])
         over.dropped(1, running: [20])
         over.loaded(2, running: [20, 99])
-        XCTAssertEqual(over.current, [20, 99], "so neither is ended")
+        XCTAssertEqual(over.owned[2], [20, 99], "so neither is ended")
 
         var pending = InstrumentProcesses()
         pending.began(1, running: [])
         pending.began(2, running: [20])
         pending.loaded(2, running: [20])
-        XCTAssertEqual(pending.current, [20], "the first load isn't over yet")
+        XCTAssertEqual(pending.owned[2], [20], "the first load isn't over yet")
         pending.dropped(1, running: [20, 30])
-        XCTAssertEqual(pending.current, [20], "a process that came later isn't the loaded instrument's")
+        XCTAssertEqual(pending.owned[2], [20], "a process that came later isn't the loaded instrument's")
+        pending.released(2)
         pending.began(3, running: [20, 30])
         pending.loaded(3, running: [30])
-        XCTAssertEqual(pending.current, [30], "but may be the next one's")
+        XCTAssertEqual(pending.owned[3], [30], "but may be the next one's")
     }
 
     func testALoadIsGivenUpOnlyWhereAnotherIsStuck() {
@@ -560,7 +573,31 @@ final class InstrumentPartsTests: XCTestCase {
         // The second try has the same number.
         processes.began(1, running: [20])
         processes.loaded(1, running: [20])
-        XCTAssertEqual(processes.current, [20])
+        XCTAssertEqual(processes.owned[1], [20])
+    }
+
+    func testOnlyAPluginsOwnProcessMayBeEnded() {
+        var processes = InstrumentProcesses()
+        processes.began(1, running: [])
+        processes.loaded(1, running: [20])
+        processes.began(2, running: [20])
+        processes.loaded(2, running: [20, 30])
+        XCTAssertEqual(processes.certain(1, running: [20, 30]), 20)
+        XCTAssertEqual(processes.certain(2, running: [20, 30]), 30)
+        XCTAssertNil(processes.certain(2, running: [20]), "it has ended")
+        // No new process, so the third may be in either.
+        processes.began(3, running: [20, 30])
+        processes.loaded(3, running: [20, 30])
+        XCTAssertEqual(processes.owned[3], [20, 30])
+        for load in 1...3 { XCTAssertNil(processes.certain(load, running: [20, 30]), "\(load)") }
+        processes.released(3)
+        XCTAssertEqual(processes.certain(1, running: [20, 30]), 20)
+        processes.released(1)
+        processes.began(4, running: [20, 30])
+        processes.loaded(4, running: [20, 30, 40])
+        XCTAssertEqual(processes.owned[4], [20, 40], "what the first left behind may be used again")
+        XCTAssertNil(processes.certain(4, running: [20, 30, 40]))
+        XCTAssertEqual(processes.certain(4, running: [30, 40]), 40, "once that one has ended")
     }
 
     // MARK: The output

@@ -1,8 +1,8 @@
 import Foundation
 
-// The one setup the app keeps for its instrument, its file, and when to save it. No Apple code.
+// One instrument's part of the setup (`InstrumentRack` is the whole), and when to save it. No Apple code.
 
-/// An instrument Audio Unit, by the codes macOS knows it by.
+/// An Audio Unit, by the codes macOS knows it by: an instrument or an effect.
 public struct InstrumentID: Codable, Hashable, Sendable {
     /// The Audio Unit's type, subtype, and maker, as numbers (four-character codes).
     public var type: UInt32, subtype: UInt32, manufacturer: UInt32
@@ -55,10 +55,32 @@ public struct KeyboardID: Codable, Hashable, Sendable {
     }
 }
 
-/// The instrument, where it plays, what plays it, and the plugin's state.
-public struct InstrumentSetup: Codable, Equatable, Sendable {
+/// One effect of the chain after an instrument.
+public struct EffectSetup: Codable, Equatable, Identifiable, Sendable {
+    /// Which place in the setup this is, whatever effect is in it.
+    public var id = UUID()
+    /// The effect.
+    public var effect: InstrumentID
+    /// Whether the sound goes through it; otherwise it passes it on unchanged.
+    public var isOn = true
+    /// The plugin's state, as a property list, or `nil` for the state it opens with.
+    public var state: Data?
+
+    /// Makes one that is on.
+    public init(effect: InstrumentID) { self.effect = effect }
+}
+
+/// An instrument, where it plays, what plays it, the plugin's state, and the effects after it.
+public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
     /// The buffer sizes offered, in samples.
     public static let bufferSizes = [32, 64, 128, 256, 512, 1024]
+    /// The most effects in a chain.
+    public static let maximumEffects = 8
+
+    /// Which place in the setup this is, whatever instrument is in it.
+    public var id = UUID()
+    /// Whether the user has it active, so that it is loaded with the app.
+    public var isActive = true
 
     /// The instrument, or `nil` while none is chosen.
     public var instrument: InstrumentID?
@@ -68,12 +90,14 @@ public struct InstrumentSetup: Codable, Equatable, Sendable {
     public var outputName: String?
     /// The first of the pair of the device's outputs to play to, from 1.
     public var firstOutput = 1
-    /// The buffer size in samples.
+    /// The buffer size in samples: the same for every instrument (`InstrumentRack.bufferSize`).
     public var bufferSize = 64
     /// The MIDI sources the user has turned off. Every other one plays, also one connected later.
     public var excludedKeyboards: [KeyboardID] = []
     /// The plugin's state, as a property list, or `nil` for the state it opens with.
     public var state: Data?
+    /// The effects the sound goes through, in order.
+    public var effects: [EffectSetup] = []
 
     /// Makes an empty setup.
     public init() {}
@@ -82,6 +106,9 @@ public struct InstrumentSetup: Codable, Equatable, Sendable {
     /// every version writes: without it the file isn't a setup, and is kept aside.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        isActive = try values.decodeIfPresent(Bool.self, forKey: .isActive) ?? isActive
+        effects = try values.decodeIfPresent([EffectSetup].self, forKey: .effects) ?? []
         instrument = try values.decodeIfPresent(InstrumentID.self, forKey: .instrument)
         outputUID = try values.decodeIfPresent(String.self, forKey: .outputUID)
         outputName = try values.decodeIfPresent(String.self, forKey: .outputName)
@@ -108,105 +135,6 @@ public struct InstrumentSetup: Codable, Equatable, Sendable {
     public mutating func choose(_ instrument: InstrumentID?) {
         if instrument != self.instrument { state = nil }
         self.instrument = instrument
-    }
-}
-
-/// The setup's file, the mark beside it that says a setup is being loaded, and the states of the instruments
-/// not in use.
-public struct InstrumentSetupStore: Sendable {
-    /// The folder both are in.
-    public let folder: URL
-
-    /// A store in `folder`, which is made when something is first written.
-    public init(folder: URL) {
-        self.folder = folder
-    }
-
-    /// The setup's file.
-    public var file: URL { folder.appendingPathComponent("Instrument Setup.plist") }
-    /// Where a file that could not be read is kept.
-    public var unreadableFile: URL { folder.appendingPathComponent("Instrument Setup (unreadable).plist") }
-    private var loadingMark: URL { folder.appendingPathComponent("Instrument Setup Loading") }
-
-    /// The saved setup, or `nil` if there is none. A file that can't be read is moved to
-    /// `unreadableFile`, so that the next save doesn't replace it, and the error is thrown.
-    public func load() throws -> InstrumentSetup? {
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        do {
-            return try PropertyListDecoder().decode(InstrumentSetup.self, from: Data(contentsOf: file))
-        } catch {
-            try? FileManager.default.removeItem(at: unreadableFile)
-            try? FileManager.default.moveItem(at: file, to: unreadableFile)
-            throw error
-        }
-    }
-
-    /// Saves the setup, replacing the one before in one step.
-    public func save(_ setup: InstrumentSetup) throws {
-        try makeFolder()
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        try encoder.encode(setup).write(to: file, options: .atomic)
-    }
-
-    /// Whether the app ended while a setup was loading.
-    public var endedWhileLoading: Bool { FileManager.default.fileExists(atPath: loadingMark.path) }
-
-    /// Marks a setup as being loaded.
-    public func beginLoading() throws {
-        try makeFolder()
-        try Data().write(to: loadingMark)
-    }
-
-    /// Takes the mark away: the setup has loaded, or has failed to with the app still running.
-    public func endLoading() {
-        try? FileManager.default.removeItem(at: loadingMark)
-    }
-
-    // MARK: Each instrument's last state
-
-    /// The folder with each instrument's last state, one file for each.
-    public var statesFolder: URL { folder.appendingPathComponent("Instrument States", isDirectory: true) }
-
-    /// The file for an instrument's last state, named by its codes, since an update may change its name.
-    public func stateFile(of instrument: InstrumentID) -> URL {
-        let name = [instrument.type, instrument.subtype, instrument.manufacturer].map { String($0, radix: 16) }.joined(separator: "-")
-        return statesFolder.appendingPathComponent(name + ".plist")
-    }
-
-    /// Chooses an instrument, which gets the state it had when another was last chosen. The state of the one
-    /// before is then written to its file. If that fails, the instrument stays chosen, the setup no longer holds the
-    /// state of the one before, and the error is thrown.
-    public func choose(_ instrument: InstrumentID?, in setup: inout InstrumentSetup) throws {
-        guard instrument != setup.instrument else { return setup.choose(instrument) }
-        let before = setup
-        setup.choose(instrument)
-        setup.state = instrument.flatMap { try? Data(contentsOf: stateFile(of: $0)) }
-        guard let old = before.instrument, let state = before.state else { return }
-        try FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
-        try state.write(to: stateFile(of: old), options: .atomic)
-    }
-
-    /// Where `discardState` puts an instrument's state, in place of one put there before.
-    public func discardedStateFile(of instrument: InstrumentID) -> URL {
-        stateFile(of: instrument).deletingPathExtension().appendingPathExtension("discarded.plist")
-    }
-
-    /// Takes the state from the setup's instrument, which then opens as it does the first time. The state is kept in
-    /// `discardedStateFile(of:)`, so that a click by mistake loses nothing. The app doesn't read it back.
-    public func discardState(in setup: inout InstrumentSetup) {
-        if let instrument = setup.instrument {
-            if let state = setup.state {
-                try? FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
-                try? state.write(to: discardedStateFile(of: instrument), options: .atomic)
-            }
-            try? FileManager.default.removeItem(at: stateFile(of: instrument))
-        }
-        setup.state = nil
-    }
-
-    private func makeFolder() throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 }
 

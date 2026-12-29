@@ -20,7 +20,10 @@ public struct AudioOutputDevice: Hashable, Sendable {
     }
 
     /// The first output of each neighboring pair: 1, 3, 5, and so on.
-    public var pairs: [Int] { Array(stride(from: 1, to: max(channels, 2), by: 2)) }
+    public var pairs: [Int] { Self.pairs(of: channels) }
+
+    /// The first output of each neighboring pair of a device with so many outputs.
+    static func pairs(of channels: Int) -> [Int] { Array(stride(from: 1, to: max(channels, 2), by: 2)) }
 }
 
 /// Whether the audio is to be started again.

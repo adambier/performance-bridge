@@ -135,8 +135,10 @@ private final class InstrumentCheck: NSObject, NSApplicationDelegate {
             expect(setup.state != nil, "a state to save (\(setup.state?.count ?? 0) bytes)")
             let store = InstrumentSetupStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("sbdev-instrument-\(getpid())"))
             defer { try? FileManager.default.removeItem(at: store.folder) }
-            try? store.save(setup)
-            guard let saved = try? store.load(), saved == setup else { return expect(false, "the setup's file reads back") }
+            // The file of a version with one instrument, which this one reads.
+            try? FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+            try? PropertyListEncoder().encode(setup).write(to: store.oldFile)
+            guard let old = try? store.load(), (try? store.save(old)) != nil, let saved = (try? store.load())?.selected, saved == setup else { return expect(false, "the setup's file reads back") }
             expect(true, "the setup's file reads back")
             lastValues = []
             player.load(saved)

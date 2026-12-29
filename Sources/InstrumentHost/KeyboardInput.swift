@@ -16,6 +16,13 @@ final class KeyboardInput: @unchecked Sendable {
         let lock = NSLock()
         var send: ((UnsafePointer<UInt8>, Int) -> Void)?
         var lastNote: UInt64 = 0
+        var notes = SentNotes()
+
+        /// Ends every note that was sent. Call it with the lock held.
+        func stopNotes() {
+            guard let send else { return }
+            notes.silence { bytes in withUnsafeBytes(of: bytes) { send($0.baseAddress!.assumingMemoryBound(to: UInt8.self), 3) } }
+        }
     }
 
     private var client = MIDIClientRef()
@@ -51,6 +58,7 @@ final class KeyboardInput: @unchecked Sendable {
                         withUnsafeMutableBytes(of: &counts.pointee.byKind) { $0.bindMemory(to: UInt64.self)[kind] += 1 }
                     }
                     if kind <= 1 { gate.lastNote = DispatchTime.now().uptimeNanoseconds }
+                    gate.notes.sent(bytes)
                     withUnsafeBytes(of: bytes) { send($0.baseAddress!.assumingMemoryBound(to: UInt8.self), count) }
                 }
             }
@@ -111,11 +119,14 @@ final class KeyboardInput: @unchecked Sendable {
         guard let memory = counts[source]?.counts, memory.pointee.byKind.1 > 0 else { return }
         gate.lock.lock()
         defer { gate.lock.unlock() }
-        for channel in UInt8(0)..<16 {
-            for message: [UInt8] in [[0xB0 | channel, 64, 0], [0xB0 | channel, 123, 0]] {
-                message.withUnsafeBufferPointer { if let start = $0.baseAddress { gate.send?(start, 3) } }
-            }
-        }
+        gate.stopNotes()
+    }
+
+    /// Ends every note the instrument was sent, from whichever keyboard, and the pedals.
+    func stopNotes() {
+        gate.lock.lock()
+        defer { gate.lock.unlock() }
+        gate.stopNotes()
     }
 
     /// Seconds of the system's uptime at which a note last came in, or `nil`.
