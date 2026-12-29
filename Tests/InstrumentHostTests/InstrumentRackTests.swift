@@ -7,7 +7,7 @@ final class InstrumentRackTests: XCTestCase {
     /// A setup with so many instruments on a device with eight outputs.
     private func rack(_ count: Int) -> InstrumentRack {
         var rack = InstrumentRack()
-        for code in 0..<count { rack.add(instrument(UInt32(code)), state: nil) { _ in 8 } }
+        for code in 0..<count { rack.add(instrument(UInt32(code)), sound: nil) { _ in 8 } }
         return rack
     }
 
@@ -16,18 +16,18 @@ final class InstrumentRackTests: XCTestCase {
         XCTAssertEqual(rack.instruments.map(\.firstOutput), [1, 3, 5])
         XCTAssertEqual(rack.selected?.instrument, instrument(2))
         rack.remove(rack.instruments[1].id)
-        rack.add(instrument(7), state: Data([1])) { _ in 8 }
+        rack.add(instrument(7), sound: KeptSound(id: UUID(), state: Data([1]))) { _ in 8 }
         XCTAssertEqual(rack.instruments.map(\.firstOutput), [1, 5, 7], "on from the last one's")
-        rack.add(instrument(8), state: nil) { _ in 8 }
+        rack.add(instrument(8), sound: nil) { _ in 8 }
         XCTAssertEqual(rack.selected?.firstOutput, 3, "and then the first that is free")
-        rack.add(instrument(9), state: nil) { _ in 8 }
+        rack.add(instrument(9), sound: nil) { _ in 8 }
         XCTAssertEqual(rack.selected?.firstOutput, 3, "with every pair taken it shares the last one's")
         XCTAssertEqual(rack.instruments[2].state, Data([1]))
     }
 
     func testASecondCopyHasANumber() {
         var rack = rack(2)
-        rack.add(instrument(0), state: nil) { _ in 8 }
+        rack.add(instrument(0), sound: nil) { _ in 8 }
         XCTAssertEqual(rack.instruments.map { rack.names[$0.id] }, ["Synth 0", "Synth 1", "Synth 0 2"])
         rack.remove(rack.instruments[0].id)
         XCTAssertEqual(rack.instruments.map { rack.names[$0.id] }, ["Synth 1", "Synth 0"])
@@ -36,18 +36,18 @@ final class InstrumentRackTests: XCTestCase {
     func testAnotherDevicesPairsAreNotTaken() {
         var rack = rack(1)
         rack.change(rack.instruments[0].id) { ($0.outputUID, $0.outputName, $0.firstOutput) = ("uid", "Interface", 5) }
-        rack.add(instrument(1), state: nil) { $0 == "uid" ? 64 : 2 }
+        rack.add(instrument(1), sound: nil) { $0 == "uid" ? 64 : 2 }
         XCTAssertEqual(rack.selected?.outputUID, "uid")
         XCTAssertEqual(rack.selected?.outputName, "Interface")
         XCTAssertEqual(rack.selected?.firstOutput, 7)
-        rack.add(instrument(2), state: nil) { _ in nil }
+        rack.add(instrument(2), sound: nil) { _ in nil }
         XCTAssertEqual(rack.selected?.firstOutput, 9 - 2, "a device that is away: the last one's pair")
     }
 
     func testAtMostEight() {
         var rack = rack(8)
         XCTAssertFalse(rack.hasRoom)
-        XCTAssertNil(rack.add(instrument(9), state: nil) { _ in 8 })
+        XCTAssertNil(rack.add(instrument(9), sound: nil) { _ in 8 })
         XCTAssertEqual(rack.instruments.count, 8)
     }
 
@@ -76,7 +76,7 @@ final class InstrumentRackTests: XCTestCase {
         }
         rack.remove(rack.instruments[0].id)
         var again = try PropertyListDecoder().decode(InstrumentRack.self, from: PropertyListEncoder().encode(rack))
-        again.add(instrument(3), state: nil) { _ in 8 }
+        again.add(instrument(3), sound: nil) { _ in 8 }
         XCTAssertEqual(again.selected?.firstOutput, 5)
         XCTAssertEqual(again.selected?.excludes(keys), true)
         XCTAssertNil(again.selected?.state)
@@ -86,7 +86,7 @@ final class InstrumentRackTests: XCTestCase {
     func testTheBufferSizeIsEveryInstruments() {
         var rack = rack(2)
         rack.bufferSize = 256
-        rack.add(instrument(3), state: nil) { _ in 8 }
+        rack.add(instrument(3), sound: nil) { _ in 8 }
         rack.change(rack.instruments[0].id) { $0.bufferSize = 32 }
         XCTAssertEqual(rack.instruments.map(\.bufferSize), [256, 256, 256])
     }
@@ -140,7 +140,7 @@ final class InstrumentRackTests: XCTestCase {
             try PropertyListSerialization.data(fromPropertyList: old, format: .binary, options: 0).write(to: store.oldFile)
             var rack = try XCTUnwrap(try store.load())
             XCTAssertEqual(rack.instruments, [])
-            rack.add(instrument(1), state: nil) { _ in 64 }
+            rack.add(instrument(1), sound: nil) { _ in 64 }
             XCTAssertEqual(rack.selected?.firstOutput, 5)
             XCTAssertEqual(rack.selected?.bufferSize, 256)
         }

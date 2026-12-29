@@ -61,6 +61,8 @@ public final class InstrumentPlayer {
     private var chainChanged = 0.0
     /// The effects that must still answer before the audio may be stopped; `nil` while none are asked.
     private var audioWaits: Set<ObjectIdentifier>?
+    /// The effects that were asked. The audio starts with no other.
+    private var audioAsked: Set<ObjectIdentifier> = []
     private var audio: InstrumentAudio?
     private var keyboards: KeyboardInput?
     private var knobs: HostedKnobs?
@@ -127,6 +129,8 @@ public final class InstrumentPlayer {
     private static let lookSeconds = 1.0
     /// How long an instrument may take to answer before the user is told.
     static let answerSeconds = 10.0
+    /// The same, which a test can shorten.
+    var answerSeconds = InstrumentPlayer.answerSeconds
     /// How long it may take while it is being closed.
     static let closingSeconds = 3.0
     /// How long the audio runs on without an effect that is ready while others are still being loaded.
@@ -245,26 +249,33 @@ public final class InstrumentPlayer {
         self.parameters = Dictionary(parameters.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
         macroParameters = found
         let count = parameters.count
-        guard let state = setup.state else { return start(unit, found, parameterCount: count) }
         // Away from the main thread, as when it is asked for its state: a plugin that is busy or stuck may
         // not answer. In the app's own process (only for comparing) it is restored where a host usually does.
         let load = generation, box = RestoreBox(state: PluginState(unit: unit, isVersion3: isVersion3), parameters: found)
+        let state = setup.state, changes = changes, onPreset = presetNoted()
         isRestoring = true
-        (plugin.isLoadedInProcess ? .main : stateQueue).async { [weak self] in
-            let restored = box.state.restore(state)
+        let restoredHere = plugin.isLoadedInProcess ? state.map(box.state.restore) : nil
+        stateQueue.async { [weak self] in
+            let restored = restoredHere ?? state.map(box.state.restore)
+            // Only now, so that restoring the state isn't taken for a change.
+            let ready = ReadyPlugin(box.state, PluginListener(box.state.unit, changes: changes, onPreset: onPreset))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, load == self.generation else { return }
+                    guard let self, load == self.generation else { return ready.listener.stop() }
                     self.isRestoring = false
-                    self.log(restored ? "restored its state (\(state.count) bytes)" : "its saved state could not be read")
-                    self.start(box.state.unit, box.parameters, parameterCount: count)
+                    if let state, let restored { self.log(restored ? "restored its state (\(state.count) bytes)" : "its saved state could not be read") }
+                    if self.status.phase == .notResponding {
+                        self.log("it answers again")
+                        self.status.phase = .loading
+                    }
+                    self.start(ready, box.parameters, parameterCount: count)
                 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerSeconds) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + answerSeconds) {
             MainActor.assumeIsolated {
                 guard load == self.generation, self.isRestoring else { return }
-                self.log("NOT RESPONDING: its state isn’t restored after \(Int(Self.answerSeconds)) s")
+                self.log("NOT RESPONDING: it isn’t ready after \(Int(self.answerSeconds)) s")
                 self.status.phase = .notResponding
             }
         }
@@ -276,27 +287,43 @@ public final class InstrumentPlayer {
         let parameters: [AUParameter]
     }
 
+    /// What a plugin is asked for away from the main thread before it is used: when its state has just been restored it reports
+    /// the most changes, which is when the app has frozen as it added a listener (docs/INSTRUMENT-HOST.md, section 3).
+    private struct ReadyPlugin: @unchecked Sendable {
+        let unit: AVAudioUnit
+        let listener: PluginListener
+        let setParameter: AUScheduleParameterBlock
+        /// Asked for before the audio starts, as Apple's header for it says to.
+        let sendMIDI: AUScheduleMIDIEventBlock?
+
+        init(_ source: PluginState, _ listener: PluginListener) {
+            (unit, self.listener) = (source.unit, listener)
+            listener.waitUntilAdded()
+            (setParameter, sendMIDI) = (unit.auAudioUnit.scheduleParameterBlock, unit.auAudioUnit.scheduleMIDIEventBlock)
+            _ = source.answer(isNameOnly: true)
+        }
+    }
+
     /// Starts the audio, the keyboards, and the macros of an instrument whose state has been restored.
-    private func start(_ unit: AVAudioUnit, _ found: [AUParameter], parameterCount: Int) {
-        let plugin = unit.auAudioUnit
-        watchChanges(unit)
+    private func start(_ ready: ReadyPlugin, _ found: [AUParameter], parameterCount: Int) {
+        listener = ready.listener
         // A load counts as a preset change: what the plugin reports as it settles wasn't moved by hand.
         detector.presetChanged(now: Self.now())
-        let knobs = HostedKnobs(unit: unit.audioUnit, macros: found, parts: partMacros.map { ($0.both, $0.second) },
+        let knobs = HostedKnobs(unit: ready.unit, macros: found, parts: partMacros.map { ($0.both, $0.second) },
                                 isVersion3: isVersion3,
-                                schedule: plugin.scheduleParameterBlock)
+                                schedule: ready.setParameter)
         knobs.setFast(isFast)
         self.knobs = knobs
         layOut(macroCount: found.count)
         var next = status
         next.phase = .loaded
         next.macroCount = found.count
-        next.isSeparate = !plugin.isLoadedInProcess
-        // Asked for before the audio starts, as Apple's header for it says to.
-        let send = plugin.scheduleMIDIEventBlock
-        startAudio()
+        next.isSeparate = !ready.unit.auAudioUnit.isLoadedInProcess
+        // At once if no effect has loaded yet, and otherwise as soon as those that have answer.
+        wantsAudio = true
+        askEffects()
         (next.audioProblem, next.effects) = (status.audioProblem, status.effects)
-        startKeyboards(send)
+        startKeyboards(ready.sendMIDI)
         log("loaded in \(next.isSeparate ? "a process of its own" : "the app’s own process"); \(parameterCount) parameters, \(found.count) macros")
         status = next
         let load = generation, onValues = onValues
@@ -320,7 +347,7 @@ public final class InstrumentPlayer {
     /// Stops the sound and lets the instrument go. Unsaved changes are lost: call `settle()` first.
     public func unload() {
         if status.phase == .notResponding || isRestoring { endStuckProcess() }
-        // An effect in the audio that must be left as it is keeps the audio, and with it the instrument.
+        // An effect in the audio that doesn't answer keeps the audio, and with it the instrument.
         let stuck = audio == nil ? [] : running.filter { !$0.canClose() }
         if !stuck.isEmpty, let unit, !abandonsUnit {
             log("left as it is, since an effect doesn’t answer")
@@ -335,7 +362,7 @@ public final class InstrumentPlayer {
             keyboards.close()
         }
         keyboards = nil
-        if abandonsUnit { knobs?.abandon() } else { knobs?.close() }
+        knobs?.close()
         knobs = nil
         stopWatchingMoves()
         detector = MoveDetector()
@@ -472,11 +499,17 @@ public final class InstrumentPlayer {
         leaving + effects.filter { effect in chain.contains(effect.id) && !leaving.contains { $0.id == effect.id } }
     }
 
-    /// The instrument has answered. The effects that the audio runs through must too, for the same reason.
+    /// The effects the audio should run through now. One that has stopped answering doesn't join it, but stays if it is there.
+    private var wanted: [EffectPlayer] {
+        effects.filter { effect in effect.isInChain && (effect.answers || running.contains { $0 === effect }) }
+    }
+
+    /// The instrument has answered. The effects that the audio runs through, and those that are to join it, must too, for the same reason.
     private func askEffects() {
         guard audioWaits == nil else { return }
-        let asked = running.filter(\.isReady)
+        let running = running.filter(\.isReady), asked = running + wanted.filter { new in !running.contains { $0 === new } }
         audioWaits = Set(asked.map(ObjectIdentifier.init))
+        audioAsked = audioWaits ?? []
         for effect in asked { effect.check { [weak self] in self?.effectAnswered(effect) } }
         effectAnswered(nil)
     }
@@ -486,19 +519,23 @@ public final class InstrumentPlayer {
         guard var waits = audioWaits else { return }
         if let effect { waits.remove(ObjectIdentifier(effect)) }
         audioWaits = waits.isEmpty ? nil : waits
-        guard waits.isEmpty, wantsAudio else { return }
+        // An instrument that has stopped answering meanwhile is asked again once it answers.
+        guard waits.isEmpty, wantsAudio, status.phase != .notResponding else { return }
         wantsAudio = false
         startAudio()
+        // One may have become ready since the others were asked.
+        takeChain()
     }
 
     private func startAudio() {
         guard let unit else { return }
         lastAudioTry = Self.now()
+        let isAgain = audio != nil
         stopAudio()
         // Nothing runs through these any more.
         leaving.forEach { $0.close() }
         leaving = []
-        let inChain = effects.filter(\.isInChain)
+        let inChain = wanted.filter { audioAsked.contains(ObjectIdentifier($0)) }
         // Also where the audio can't start, since it is then tried again every 2 s anyway.
         chain = inChain.map(\.id)
         do {
@@ -510,6 +547,8 @@ public final class InstrumentPlayer {
             }
             self.audio = audio
             status.audioProblem = nil
+            // The end of a note may have been lost while there was no audio.
+            if isAgain { keyboards?.stopNotes() }
             log("audio started: \"\(audio.device.name)\", outputs \(setup.firstOutput)-\(setup.firstOutput + 1) of \(audio.device.channels), "
                 + "\(Int(audio.sampleRate)) Hz, buffer \(setup.bufferSize)" + (audio.hasBufferSize ? "" : " (not accepted by the device)")
                 + (inChain.isEmpty ? "" : ", through " + inChain.filter { audio.refused[$0.id] == nil }.map(\.name).joined(separator: ", ")))
@@ -555,9 +594,13 @@ public final class InstrumentPlayer {
             checkAudio()
         }
         (effects + leaving).forEach { $0.tick(now: now, lastPlayed: keyboards?.lastNote) }
-        if let askedAt, status.phase == .loaded, now - askedAt >= Self.answerSeconds {
-            log("NOT RESPONDING: no answer for \(Int(Self.answerSeconds)) s")
+        let isLate = askedAt.map { now - $0 >= answerSeconds } ?? false
+        if status.phase == .loaded, isLate || areKnobsLate {
+            log("NOT RESPONDING: no answer for \(Int(answerSeconds)) s" + (isLate ? "" : " about its parameters"))
             status.phase = .notResponding
+        } else if status.phase == .notResponding, askedAt == nil, !areKnobsLate {
+            answersAgain()
+            if wantsAudio { startAudioOnceAnswered("it answers again") }
         }
         takeChanges()
         if schedule.isDue(now: now, lastPlayed: keyboards?.lastNote) { read(Reading(cause: "settled", saves: true)) }
@@ -569,6 +612,14 @@ public final class InstrumentPlayer {
             log("MOVED: \(number) \"\(control.name)\"")
             onMoved?(control)
         }
+    }
+
+    /// Whether the plugin hasn't answered about its parameters for too long.
+    private var areKnobsLate: Bool { (knobs?.silence(now: Self.now()) ?? 0) >= answerSeconds }
+
+    private func answersAgain() {
+        log("it answers again")
+        status.phase = .loaded
     }
 
     /// Takes up what the plugin has said changed since the last time: the state is to be saved, and one of the
@@ -617,7 +668,11 @@ public final class InstrumentPlayer {
     /// Lets an effect go: at once, or, while the audio runs through it, once that has started again without it.
     private func drop(_ old: EffectPlayer) {
         // The one in the audio is the older copy, if there are two.
-        guard audio != nil, chain.contains(old.id), !leaving.contains(where: { $0.id == old.id }) else { return old.close() }
+        guard audio != nil, chain.contains(old.id), !leaving.contains(where: { $0.id == old.id }) else {
+            old.close()
+            // It may have been asked before joining the audio.
+            return effectAnswered(old)
+        }
         old.retire { [weak self, weak old] in if let old { self?.leavingChanged(old) } }
         leaving.append(old)
     }
@@ -628,23 +683,30 @@ public final class InstrumentPlayer {
         if old.isReady {
             guard old.status.phase == .notResponding else { return }
             // The audio that waits for it holds the instrument too, so all is loaded again.
-            guard old.canClose() else { return reload(setup) }
+            _ = old.canClose()
+            return reloadAsItIs()
         }
         effectAnswered(old)
+    }
+
+    /// Loads all again without losing a change that hasn't been saved.
+    func reloadAsItIs() {
+        settle()
+        reload(setup)
     }
 
     private func effectChanged(_ effect: EffectPlayer?) {
         status.effects = effects.map(\.status)
         chainChanged = Self.now()
-        // One that has gone gives no answer.
-        if let effect, !effect.isReady { effectAnswered(effect) }
+        // One that has gone gives no answer, and one that has stopped answering doesn't join the audio.
+        if let effect, !effect.isReady || !effect.answers && !running.contains(where: { $0 === effect }) { effectAnswered(effect) }
         takeChain()
     }
 
     /// Starts the audio again where it doesn't run through the effects it should. Not after each one of several that are
     /// being loaded, since that stops the sound for a moment.
     private func takeChain() {
-        guard status.phase == .loaded, audio != nil, !wantsAudio, !leaving.isEmpty || chain != effects.filter(\.isInChain).map(\.id) else { return }
+        guard status.phase == .loaded, audio != nil, !wantsAudio, !leaving.isEmpty || chain != wanted.map(\.id) else { return }
         guard !effects.contains(where: \.isLoading) || Self.now() - chainChanged >= Self.chainSeconds else { return }
         startAudioOnceAnswered("the effects changed")
     }
@@ -776,16 +838,15 @@ public final class InstrumentPlayer {
 
     // MARK: The state and the preset
 
-    private func watchChanges(_ unit: AVAudioUnit) {
+    /// What the plugin's notice of a new preset calls, on any thread. Pigments and Serum 2 have been observed to send it at each
+    /// change made in their windows (docs/INSTRUMENT-HOST.md).
+    private func presetNoted() -> @Sendable () -> Void {
         let load = generation
-        // Changed parameters are only noted, since some instruments may report changes all the time; `takeChanges()` takes
-        // them up. Pigments and Serum 2 have been observed to send the notice of a new preset at each change made in their
-        // windows (docs/INSTRUMENT-HOST.md).
-        listener = PluginListener(unit, changes: changes) { [weak self] in
+        return { [weak self] in
             let time = Self.now()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, load == self.generation else { return }
+                    guard let self, load == self.generation, self.isLoaded else { return }
                     self.presetNotice(at: time)
                 }
             }
@@ -866,10 +927,7 @@ public final class InstrumentPlayer {
 
     private func answered(_ reading: Reading, _ answer: PluginAnswer) {
         askedAt = nil
-        if status.phase == .notResponding {
-            log("it answers again")
-            status.phase = .loaded
-        }
+        if status.phase == .notResponding, !areKnobsLate { answersAgain() }
         if let endCause, !reading.isNameOnly {
             guard answer.state != nil else { return ended(endCause) }
             log("\(endCause); the instrument still answers")
@@ -914,19 +972,30 @@ public final class InstrumentPlayer {
         onState?(data)
     }
 
-    /// Hands over the state now, e.g., before quitting. Waits for the instrument, but not for one that
-    /// doesn't answer: that one is ended, and what was last saved stays.
-    public func settle() {
-        effects.forEach { $0.settle() }
-        guard status.phase == .loaded, let unit else { return }
-        let source = PluginState(unit: unit, isVersion3: isVersion3)
-        guard status.isSeparate else { return take(Reading(cause: "closing", saves: true), source.answer(isNameOnly: false)) }
-        guard let answer = source.answer(on: stateQueue, within: Self.closingSeconds) else {
-            log("NOT RESPONDING: no state within \(Int(Self.closingSeconds)) s while closing")
-            status.phase = .notResponding
-            return
+    /// Hands over the state now, e.g., before the instrument is let go, as `settle(_:)` does for several.
+    public func settle() { Self.settle([self]) }
+
+    /// Hands over the states of instruments and their effects now, e.g., before quitting. All are asked at once and waited for
+    /// together, but not for longer than `closingSeconds`: one that hasn't answered then is ended, and what was last saved stays.
+    public static func settle(_ players: [InstrumentPlayer]) {
+        let waits = players.flatMap { $0.askToSettle() }, limit = DispatchTime.now() + closingSeconds
+        waits.forEach { $0(limit) }
+    }
+
+    private func askToSettle() -> [(DispatchTime) -> Void] {
+        var waits = effects.compactMap { $0.askToSettle() }
+        guard status.phase == .loaded, let unit else { return waits }
+        let source = PluginState(unit: unit, isVersion3: isVersion3), isSeparate = status.isSeparate
+        let wait = isSeparate ? source.ask(on: stateQueue) : { _ in source.answer(isNameOnly: false) }
+        waits.append { [self] limit in
+            guard let answer = wait(limit) else {
+                log("NOT RESPONDING: no state within \(Int(Self.closingSeconds)) s while closing")
+                status.phase = .notResponding
+                return
+            }
+            take(Reading(cause: "closing", saves: true), answer)
         }
-        take(Reading(cause: "closing", saves: true), answer)
+        return waits
     }
 
     private func showPreset(cause: String, notice: Double? = nil) {

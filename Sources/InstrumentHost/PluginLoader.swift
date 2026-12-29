@@ -38,10 +38,11 @@ final class PluginLoader {
     private var processes = InstrumentProcesses()
     /// When a stuck plugin's process was last ended.
     private var stuckEnded: Double?
-    /// Plugins that don't answer and whose process isn't known: letting one go could make the app wait.
-    private var abandoned: [AVAudioUnit] = []
-    /// Plugins whose process was ended because they didn't answer: what macOS keeps of them in the app may still wait for good.
-    private var ended: [AVAudioUnit] = []
+    /// Plugins left as they are, for good: letting one that doesn't answer go could make the app wait, also once its process was
+    /// ended, since what macOS keeps of it in the app may still wait.
+    private var left: [AVAudioUnit] = []
+    /// How many of those don't answer and still have their process.
+    private var stuckCount = 0
     /// How long after ending a stuck process a load that fails is tried again.
     private static let retrySeconds = 5.0
 
@@ -82,7 +83,7 @@ final class PluginLoader {
     /// A load that macOS hasn't answered after a while holds up no other.
     private func checkLate(_ job: Job) {
         guard current == job.load else { return }
-        if job.isWanted(), let reason = LoadCheck.problem(job.plugin.name, stuck: abandoned.count + processes.unanswered(before: job.load)) {
+        if job.isWanted(), let reason = LoadCheck.problem(job.plugin.name, stuck: stuckCount + processes.unanswered(before: job.load)) {
             job.then(.failure(PluginLoadError(text: reason)))
         }
         isOver(job)
@@ -144,20 +145,20 @@ final class PluginLoader {
     func released(_ load: Int) { processes.released(load) }
 
     /// Ends the process of a plugin that has stopped answering, so that letting it go can't make the app wait for it too,
-    /// and returns its ID. Where it isn't certain which it is, or `mayEnd` is false, the plugin is kept as it is, for good.
+    /// and returns its ID, or `nil` where it isn't certain which it is or `mayEnd` is false. The plugin is kept as it is, for good.
     func endStuck(_ plugin: LoadedPlugin, mayEnd: Bool) -> pid_t? {
+        keep(plugin.unit)
         guard mayEnd, let pid = processes.certain(plugin.load, running: PluginProcess.running()) else {
-            keep(plugin.unit)
+            stuckCount += 1
             return nil
         }
         kill(pid, SIGKILL)
         stuckEnded = InstrumentPlayer.now()
-        ended.append(plugin.unit)
         return pid
     }
 
     /// Keeps a plugin as it is, for good.
-    func keep(_ unit: AVAudioUnit) { abandoned.append(unit) }
+    func keep(_ unit: AVAudioUnit) { left.append(unit) }
 }
 
 /// Why a plugin could not be loaded.
@@ -183,6 +184,8 @@ final class ProcessWatch {
         // macOS's own notice, which has been observed to come about 10 s after the process ended.
         observer = NotificationCenter.default.addObserver(
             forName: NSNotification.Name(kAudioComponentInstanceInvalidationNotification as String), object: nil, queue: .main) { _ in
+            // It is another plugin's where all that may be this one's still run, so this one isn't asked for its whole state.
+            guard processes.isEmpty || !processes.isSubset(of: PluginProcess.running()) else { return }
             MainActor.assumeIsolated { onEnd("macOS says that an Audio Unit’s process ended") }
         }
     }
@@ -240,8 +243,8 @@ struct PluginState: @unchecked Sendable {
         return true
     }
 
-    /// Asks for the state and waits for the answer, but not longer than `seconds`: then `nil`.
-    func answer(on queue: DispatchQueue, within seconds: Double) -> PluginAnswer? {
+    /// Asks for the state, and returns what waits for the answer, but not longer than until a certain time: then `nil`.
+    func ask(on queue: DispatchQueue) -> (DispatchTime) -> PluginAnswer? {
         final class Box: @unchecked Sendable { var answer: PluginAnswer? }
         // Written on the queue before the semaphore is signaled, and read after.
         let box = Box(), done = DispatchSemaphore(value: 0)
@@ -249,7 +252,7 @@ struct PluginState: @unchecked Sendable {
             box.answer = answer(isNameOnly: false)
             done.signal()
         }
-        return done.wait(timeout: .now() + seconds) == .success ? box.answer : nil
+        return { done.wait(timeout: $0) == .success ? box.answer : nil }
     }
 }
 
@@ -303,6 +306,9 @@ final class PluginListener: @unchecked Sendable {
             }
         }
     }
+
+    /// Returns once it listens. Not for the main thread: with a plugin that is stuck that may be never.
+    func waitUntilAdded() { queue.sync {} }
 
     /// Reports the controls moved in the plugin's window to `report`, or to nobody.
     func setMoves(_ report: Moves?) {

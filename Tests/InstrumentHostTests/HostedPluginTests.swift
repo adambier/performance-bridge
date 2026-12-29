@@ -32,6 +32,18 @@ private class StandIn: AUAudioUnit {
         var context: AUHostMusicalContextBlock?, transport: AUHostTransportStateBlock?
     }
     private let given = Given()
+    /// Those that were made, for a test to change as a user would.
+    nonisolated(unsafe) static var made: [StandIn] = []
+    /// Called on any thread when the text of its one parameter's value is asked for.
+    nonisolated(unsafe) static var whileRead: (() -> Void)?
+    private let tree = AUParameterTree.createTree(withChildren: [
+        AUParameterTree.createParameter(withIdentifier: "macro", name: "Macro 1", address: 0, min: 0, max: 1, unit: .generic, unitName: nil,
+                                        flags: [.flag_IsReadable, .flag_IsWritable], valueStrings: nil, dependentParameters: nil),
+    ])
+    override var parameterTree: AUParameterTree? {
+        get { tree }
+        set {}
+    }
     private var isEffect: Bool { componentDescription.componentType == kAudioUnitType_Effect }
 
     override init(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = []) throws {
@@ -40,6 +52,11 @@ private class StandIn: AUAudioUnit {
         output = AUAudioUnitBusArray(audioUnit: self, busType: .output, busses: [try AUAudioUnitBus(format: format)])
         input = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: isEffect ? [try AUAudioUnitBus(format: format)] : [])
         maximumFramesToRender = 4096
+        tree.implementorStringFromValueCallback = { _, value in
+            StandIn.whileRead?()
+            return "\(value?.pointee ?? 0)"
+        }
+        Self.made.append(self)
     }
 
     /// Called while an observer of the preset is being added or removed.
@@ -99,7 +116,22 @@ final class HostedPluginTests: XCTestCase {
         AudioComponentDescription(componentType: plugin.type, componentSubType: plugin.subtype, componentManufacturer: plugin.manufacturer, componentFlags: 0, componentFlagsMask: 0)
     }
 
-    override func setUp() async throws { _ = Self.register }
+    override func setUp() async throws {
+        _ = Self.register
+        StandIn.made = []
+    }
+
+    /// The stand-in with an output that isn't there and no keyboard, so that nothing plays.
+    private var silentSetup: InstrumentSetup {
+        var setup = InstrumentSetup()
+        (setup.instrument, setup.outputUID) = (Self.instrument, "none")
+        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
+        return setup
+    }
+
+    private func amount(_ state: Data?) throws -> Double? {
+        try state.flatMap { try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }?["amount"] as? Double
+    }
 
     private func load(_ plugin: InstrumentID, amount: Double = 0) async throws -> AVAudioUnit {
         let unit = try await AVAudioUnit.instantiate(with: Self.code(plugin), options: [])
@@ -191,14 +223,12 @@ final class HostedPluginTests: XCTestCase {
             if Thread.isMainThread { wasOnMain.raise() } else { isLetGo.wait() }
         }
         defer { StandIn.whileObserved = nil }
-        var setup = InstrumentSetup()
-        (setup.instrument, setup.outputUID) = (Self.instrument, "none")
-        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
         let player = InstrumentPlayer()
         player.asksForSeparateProcess = false
-        player.load(setup)
-        try await wait { player.status.phase == .loaded }
-        XCTAssertEqual(player.status.phase, .loaded, "it loads while the listener is held up")
+        player.answerSeconds = 0.3
+        player.load(silentSetup)
+        try await wait { player.status.phase != .loading }
+        XCTAssertEqual(player.status.phase, .notResponding, "the user is told while the listener is held up")
         player.setWatchesMoves(true)
         player.unload()
         XCTAssertEqual(player.status.phase, .none, "and it can be let go")
@@ -206,6 +236,86 @@ final class HostedPluginTests: XCTestCase {
         for _ in 0..<4 { isLetGo.signal() }
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertFalse(wasOnMain.isRaised, "no listener is added or removed on the main thread")
+    }
+
+    func testAPluginThatIsSlowToGetReadyStillLoads() async throws {
+        let isLetGo = DispatchSemaphore(value: 0)
+        StandIn.whileObserved = { if !Thread.isMainThread { isLetGo.wait() } }
+        defer { StandIn.whileObserved = nil }
+        let player = InstrumentPlayer()
+        player.asksForSeparateProcess = false
+        player.answerSeconds = 0.3
+        player.load(silentSetup)
+        try await wait { player.status.phase == .notResponding }
+        StandIn.whileObserved = nil
+        isLetGo.signal()
+        try await wait { player.status.phase == .loaded }
+        XCTAssertEqual(player.status.phase, .loaded)
+        player.unload()
+    }
+
+    func testAPluginThatHoldsUpItsKnobsDoesNotHoldUpTheApp() async throws {
+        let isLetGo = DispatchSemaphore(value: 0), isHeld = Flag(), wasOnMain = Flag()
+        let player = InstrumentPlayer()
+        player.asksForSeparateProcess = false
+        player.answerSeconds = 0.3
+        player.load(silentSetup)
+        try await wait { player.status.phase == .loaded }
+        XCTAssertEqual(player.status.phase, .loaded)
+        XCTAssertEqual(player.status.macroCount, 1)
+        StandIn.whileRead = {
+            guard !Thread.isMainThread else { return wasOnMain.raise() }
+            isHeld.raise()
+            isLetGo.wait()
+        }
+        defer { StandIn.whileRead = nil }
+        try await wait { player.status.phase == .notResponding }
+        XCTAssertTrue(isHeld.isRaised)
+        XCTAssertEqual(player.status.phase, .notResponding, "the user is told")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(player.status.phase, .notResponding, "and it stays so while the instrument doesn’t answer")
+        // Answers again.
+        StandIn.whileRead = nil
+        isLetGo.signal()
+        try await wait { player.status.phase == .loaded }
+        XCTAssertEqual(player.status.phase, .loaded)
+        // Held up once more, and let go meanwhile.
+        isHeld.lower()
+        StandIn.whileRead = {
+            isHeld.raise()
+            isLetGo.wait()
+        }
+        try await wait { isHeld.isRaised }
+        let before = Date()
+        player.unload()
+        XCTAssertLessThan(Date().timeIntervalSince(before), 0.2, "letting it go doesn’t wait for the knobs")
+        XCTAssertEqual(player.status.phase, .none)
+        StandIn.whileRead = nil
+        isLetGo.signal()
+        XCTAssertFalse(wasOnMain.isRaised, "nothing is asked for on the main thread")
+    }
+
+    /// As when an effect that is taken out of the audio doesn't answer.
+    func testLoadingAllAgainLosesNoUnsavedChange() async throws {
+        var setup = silentSetup
+        setup.effects = [EffectSetup(effect: Self.effect)]
+        let player = InstrumentPlayer()
+        player.asksForSeparateProcess = false
+        var state: Data?, effectState: Data?
+        player.onState = { state = $0 }
+        player.onEffectState = { _, new in effectState = new }
+        player.load(setup)
+        try await wait { player.status.phase == .loaded && player.status.isSettled }
+        XCTAssertEqual(StandIn.made.count, 2)
+        for plugin in StandIn.made { plugin.fullState = ["amount": plugin.componentDescription.componentType == kAudioUnitType_Effect ? 7.0 : 5.0] }
+        StandIn.made = []
+        player.reloadAsItIs()
+        XCTAssertEqual(try amount(state), 5, "handed over to be saved")
+        XCTAssertEqual(try amount(effectState), 7)
+        XCTAssertEqual(player.status.phase, .loading)
+        try await wait { player.status.phase == .loaded && player.status.isSettled }
+        XCTAssertEqual(StandIn.made.map { $0.fullState?["amount"] as? Double }.compactMap { $0 }.sorted(), [5, 7], "and restored")
+        player.unload()
     }
 
     func testAPresetChangeIsNoticed() async throws {
@@ -229,9 +339,7 @@ final class HostedPluginTests: XCTestCase {
     }
 
     func testSeveralPlayersLoadOneAfterAnother() async throws {
-        var setup = InstrumentSetup()
-        (setup.instrument, setup.outputUID) = (Self.instrument, "none")
-        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
+        let setup = silentSetup
         let players = (0..<3).map { _ in InstrumentPlayer() }
         players.forEach { $0.asksForSeparateProcess = false; $0.load(setup) }
         players[1].unload()

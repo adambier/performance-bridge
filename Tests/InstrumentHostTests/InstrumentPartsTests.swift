@@ -318,8 +318,8 @@ final class InstrumentPartsTests: XCTestCase {
         try inTemporaryFolder { store in
             XCTAssertNil(try store.load())
             var rack = InstrumentRack()
-            let first = try XCTUnwrap(rack.add(synth, state: Data([1, 2])) { _ in 8 })
-            _ = rack.add(synth, state: nil) { _ in 8 }
+            let first = try XCTUnwrap(rack.add(synth, sound: KeptSound(id: UUID(), state: Data([1, 2]))) { _ in 8 })
+            _ = rack.add(synth, sound: nil) { _ in 8 }
             rack.change(first) {
                 $0.outputUID = "uid"
                 $0.firstOutput = 3
@@ -434,9 +434,11 @@ final class InstrumentPartsTests: XCTestCase {
             setup.state = Data([1])
             try store.choose(nil, in: &setup)
             try store.choose(synth, in: &setup)
-            store.discardState(in: &setup)
+            let sound = setup.soundID
+            try store.discardState(in: &setup)
             XCTAssertNil(setup.state)
-            XCTAssertEqual(try Data(contentsOf: store.discardedStateFile(of: synth)), Data([1]), "set aside, not lost")
+            XCTAssertNotEqual(setup.soundID, sound, "what it is given next is another sound")
+            XCTAssertEqual(try Data(contentsOf: store.discardedStateFile(of: synth, sound: sound)), Data([1]), "set aside, not lost")
             XCTAssertEqual(setup.instrument, synth)
             try store.choose(nil, in: &setup)
             try store.choose(synth, in: &setup)
@@ -444,7 +446,72 @@ final class InstrumentPartsTests: XCTestCase {
         }
     }
 
-    func testAStateThatCannotBeSavedDoesNotStopTheChoice() throws {
+    func testTwoCopiesOfAnInstrumentKeepTheirSoundsApart() throws {
+        try inTemporaryFolder { store in
+            var rack = InstrumentRack()
+            func add() -> UUID? { rack.add(synth, sound: store.keptSound(of: synth, inUse: rack.soundIDs(of: synth))) { _ in 8 } }
+            func remove(_ id: UUID) throws {
+                try store.keepState(of: XCTUnwrap(rack[id]))
+                rack.remove(id)
+            }
+            let first = try XCTUnwrap(add()), second = try XCTUnwrap(add())
+            rack.change(first) { $0.state = Data([1]) }
+            rack.change(second) { $0.state = Data([2]) }
+            try remove(first)
+            try remove(second)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.statesFolder.path).count, 2)
+            let sounds = try [XCTUnwrap(add()), XCTUnwrap(add()), XCTUnwrap(add())].map { rack[$0]?.state }
+            XCTAssertEqual(Set(sounds.prefix(2)), [Data([1]), Data([2])], "each once")
+            XCTAssertNil(sounds[2], "none is given to two")
+        }
+    }
+
+    func testTheSoundKeptByAnEarlierVersionComesBack() throws {
+        try inTemporaryFolder { store in
+            try FileManager.default.createDirectory(at: store.statesFolder, withIntermediateDirectories: true)
+            // As that version named it, with one that it set aside.
+            try Data([1]).write(to: store.statesFolder.appendingPathComponent("1-2-3.plist"))
+            try Data([9]).write(to: store.statesFolder.appendingPathComponent("1-2-3.discarded.plist"))
+            let sound = try XCTUnwrap(store.keptSound(of: synth))
+            XCTAssertEqual(sound.state, Data([1]))
+            XCTAssertNil(store.keptSound(of: synth, inUse: [sound.id]))
+        }
+    }
+
+    func testTheSoundKeptLastComesBackFirst() throws {
+        try inTemporaryFolder { store in
+            var setups = [Data([1]), Data([2]), Data([3])].map { state in
+                var setup = InstrumentSetup()
+                (setup.instrument, setup.state) = (synth, state)
+                return setup
+            }
+            for (setup, age) in zip(setups, [30.0, 10, 20]) {
+                try store.keepState(of: setup)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: store.stateFile(of: synth, sound: setup.soundID).path)
+            }
+            XCTAssertEqual(store.keptSound(of: synth)?.state, Data([2]))
+            XCTAssertEqual(store.keptSound(of: synth, inUse: [setups[1].soundID])?.state, Data([3]))
+            // One set aside doesn't take the place of another that was.
+            let sound = setups[0].soundID
+            try store.discardState(in: &setups[0])
+            (setups[0].soundID, setups[0].state) = (sound, Data([4]))
+            try store.discardState(in: &setups[0])
+            let files = try FileManager.default.contentsOfDirectory(at: store.statesFolder, includingPropertiesForKeys: nil)
+            XCTAssertEqual(Set(try files.filter { $0.lastPathComponent.hasSuffix(".discarded.plist") }.map { try Data(contentsOf: $0) }), [Data([1]), Data([4])])
+        }
+    }
+
+    func testAnUnreadableFileDoesNotBringBackAnOlderSetup() throws {
+        try inTemporaryFolder { store in
+            try store.save(InstrumentRack())
+            try PropertyListEncoder().encode(InstrumentSetup()).write(to: store.oldFile)
+            try Data([9]).write(to: store.file)
+            XCTAssertThrowsError(try store.load(), "the user is told")
+            XCTAssertNil(try store.load(), "and then starts with none")
+        }
+    }
+
+    func testAStateThatCannotBeSavedStopsTheChoice() throws {
         let other = InstrumentID(type: 1, subtype: 9, manufacturer: 3, name: "Other", maker: "Maker")
         try inTemporaryFolder { store in
             var setup = InstrumentSetup()
@@ -454,8 +521,10 @@ final class InstrumentPartsTests: XCTestCase {
             // A file where the folder should be.
             try Data().write(to: store.statesFolder)
             XCTAssertThrowsError(try store.choose(other, in: &setup))
-            XCTAssertEqual(setup.instrument, other)
-            XCTAssertNil(setup.state)
+            XCTAssertEqual(setup.instrument, synth, "its sound would be lost")
+            XCTAssertEqual(setup.state, Data([1]))
+            XCTAssertThrowsError(try store.discardState(in: &setup))
+            XCTAssertEqual(setup.state, Data([1]))
         }
     }
 

@@ -13,6 +13,8 @@ import Foundation
 /// A version 3 Audio Unit is read and set through `AUParameter` alone: Model D 1.6.0 has been observed to
 /// refuse its parameters' addresses in `AudioUnitGetParameter` (error -10878).
 final class HostedKnobs: @unchecked Sendable {
+    /// Held here, so that it stays until the last question to it is over.
+    private let host: AVAudioUnit
     private let unit: AudioUnit
     private let macros: [AUParameter]
     /// The macros of a preset with two parts, and all that part 2 has, for an instrument with parts (Analog Lab V).
@@ -27,6 +29,10 @@ final class HostedKnobs: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private let lock = NSLock()
     private var isClosed = false
+    /// When the question that the plugin is being asked now began, under a lock of its own: the other one is also held while the
+    /// plugin is given a value, and the main thread looks at this all the time.
+    private var askedAt: Double?
+    private let askedLock = NSLock()
     private var isFast = false
     private var ticks = 0
     private var lastNames: Names?
@@ -48,9 +54,9 @@ final class HostedKnobs: @unchecked Sendable {
         var controls: [UInt64: String]
     }
 
-    init(unit: AudioUnit, macros: [AUParameter], parts: (both: [AUParameter], second: [AUParameter])? = nil,
+    init(unit: AVAudioUnit, macros: [AUParameter], parts: (both: [AUParameter], second: [AUParameter])? = nil,
          isVersion3: Bool, schedule: @escaping AUScheduleParameterBlock) {
-        self.unit = unit
+        (host, self.unit) = (unit, unit.audioUnit)
         self.isVersion3 = isVersion3
         self.macros = macros
         self.parts = parts
@@ -78,6 +84,8 @@ final class HostedKnobs: @unchecked Sendable {
         timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
+            self.setAsked(InstrumentPlayer.now())
+            defer { self.setAsked(nil) }
             self.ticks += 1
             if self.fast || self.ticks % 12 == 1, let read = self.read(), !self.closed { onValues(read.values, read.texts, read.revision) }
             let hasOtherParts = self.ticks % 5 == 1 && self.readParts()
@@ -88,6 +96,19 @@ final class HostedKnobs: @unchecked Sendable {
         }
         timer.resume()
         self.timer = timer
+    }
+
+    private func setAsked(_ time: Double?) {
+        askedLock.lock()
+        askedAt = time
+        askedLock.unlock()
+    }
+
+    /// For how long the plugin hasn't answered a question about its parameters, in seconds.
+    func silence(now: Double) -> Double {
+        askedLock.lock()
+        defer { askedLock.unlock() }
+        return askedAt.map { now - $0 } ?? 0
     }
 
     private var fast: Bool {
@@ -127,7 +148,12 @@ final class HostedKnobs: @unchecked Sendable {
             // Not here: setting through `AUParameter` has been observed to wait for a process that is stopped
             // (docs/INSTRUMENT-HOST.md, section 3), and this is the main thread, with the lock.
             let box = ParameterBox(parameter: parameter)
-            queue.async { [weak self] in if self?.closed == false { box.parameter.value = value } }
+            queue.async { [weak self] in
+                guard let self, !self.closed else { return }
+                self.setAsked(InstrumentPlayer.now())
+                box.parameter.value = value
+                self.setAsked(nil)
+            }
         } else {
             schedule(AUEventSampleTimeImmediate, 0, parameter.address, value)
         }
@@ -143,6 +169,8 @@ final class HostedKnobs: @unchecked Sendable {
         let box = ParameterBox(parameter: parameter)
         queue.async { [weak self] in
             guard let self, !self.closed else { return }
+            self.setAsked(InstrumentPlayer.now())
+            defer { self.setAsked(nil) }
             let parameter = box.parameter
             let name = self.names(of: [parameter])?.first ?? ""
             guard let value = self.value(of: parameter) else { return then(0, name) }
@@ -160,19 +188,16 @@ final class HostedKnobs: @unchecked Sendable {
         return AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &value) == noErr ? value : nil
     }
 
-    /// Stops reading and setting. Neither touches the instrument once this has returned.
+    /// Stops reading and setting. A question that the instrument is being asked now may go on: nothing waits for it, since the
+    /// instrument may be stuck, and the instrument stays until it is over.
     func close() {
-        abandon()
-        queue.sync {}
-    }
-
-    /// Stops without waiting, for an instrument that doesn't answer.
-    func abandon() {
         lock.lock()
         isClosed = true
         lock.unlock()
         timer?.cancel()
         timer = nil
+        // The plugin itself is let go on the main thread, as it was made there.
+        queue.async { [self] in DispatchQueue.main.async { withExtendedLifetime(self) {} } }
     }
 
     /// The values, as `MacroReadings` takes them, and the plugin's own texts for them, or `nil` if the instrument doesn't answer.

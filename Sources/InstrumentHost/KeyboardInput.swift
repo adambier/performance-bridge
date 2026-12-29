@@ -15,8 +15,15 @@ final class KeyboardInput: @unchecked Sendable {
     private final class Gate: @unchecked Sendable {
         let lock = NSLock()
         var send: ((UnsafePointer<UInt8>, Int) -> Void)?
-        var lastNote: UInt64 = 0
         var notes = SentNotes()
+        /// When a note last came in. Under a lock of its own, which isn't held while the plugin is given a message: the main
+        /// thread reads it all the time.
+        private let timeLock = NSLock()
+        private var time: UInt64 = 0
+        var lastNote: UInt64 {
+            get { timeLock.lock(); defer { timeLock.unlock() }; return time }
+            set { timeLock.lock(); time = newValue; timeLock.unlock() }
+        }
 
         /// Ends every note that was sent. Call it with the lock held.
         func stopNotes() {
@@ -131,9 +138,8 @@ final class KeyboardInput: @unchecked Sendable {
 
     /// Seconds of the system's uptime at which a note last came in, or `nil`.
     var lastNote: Double? {
-        gate.lock.lock()
-        defer { gate.lock.unlock() }
-        return gate.lastNote == 0 ? nil : Double(gate.lastNote) / 1e9
+        let time = gate.lastNote
+        return time == 0 ? nil : Double(time) / 1e9
     }
 
     /// What each source has sent so far, for the log.

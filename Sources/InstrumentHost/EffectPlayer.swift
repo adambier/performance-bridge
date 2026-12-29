@@ -29,10 +29,8 @@ final class EffectPlayer {
     private let isSeparate: Bool, mayEndProcess: Bool
     private var isRestored = false
     private var isClosed = false
-    /// Whether it is left as it is, because it doesn't answer and its process isn't known.
+    /// Whether it is left as it is, because it didn't answer.
     private var isKept = false
-    /// Whether its process was ended because it didn't answer.
-    private var isGone = false
     private var watch: ProcessWatch?
     private var window: PluginWindow?
     private var wantsWindow = false
@@ -57,7 +55,9 @@ final class EffectPlayer {
     /// The Audio Unit, once its state is restored.
     var unit: AVAudioUnit? { isReady ? loaded?.unit : nil }
     /// Whether it has loaded, with its state restored, and hasn't ended.
-    var isReady: Bool { isRestored && !isGone && loaded != nil && (status.phase == .loaded || status.phase == .notResponding) }
+    var isReady: Bool { isRestored && !isKept && loaded != nil && (status.phase == .loaded || status.phase == .notResponding) }
+    /// Whether it is ready and answers, as far as is known.
+    var answers: Bool { isReady && status.phase == .loaded }
     /// Whether it is being loaded.
     var isLoading: Bool { status.phase == .loading }
     /// Whether the sound is to go through it.
@@ -93,10 +93,21 @@ final class EffectPlayer {
         watch = ProcessWatch(plugin.processes) { [weak self] in self?.checkEnded($0) }
         log("its process: " + (plugin.processes.isEmpty ? "not found" : plugin.processes.sorted().map(String.init).joined(separator: ", ")))
         let source = PluginState(unit: plugin.unit, isVersion3: isVersion3), state = savedState, isOn = isOn
-        ask { state.map(source.restore) } then: { [weak self] restored in
+        let changes = changes
+        ask {
+            let restored = state.map(source.restore)
+            // It joins the audio once it has answered, so it is asked also where it has no state yet.
+            _ = source.answer(isNameOnly: true)
+            let listener = PluginListener(plugin.unit, changes: changes)
+            listener.waitUntilAdded()
+            return (restored: restored, listener: listener)
+        } ifClosed: {
+            $0.listener.stop()
+        } then: { [weak self] ready in
             guard let self else { return }
+            let restored = ready.restored
+            listener = ready.listener
             log("loaded" + (restored.map { $0 ? ", and its state restored" : "; its saved state could not be read" } ?? ""))
-            listener = PluginListener(plugin.unit, changes: changes)
             // It may have been turned on or off meanwhile, which `setOn` left to this.
             isRestored = true
             status.phase = .loaded
@@ -108,14 +119,14 @@ final class EffectPlayer {
 
     /// Asks the plugin something away from the main thread, and hands the answer over on it, unless the effect has been let
     /// go meanwhile.
-    private func ask<Answer: Sendable>(_ question: @escaping @Sendable () -> Answer, then: @escaping @MainActor @Sendable (Answer) -> Void) {
+    private func ask<Answer: Sendable>(_ question: @escaping @Sendable () -> Answer, ifClosed: (@Sendable (Answer) -> Void)? = nil, then: @escaping @MainActor @Sendable (Answer) -> Void) {
         unanswered += 1
         askedAt = askedAt ?? InstrumentPlayer.now()
         queue.async { [weak self] in
             let answer = question()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, !self.isClosed else { return }
+                    guard let self, !self.isClosed else { ifClosed?(answer); return }
                     self.unanswered -= 1
                     self.askedAt = self.unanswered == 0 ? nil : InstrumentPlayer.now()
                     if self.status.phase == .notResponding, self.isRestored {
@@ -220,14 +231,17 @@ final class EffectPlayer {
         window.show()
     }
 
-    /// Hands over the state now, as `InstrumentPlayer.settle()` does.
-    func settle() {
-        guard status.phase == .loaded, let loaded else { return }
-        guard let answer = PluginState(unit: loaded.unit, isVersion3: isVersion3).answer(on: queue, within: InstrumentPlayer.closingSeconds) else {
-            log("NOT RESPONDING: no state within \(Int(InstrumentPlayer.closingSeconds)) s while closing")
-            return change(to: .notResponding)
+    /// Asks for the state, as `InstrumentPlayer.settle(_:)` does, and returns what waits for it and hands it over.
+    func askToSettle() -> ((DispatchTime) -> Void)? {
+        guard status.phase == .loaded, let loaded else { return nil }
+        let wait = PluginState(unit: loaded.unit, isVersion3: isVersion3).ask(on: queue)
+        return { [self] limit in
+            guard let answer = wait(limit) else {
+                log("NOT RESPONDING: no state within \(Int(InstrumentPlayer.closingSeconds)) s while closing")
+                return change(to: .notResponding)
+            }
+            take(answer)
         }
-        take(answer)
     }
 
     /// It leaves the setup or makes room for another copy while the audio still runs through it. `onChange` is called if it
@@ -238,18 +252,16 @@ final class EffectPlayer {
         self.onChange = onChange
     }
 
-    /// Whether it can be let go without the app waiting for it: it answers, or its process has now been ended. Otherwise it is
-    /// kept as it is, for good.
+    /// Whether it can be let go without the app waiting for it, since it answers. Otherwise its process is ended, if that is known,
+    /// and either way it is kept as it is, for good, with the audio that runs through it: a call to it could still wait.
     func canClose() -> Bool {
         guard !isKept else { return false }
-        guard !isGone else { return true }
         guard let loaded, status.phase == .notResponding || !isRestored else { return true }
         if let pid = PluginLoader.shared.endStuck(loaded, mayEnd: mayEndProcess && !isVersion3) {
             log("ended its process, \(pid), which didn’t answer")
-            isGone = true
-            return true
+        } else {
+            log("its process isn’t known, so it is left as it is")
         }
-        log("its process isn’t known, so it is left as it is")
         isKept = true
         return false
     }

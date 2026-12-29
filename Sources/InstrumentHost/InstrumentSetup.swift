@@ -96,6 +96,9 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
     public var excludedKeyboards: [KeyboardID] = []
     /// The plugin's state, as a property list, or `nil` for the state it opens with.
     public var state: Data?
+    /// Which of the kept sounds of this instrument the state is, so that two copies of one instrument keep theirs apart
+    /// (`InstrumentSetupStore`).
+    public var soundID = UUID()
     /// The effects the sound goes through, in order.
     public var effects: [EffectSetup] = []
 
@@ -117,6 +120,7 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
         bufferSize = try values.decodeIfPresent(Int.self, forKey: .bufferSize) ?? bufferSize
         excludedKeyboards = try values.decodeIfPresent([KeyboardID].self, forKey: .excludedKeyboards) ?? []
         state = try values.decodeIfPresent(Data.self, forKey: .state)
+        soundID = try values.decodeIfPresent(UUID.self, forKey: .soundID) ?? soundID
     }
 
     /// Whether the user has turned off a MIDI source: by its unique ID, or by its name, since a
@@ -133,7 +137,7 @@ public struct InstrumentSetup: Codable, Equatable, Identifiable, Sendable {
 
     /// Chooses an instrument. Another one starts without the state of the one before.
     public mutating func choose(_ instrument: InstrumentID?) {
-        if instrument != self.instrument { state = nil }
+        if instrument != self.instrument { (state, soundID) = (nil, UUID()) }
         self.instrument = instrument
     }
 }

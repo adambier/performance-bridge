@@ -358,16 +358,32 @@ samples don't name the holders). The app's other threads, four in the second sam
 
 - With a stand-in plugin in the test program, that function has been observed to do no more than observe `currentPreset` on the `AUAudioUnit`.
   The app now does that directly, so that the function's own code is no longer in between.
-- Every listener is now added and removed on a queue of its own (`PluginListener`). If one waits there for good, the main thread goes on. The app then
-  says after 10 s that the plugin isn't responding, if the plugin no longer answers other questions.
-- An instrument that doesn't answer is now left as it is on the app's side also where its process was ended, since a call to it could still wait.
-- A test holds up a stand-in plugin as listeners are added and removed. The instrument loads and can be let go meanwhile, and no listener is added or
-  removed on the main thread. The freeze itself has not been reproduced, so that the change prevents it is an inference.
-- Still on the main thread, and not seen to wait so far: reading a plugin's list of parameters as it loads, asking for its blocks for notes and
-  parameters, and starting and stopping the audio engine, which the app does only once the plugin has answered.
+- The freeze was reproduced with a program that loads Analog Lab V as the app does, at volume 0, with a copy of the setup that the app froze with.[^freeze-runs]
+
+  | Code | Loads | Froze |
+  |---|---|---|
+  | Build 858 | 11 | 8 |
+  | Observing `currentPreset` directly, on the main thread | 7 | 0 |
+  | The same on a queue of its own, as the app does now | 32 | 0 |
+
+  So leaving out the function already ended the freeze in these runs. The queue is there for a plugin that doesn't answer.
+- Every listener is now added and removed on a queue of its own (`PluginListener`). Once the state is restored, the app adds them, asks for the blocks for
+  notes and parameters, and asks for the preset's name, all away from the main thread. The instrument counts as loaded only after that. If it takes
+  more than 10 s, the app says that the instrument isn't responding.
+- The app says the same when a question about the parameters on the knobs has had no answer for 10 s. Letting the instrument go doesn't wait for
+  that answer.
+- An instrument or effect that doesn't answer is now left as it is on the app's side also where its process was ended, since a call to it could still wait.
+- Tests hold up a stand-in plugin as listeners are added and as a knob is read. The app then says that the instrument isn't responding, the main thread
+  goes on, and the instrument can be let go.
+- Still on the main thread, and not seen to wait so far: reading a plugin's list of parameters as it loads, setting its audio format, opening its window, sending it a
+  value for a knob (version 2), and starting and stopping the audio engine. The app sets the format and starts or stops the engine only once the plugin has answered.
 - In the stand-in, a report of new parameters waits while `AudioUnitGetParameter` or a question for a parameter's name is reading the
   parameters.[^freeze] The app asks those on the knobs' own queue. Whether the two can stop each other for good, in a plugin in a process of its
   own, is not known.
+
+**A note's end lost while the audio starts again.** Adding an effect stops the audio for a moment. With Analog Lab V and a key let go in that moment, the note has been
+observed to be still sounding 6 s later.[^held-note] The app now ends every note once the audio has started again, and the same run was then silent. A key held through that moment has to
+be played again.
 
 **Pigments and a host that isn't an app bundle.** Pigments 7.0.1 has been observed to crash in its own
 process while loading, every time, when the frontmost program was a host run as a bare executable (as
@@ -384,7 +400,9 @@ the buffer size, and the tempo.
 - Stage A kept its one instrument in "Instrument Setup.plist". Where there is no "Instruments.plist" yet, the app reads that file. It never changes
   it, so that an older build still opens as it was.
 - Each instrument keeps its last state (Adam, 2026-12-26). When it is replaced or removed, its state goes to a file of its
-  own in the folder "Instrument States", named by the Audio Unit's codes. The instrument opens with it when it is added again. An effect that is removed keeps nothing, so the app asks first.
+  own in the folder "Instrument States", named by the Audio Unit's codes and a number for the sound. When the instrument is added again, it opens with the one kept last
+  that no other instrument in the list has. So two copies of one instrument each keep their own. A file from a version that kept one state for each instrument has no such number and is used likewise.
+  If the state can't be written, the app says so and the instrument stays. An effect that is removed keeps nothing, so the app asks first.
   With build 768, Pigments came back with an unsaved preset and cutoff after Model D had been chosen (Adam's report, 2026-12-26). The log shows
   the state restored at the size it was saved with, twice for Pigments and once for Model D.
 - An instrument that stopped, doesn't respond, or is held (below) can be loaded without its saved state, from the Instruments
@@ -396,7 +414,7 @@ the buffer size, and the tempo.
   "Waiting" and has the buttons Try Again and Deactivate. Build 858 showed Activate and Deactivate side by side there, and
   Adam asked why both were available (2026-12-28).
 - What the user has assigned to the knobs is in a file of its own, "Knob Assignments.plist" (section 9).
-- A setup file that can't be read is kept as "Instruments (unreadable).plist".
+- A setup file that can't be read is kept as "Instruments (unreadable).plist". While that file is there, stage A's file isn't read in its place.
 
 ## 5. Checks without anyone at the controls
 
@@ -495,7 +513,7 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 ## 7. Open questions
 
 - whether the notice of a new preset comes through `currentPreset` from a plugin in a process of its own, as it did through the older
-  function (section 3, "The freeze of 2026-12-28");
+  function (section 3, "The freeze of 2026-12-28"). That it does is an inference: the older function was seen to observe the same property;
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
 - whether the Roto-Control ever reports a knob's travel in PLUGIN mode when its motor moves it, as it has been observed to in MIX
@@ -792,10 +810,10 @@ saved state.
 
 - An effect that is turned off is told to pass the sound on (`shouldBypassEffect`). If it doesn't take that, the audio is started again without it.
 - An effect that fails to load, stops by itself, or refuses the audio format is left out, and the instrument plays without it.
-- Adding, removing, or reordering effects stops that instrument's sound for a moment, since the engine is started again. Before it stops, the instrument and each effect in the
-  chain must have answered a question, as in stage A for the instrument alone. While several effects load, the app waits up to 5 s for all of them, so that the sound stops once.
-- An effect that doesn't answer is offered for loading again. Its process is ended if it is known for certain. If it isn't, the whole instrument is loaded again and the old copy
-  is left as it is, since the audio holds both.
+- Adding, removing, or reordering effects stops that instrument's sound for a moment, since the engine is started again. Before it stops, the instrument, each effect in the
+  chain, and each effect that is to join must have answered a question, as in stage A for the instrument alone. An effect that doesn't answer doesn't join. While several effects load, the app waits up to 5 s for all of them, so that the sound stops once.
+- An effect that doesn't answer is offered for loading again. Its process is ended if it is known for certain. If the audio runs through the effect, the whole instrument is loaded again, with its present
+  sound and its other effects' settings, and the old copy is left as it is, since the audio holds both.
 
 **The tempo.** One for all instruments and effects, set by hand (20 to 400 BPM) or taken from the MIDI clock of a chosen source.
 
@@ -861,4 +879,8 @@ saved state.
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.
 [^stand-in]: `Tests/InstrumentHostTests/HostedPluginTests.swift`: Audio Units written for the test, in the test program's own process, rendered
     offline by an `AVAudioEngine`. No sound device and no maker's plugin is involved.
+[^freeze-runs]: A test program built from the app's code at commits `47678f6` (build 858) and `d9d3960`, from the second with its listeners on the main thread, and from the finished code, 2026-12-28, on macOS
+    27.2.1 with Analog Lab V 5.12.6. The logs are kept outside this repository.
+[^held-note]: The same program with the code at `d9d3960` and with the finished code, one run each, at volume 0. A note was played through a virtual MIDI port, Apple's AUDelay was
+    added, and the loudest sample leaving the instrument was measured.
 [^freeze]: Samples of the app and of the plugin's process, taken during each of the two freezes on 2026-12-28 on macOS 27.2.1, and small test programs with a stand-in Audio Unit in their own process, run the same day. They are kept outside this repository.

@@ -464,7 +464,10 @@ final class InstrumentController: ObservableObject {
 
     /// Loads an instrument as it opens the first time, and sets its saved sound aside.
     func loadWithoutSound(_ id: UUID) {
-        rack.change(id) { store.discardState(in: &$0) }
+        let name = rack.names[id] ?? ""
+        guard keepSound("The saved sound of \(name) couldn’t be set aside, so \(name) wasn’t loaded without it.", {
+            try rack.change(id) { try store.discardState(in: &$0) }
+        }) else { return }
         load(id)
     }
 
@@ -535,10 +538,8 @@ final class InstrumentController: ObservableObject {
     /// Saves and lets every instrument go, for quitting. Where any is still loading, the mark stays.
     func quit() {
         isQuitting = true
-        for player in players.values {
-            player.settle()
-            player.unload()
-        }
+        InstrumentPlayer.settle(Array(players.values))
+        players.values.forEach { $0.unload() }
     }
 
     // MARK: The list
@@ -559,7 +560,7 @@ final class InstrumentController: ObservableObject {
     /// Adds an instrument and activates it.
     func add(_ instrument: InstrumentID) {
         let devices = AudioOutputDevice.all(), standard = AudioOutputDevice.systemDefault()
-        guard let id = rack.add(instrument, state: store.keptState(of: instrument), channels: { uid in
+        guard let id = rack.add(instrument, sound: store.keptSound(of: instrument, inUse: rack.soundIDs(of: instrument)), channels: { uid in
             uid == nil ? standard?.channels : devices.first { $0.uid == uid }?.channels
         }) else { return }
         knobUndo.removeAllActions()
@@ -572,9 +573,14 @@ final class InstrumentController: ObservableObject {
     /// Puts another instrument in the chosen one's place, with the same output, MIDI inputs, and effects.
     func replaceChosen(with instrument: InstrumentID) {
         guard let id = rack.selectedID, rack.selected?.instrument != instrument else { return }
-        let last = selected?.name ?? ""
+        let last = selected?.name ?? "", isActive = rack.selected?.isActive == true, inUse = rack.soundIDs(of: instrument)
         close(id)
-        keepSound(of: last) { try rack.change(id) { try store.choose(instrument, in: &$0) } }
+        guard keepSound("The last sound of \(last) couldn’t be saved, so \(last) wasn’t replaced.", {
+            try rack.change(id) { try store.choose(instrument, in: &$0, inUse: inUse) }
+        }) else {
+            if isActive { load(id) }
+            return
+        }
         knobUndo.removeAllActions()
         remember(instrument)
         load(id)
@@ -585,7 +591,12 @@ final class InstrumentController: ObservableObject {
     func remove(_ id: UUID) {
         guard let name = rack.names[id] else { return }
         close(id)
-        if let setup = rack[id] { keepSound(of: name) { try store.keepState(of: setup) } }
+        if let setup = rack[id] {
+            guard keepSound("The last sound of \(name) couldn’t be saved, so \(name) wasn’t removed.", { try store.keepState(of: setup) }) else {
+                if setup.isActive { load(id) }
+                return
+            }
+        }
         rack.remove(id)
         held.remove(id)
         players[id] = nil
@@ -594,12 +605,15 @@ final class InstrumentController: ObservableObject {
         listChanged()
     }
 
-    private func keepSound(of name: String, _ keep: () throws -> Void) {
+    /// Keeps a sound on disk, and returns whether that worked. If not, the user is told `problem` and why.
+    private func keepSound(_ problem: String, _ keep: () throws -> Void) -> Bool {
         do {
             try keep()
             soundProblem = nil
+            return true
         } catch {
-            soundProblem = "The last sound of \(name) couldn’t be saved: \(error.localizedDescription)"
+            soundProblem = "\(problem) \(error.localizedDescription)"
+            return false
         }
     }
 

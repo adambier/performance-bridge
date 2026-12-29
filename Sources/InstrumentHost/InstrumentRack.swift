@@ -23,6 +23,8 @@ public struct InstrumentRack: Codable, Equatable, Sendable {
 
     /// Takes the setup of a version with one instrument.
     init(migrating old: InstrumentSetup) {
+        var old = old
+        old.soundID = KeptSound.oldID
         bufferSize = old.bufferSize
         guard old.instrument != nil else {
             last = old
@@ -78,14 +80,15 @@ public struct InstrumentRack: Codable, Equatable, Sendable {
     }
 
     /// Adds an instrument at the end and chooses it: on the device and with the keyboards of the last one, and on the next
-    /// pair of outputs that no other instrument plays to. `channels` is how many outputs a device has, by its unique ID
+    /// pair of outputs that no other instrument plays to. `sound` is the one to open with, or `nil`. `channels` is how many outputs a device has, by its unique ID
     /// (`nil` for the Mac's default output). Where every pair is taken, it shares the last one's. Returns `nil` with no room.
     @discardableResult
-    public mutating func add(_ instrument: InstrumentID, state: Data?, channels: (String?) -> Int?) -> UUID? {
+    public mutating func add(_ instrument: InstrumentID, sound: KeptSound?, channels: (String?) -> Int?) -> UUID? {
         guard hasRoom else { return nil }
         let model = instruments.last ?? last
         var new = InstrumentSetup()
-        (new.instrument, new.state, new.bufferSize) = (instrument, state, bufferSize)
+        (new.instrument, new.state, new.bufferSize) = (instrument, sound?.state, bufferSize)
+        if let sound { new.soundID = sound.id }
         (new.outputUID, new.outputName, new.firstOutput) = (model.outputUID, model.outputName, model.firstOutput)
         new.excludedKeyboards = model.excludedKeyboards
         let taken = Set(instruments.filter { $0.outputUID == new.outputUID }.map(\.firstOutput))
@@ -97,6 +100,9 @@ public struct InstrumentRack: Codable, Equatable, Sendable {
         selectedID = new.id
         return new.id
     }
+
+    /// The sounds of an instrument that are in use in this setup.
+    public func soundIDs(of instrument: InstrumentID) -> Set<UUID> { Set(instruments.filter { $0.instrument == instrument }.map(\.soundID)) }
 
     /// Removes an instrument. If it was the chosen one, the next takes its place, or the one before at the end.
     public mutating func remove(_ id: UUID) {
@@ -113,6 +119,16 @@ public struct InstrumentRack: Codable, Equatable, Sendable {
         instruments.removeAll { item in moved.contains { $0.id == item.id } }
         instruments.insert(contentsOf: moved, at: before)
     }
+}
+
+/// A sound that was kept for an instrument that isn't in use.
+public struct KeptSound: Equatable, Sendable {
+    /// Which of the instrument's sounds it is (`InstrumentSetup.soundID`).
+    public var id: UUID
+    /// The plugin's state.
+    public var state: Data
+    /// The sound of a version that kept one for each instrument.
+    static let oldID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 }
 
 /// The setup's file, the mark beside it that says a setup is being loaded, and the states of the instruments
@@ -153,7 +169,8 @@ public struct InstrumentSetupStore: Sendable {
     /// The one instrument of an earlier version, as a setup. The error is thrown if its file can't be read. It stays
     /// where it is, since this version saves to another.
     private func loadOld() throws -> InstrumentRack? {
-        guard FileManager.default.fileExists(atPath: oldFile.path) else { return nil }
+        // Not where this version has had a file already: the old setup would come back in its place without a word.
+        guard FileManager.default.fileExists(atPath: oldFile.path), !FileManager.default.fileExists(atPath: unreadableFile.path) else { return nil }
         return InstrumentRack(migrating: try PropertyListDecoder().decode(InstrumentSetup.self, from: Data(contentsOf: oldFile)))
     }
 
@@ -179,55 +196,76 @@ public struct InstrumentSetupStore: Sendable {
         try? FileManager.default.removeItem(at: loadingMark)
     }
 
-    // MARK: Each instrument's last state
+    // MARK: Each instrument's last sounds
 
-    /// The folder with each instrument's last state, one file for each.
+    /// The folder with the sounds of the instruments not in use, one file for each.
     public var statesFolder: URL { folder.appendingPathComponent("Instrument States", isDirectory: true) }
 
-    /// The file for an instrument's last state, named by its codes, since an update may change its name.
-    public func stateFile(of instrument: InstrumentID) -> URL {
-        let name = [instrument.type, instrument.subtype, instrument.manufacturer].map { String($0, radix: 16) }.joined(separator: "-")
-        return statesFolder.appendingPathComponent(name + ".plist")
+    /// The start of the names of an instrument's files: its codes, since an update may change its name.
+    private func codes(of instrument: InstrumentID) -> String {
+        [instrument.type, instrument.subtype, instrument.manufacturer].map { String($0, radix: 16) }.joined(separator: "-")
     }
 
-    /// Chooses an instrument, which gets the state it had when another was last chosen. The state of the one
-    /// before is then written to its file. If that fails, the instrument stays chosen, the setup no longer holds the
-    /// state of the one before, and the error is thrown.
-    public func choose(_ instrument: InstrumentID?, in setup: inout InstrumentSetup) throws {
+    /// The file for one of an instrument's sounds. The one of a version that kept one for each instrument has no number.
+    public func stateFile(of instrument: InstrumentID, sound: UUID) -> URL {
+        statesFolder.appendingPathComponent(codes(of: instrument) + (sound == KeptSound.oldID ? "" : "-" + sound.uuidString) + ".plist")
+    }
+
+    /// Puts another instrument in the place of the setup's, with the sound kept last that isn't in `use`
+    /// (`InstrumentRack.soundIDs(of:)`). The sound of the one before is kept first. If that fails, nothing changes, and the error is
+    /// thrown.
+    public func choose(_ instrument: InstrumentID?, in setup: inout InstrumentSetup, inUse: Set<UUID> = []) throws {
         guard instrument != setup.instrument else { return setup.choose(instrument) }
-        let before = setup
+        try keepState(of: setup)
         setup.choose(instrument)
-        setup.state = instrument.flatMap(keptState)
-        try keepState(of: before)
+        if let sound = instrument.flatMap({ keptSound(of: $0, inUse: inUse) }) { (setup.state, setup.soundID) = (sound.state, sound.id) }
     }
 
-    /// Writes an instrument's state to its file, for the next time it is chosen: before another takes its place, or
+    /// Writes an instrument's sound to its file, for the next time the instrument is chosen: before another takes its place, or
     /// before it is removed.
     public func keepState(of setup: InstrumentSetup) throws {
         guard let instrument = setup.instrument, let state = setup.state else { return }
         try FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
-        try state.write(to: stateFile(of: instrument), options: .atomic)
+        try state.write(to: stateFile(of: instrument, sound: setup.soundID), options: .atomic)
     }
 
-    /// The state an instrument had when it was last replaced or removed, if any.
-    public func keptState(of instrument: InstrumentID) -> Data? { try? Data(contentsOf: stateFile(of: instrument)) }
-
-    /// Where `discardState` puts an instrument's state, in place of one put there before.
-    public func discardedStateFile(of instrument: InstrumentID) -> URL {
-        stateFile(of: instrument).deletingPathExtension().appendingPathExtension("discarded.plist")
+    /// The sound kept last for an instrument, among those not in use, if any.
+    public func keptSound(of instrument: InstrumentID, inUse: Set<UUID> = []) -> KeptSound? {
+        let codes = codes(of: instrument)
+        let files = (try? FileManager.default.contentsOfDirectory(at: statesFolder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let sounds = files.compactMap { file -> (id: UUID, file: URL, date: Date)? in
+            guard file.pathExtension == "plist" else { return nil }
+            let name = file.deletingPathExtension().lastPathComponent
+            guard let id = name == codes ? KeptSound.oldID : name.hasPrefix(codes + "-") ? UUID(uuidString: String(name.dropFirst(codes.count + 1))) : nil,
+                  !inUse.contains(id) else { return nil }
+            return (id, file, (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+        }
+        for sound in sounds.sorted(by: { $0.date > $1.date }) {
+            if let state = try? Data(contentsOf: sound.file) { return KeptSound(id: sound.id, state: state) }
+        }
+        return nil
     }
 
-    /// Takes the state from the setup's instrument, which then opens as it does the first time. The state is kept in
-    /// `discardedStateFile(of:)`, so that a click by mistake loses nothing. The app doesn't read it back.
-    public func discardState(in setup: inout InstrumentSetup) {
+    /// Where `discardState` puts one of an instrument's sounds.
+    public func discardedStateFile(of instrument: InstrumentID, sound: UUID) -> URL {
+        stateFile(of: instrument, sound: sound).deletingPathExtension().appendingPathExtension("discarded.plist")
+    }
+
+    /// Takes the sound from the setup's instrument, which then opens as it does the first time. The sound is kept in
+    /// `discardedStateFile(of:sound:)`, so that a click by mistake loses nothing. The app doesn't read it back. If it can't be kept,
+    /// nothing changes, and the error is thrown.
+    public func discardState(in setup: inout InstrumentSetup) throws {
         if let instrument = setup.instrument {
             if let state = setup.state {
-                try? FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
-                try? state.write(to: discardedStateFile(of: instrument), options: .atomic)
+                try FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
+                let file = discardedStateFile(of: instrument, sound: setup.soundID)
+                // Never in place of another.
+                let isThere = FileManager.default.fileExists(atPath: file.path)
+                try state.write(to: isThere ? discardedStateFile(of: instrument, sound: UUID()) : file, options: .atomic)
             }
-            try? FileManager.default.removeItem(at: stateFile(of: instrument))
+            try? FileManager.default.removeItem(at: stateFile(of: instrument, sound: setup.soundID))
         }
-        setup.state = nil
+        (setup.state, setup.soundID) = (nil, UUID())
     }
 
     private func makeFolder() throws {
