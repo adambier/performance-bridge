@@ -345,6 +345,33 @@ final class MacroPageDriverTests: XCTestCase {
         return driver
     }
 
+    /// Analog Lab V: another four macros behind the same knobs. A turn that began on the old ones doesn't reach them.
+    func testOtherMacrosOnTheSameKnobsAreToldLikeNewControls() {
+        var driver = ready()
+        _ = driver.fromDevice(.control(.touch(0, touched: true)), now: 9)
+        let labels: [String?] = ["Heart", "Scream", "Wind", "Reverb"], values = [0.1, 0, 0, 1]
+        let layout = KnobLayout(KnobLayout.macros(4).contents, macroSet: 1, revision: 1)
+        XCTAssertEqual(driver.setLayout(layout, labels: labels), [], "they wait for the values")
+        XCTAssertEqual(driver.setValues([1, 1, 1, 1], texts: noTexts, revision: 0, now: 9.1), [], "read before the change")
+        XCTAssertEqual(driver.setValues(values, texts: noTexts, revision: 1, now: 9.2), [
+            .message(.learnParameter(.macro(2, name: "Scream", position: 0))),
+            .message(.learnParameter(.macro(3, name: "Wind", position: 0))),
+            .message(.learnParameter(.macro(4, name: "Reverb", position: 16383))),
+        ], "knob 1 is held")
+        XCTAssertNil(driver.fromDevice(.control(.knob(0, position: 13000)), now: 9.3).turn, "a turn begun on the old macro")
+        _ = driver.fromDevice(.control(.touch(0, touched: false)), now: 9.4)
+        XCTAssertEqual(driver.setValues(values, texts: noTexts, revision: 1, now: 12),
+                       [.message(.learnParameter(.macro(1, name: "Heart", position: RotoFeedback.position(0.1))))])
+        XCTAssertEqual(driver.fromDevice(.control(.knob(0, position: 1700)), now: 13).turn, KnobTurn(knob: 0, value: 1700.0 / 16383, revision: 1))
+    }
+
+    func testAnAssignedControlStaysWhereTheMacrosChange() {
+        let assigned = KnobLayout([.macro(0), .control(cutoff)]), other = KnobLayout([.macro(0), .control(cutoff)], macroSet: 1)
+        XCTAssertTrue(other.differs(from: assigned, at: 0))
+        XCTAssertFalse(other.differs(from: assigned, at: 1))
+        XCTAssertFalse(assigned.differs(from: assigned, at: 0))
+    }
+
     func testAnAssignedKnobWaitsUntilItIsLetGo() {
         var driver = turned()
         _ = driver.fromDevice(.control(.touch(5, touched: true)), now: 9)

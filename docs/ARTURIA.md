@@ -321,7 +321,7 @@ the host's names from test 11):
 | Jup-8000 V | "Macro 1" to "Macro 4" | One set, Brightness, Timbre, Time, and Movement, in nearly every preset. |
 | Pure LoFi, SEM V3, Synthx V | "Macro1" to "Macro4" | The same one set, in every or nearly every preset. |
 | Memory V | "Macro1" to "Macro4" | Nothing: the labels are empty in nearly every preset. Its window has been observed to show the same four names for one such preset. |
-| MiniFreak V | "Macro 1", "Macro 2", Brightness, and Timbre | Nothing: its files have no label fields. |
+| MiniFreak V | "Macro 1", "Macro 2", Brightness, and Timbre; as an Audio Unit, another "Macro 1" and "Macro 2" after those (`docs/INSTRUMENT-HOST.md`, section 3) | Nothing: its files have no label fields. |
 
 Where an instrument gives the host both sets of names (CZ V and DX7 V), which set Bitwig puts
 on its remote-controls pages has not been checked.
@@ -432,8 +432,10 @@ when the app quit, not when a preset loaded, so it can't say what is loaded now.
     the Roto-Control finer values, names before any turn, and the presets' own labels (the next
     tests; `docs/PLUGIN-MODE-PLAN.md`)?
 14. Does a second part's names tell a Multi in Analog Lab V? As loaded, part 2's twenty
-    parameters are "P2 Param0" to "P2 Param19" (test 11). If a Multi renames them and a preset
-    of one part doesn't (an inference, not seen), a host could tell the two by name.
+    parameters are "P2 Param0" to "P2 Param19" (test 11). In Bitwig Studio the names told two
+    Multis from two presets of one part (`docs/ROTO-CONTROL.md`, test 19). As an Audio Unit they
+    don't always: after a Multi they have been observed to stay (`docs/INSTRUMENT-HOST.md`,
+    section 3).
 15. Are the Audio Unit's and the standalone app's parameter lists the same as the VST3's
     (test 11)? For Pigments' Audio Unit, nearly (test 17); the standalone app's is untried.
 16. What decides which KeyLab port a plugin takes when it loads? With a real KeyLab 61 mk3 and

@@ -55,7 +55,9 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
     private var assignments = KnobAssignments()
     private var parameters: [UInt64: AUParameter] = [:]
     private var controlsByNumber: [UInt64: PluginControl] = [:]
+    /// The macros on the knobs now and, for an instrument with parts (Analog Lab V), those to choose from.
     private var macroParameters: [AUParameter] = []
+    private var partMacros: (first: [AUParameter], both: [AUParameter], second: [AUParameter])?
     private var detector = MoveDetector()
     private var automationObserver: AUParameterObserverToken?
     private var sizeObserver: NSKeyValueObservation?
@@ -264,7 +266,11 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         // Looked for before the state is restored: a restored preset has been observed to give the
         // macros names of its own (docs/INSTRUMENT-HOST.md).
         let parameters = plugin.parameterTree?.allParameters ?? []
-        let found = InstrumentMacros.indices(in: parameters.map(\.displayName)).map { parameters[$0] }
+        let names = parameters.map(\.displayName)
+        let found = InstrumentMacros.indices(in: names).map { parameters[$0] }
+        partMacros = InstrumentMacros.parts(in: names).map { parts in
+            (found, parts.both.map { parameters[$0] }, Array(parameters[parts.second]))
+        }
         // The controls are named then too, so that the names kept with assignments are never a preset's.
         // One that a host can't write, e.g., Pigments' "Next Preset", isn't offered.
         controls = parameters.filter { $0.flags.contains(.flag_IsWritable) }.map { PluginControl(number: $0.address, name: $0.displayName) }
@@ -321,7 +327,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         watchChanges(unit)
         // A load counts as a preset change: what the plugin reports as it settles wasn't moved by hand.
         detector.presetChanged(now: Self.now())
-        let knobs = HostedKnobs(unit: unit.audioUnit, macros: found,
+        let knobs = HostedKnobs(unit: unit.audioUnit, macros: found, parts: partMacros.map { ($0.both, $0.second) },
                                 isVersion3: isVersion3,
                                 schedule: plugin.scheduleParameterBlock)
         knobs.setFast(isFast)
@@ -343,7 +349,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, load == self.generation else { return }
-                    self.pluginNames = names
+                    self.take(names)
                     self.showPreset(cause: "the plugin’s names")
                 }
             }
@@ -372,7 +378,7 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         stopWatchingMoves()
         detector = MoveDetector()
         layout = KnobLayout(revision: layout.revision + 1)
-        (controls, controlsByNumber, parameters, macroParameters) = ([], [:], [:], [])
+        (controls, controlsByNumber, parameters, macroParameters, partMacros) = ([], [:], [:], [], nil)
         if abandonsUnit, let audio {
             log("audio left behind: " + audio.report)
             audio.abandon { [weak self] in
@@ -649,10 +655,26 @@ public final class InstrumentPlayer: NSObject, NSWindowDelegate {
         onLayout?(layout, labels)
     }
 
+    /// Takes the names the plugin gives now, and puts the other macros on the knobs where the preset has begun or
+    /// ceased to use part 2.
+    private func take(_ names: HostedKnobs.Names) {
+        let before = pluginNames.areOfBothParts
+        pluginNames = names
+        guard let partMacros, names.areOfBothParts != before else { return }
+        macroParameters = names.areOfBothParts ? partMacros.both : partMacros.first
+        log("the preset has \(names.areOfBothParts ? "two parts" : "one part")")
+        layOut(macroCount: status.macroCount)
+        let labels = labels
+        shownPreset?.labels = labels
+        onLayout?(layout, labels)
+    }
+
     private func layOut(macroCount: Int) {
-        let new = assignments.layout(macroCount: macroCount, controls: controls, revision: layout.revision)
+        let new = assignments.layout(macroCount: macroCount, controls: controls, macroSet: pluginNames.areOfBothParts ? 1 : 0,
+                                     revision: layout.revision)
         guard new != layout || new.contents.isEmpty else { return }
-        layout = KnobLayout(new.contents, revision: layout.revision + 1)
+        layout = new
+        layout.revision += 1
         knobs?.setParameters(layout.contents.map { content in
             switch content {
             case .macro(let macro): return macroParameters[macro]
