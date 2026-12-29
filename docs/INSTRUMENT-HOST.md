@@ -348,6 +348,24 @@ is in, as if the device had said it again.
   loaded has been observed to abort;[^prototype] the app has been observed to quit with exit code 0.[^check] SIGTERM, which `make-app.sh`
   sends to a running copy, makes the app quit as from the menu, without the question. `make-app.sh` waits up to 10 s for that before it ends the copy.
 
+**The freeze of 2026-12-28.** Build 858 froze as Analog Lab V was activated with a preset of two parts. Samples of the app show its main
+thread waiting inside `AudioUnitAddPropertyListener`, with which the app listened for a new preset, and macOS's thread for that plugin waiting
+as it passed on a change that the plugin had reported.[^freeze] The likely cause is that each held a lock the other needed (an inference: the
+samples don't name the holders). Nothing else in the app was waiting.
+
+- With a stand-in plugin in the test program, that function has been observed to do no more than observe `currentPreset` on the `AUAudioUnit`.
+  The app now does that directly, so that the function's own code is no longer in between.
+- Every listener is now added and removed on a queue of its own (`PluginListener`). If one waits there for good, the main thread goes on. The app then
+  says after 10 s that the plugin isn't responding, if the plugin no longer answers other questions.
+- An instrument that doesn't answer is now left as it is on the app's side also where its process was ended, since a call to it could still wait.
+- A test holds up a stand-in plugin as listeners are added and removed. The instrument loads and can be let go meanwhile, and no listener is added or
+  removed on the main thread. The freeze itself has not been reproduced, so that the change prevents it is an inference.
+- Still on the main thread, and not seen to wait so far: reading a plugin's list of parameters as it loads, asking for its blocks for notes and
+  parameters, and starting and stopping the audio engine, which the app does only once the plugin has answered.
+- In the stand-in, a report of new parameters waits while `AudioUnitGetParameter` or a question for a parameter's name is reading the
+  parameters.[^freeze] The app asks those on the knobs' own queue. Whether the two can stop each other for good, in a plugin in a process of its
+  own, is not known.
+
 **Pigments and a host that isn't an app bundle.** Pigments 7.0.1 has been observed to crash in its own
 process while loading, every time, when the frontmost program was a host run as a bare executable (as
 `swift run PerformanceBridge` is) with a window open. The same build inside an app bundle loaded it
@@ -371,7 +389,9 @@ the buffer size, and the tempo.
 - A setting is saved when it is changed. The plugin's state is saved once nothing has changed and no
   note has been played for 2 s, or 60 s after the first unsaved change, and when the instrument is closed.
 - A file named "Instrument Setup Loading" is there while any instrument or effect loads. If the app finds it when it
-  opens, it loads none of them. It says so, in the Instruments tab, and waits for Activate.
+  opens, it loads none of them. It says so, in the Instruments tab, where each instrument that was active is
+  "Waiting" and has the buttons Try Again and Deactivate. Build 858 showed Activate and Deactivate side by side there, and
+  Adam asked why both were available (2026-12-28).
 - What the user has assigned to the knobs is in a file of its own, "Knob Assignments.plist" (section 9).
 - A setup file that can't be read is kept as "Instruments (unreadable).plist".
 
@@ -471,6 +491,8 @@ instrument with them, and that port can be turned off under MIDI Inputs. None ha
 
 ## 7. Open questions
 
+- whether the notice of a new preset comes through `currentPreset` from a plugin in a process of its own, as it did through the older
+  function (section 3, "The freeze of 2026-12-28");
 - why the mouse cursor sometimes disappears with an instrument's window open (Adam, 2026-12-24, with Pigments). The app has no
   code that hides it. When it happens, and what brings it back, are not recorded;
 - whether the Roto-Control ever reports a knob's travel in PLUGIN mode when its motor moves it, as it has been observed to in MIX
@@ -833,3 +855,5 @@ saved state.
     loaded in a separate process. Only Pigments was moved by hand. The logs are kept outside this repository.
 [^stand-in]: `Tests/InstrumentHostTests/HostedPluginTests.swift`: Audio Units written for the test, in the test program's own process, rendered
     offline by an `AVAudioEngine`. No sound device and no maker's plugin is involved.
+[^freeze]: Two samples taken on 2026-12-28 on macOS 27.2.1, one of the app and one of the plugin's process, while the app was frozen, and small test programs
+    with a stand-in Audio Unit in their own process, run the same day. They are kept outside this repository.

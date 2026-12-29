@@ -12,6 +12,15 @@ private final class Heard: @unchecked Sendable {
     func take() -> [(tempo: Double, beat: Double, isMoving: Bool)] { lock.lock(); defer { tempos = []; lock.unlock() }; return tempos }
 }
 
+/// A mark that any thread can set.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isRaised: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    func raise() { lock.lock(); value = true; lock.unlock() }
+    func lower() { lock.lock(); value = false; lock.unlock() }
+}
+
 /// A stand-in plugin that runs in this program: as an instrument it gives samples of 1, as an effect it adds its amount to
 /// what comes in and doubles that. Nothing of a maker's is loaded, and nothing is played.
 private class StandIn: AUAudioUnit {
@@ -31,6 +40,17 @@ private class StandIn: AUAudioUnit {
         output = AUAudioUnitBusArray(audioUnit: self, busType: .output, busses: [try AUAudioUnitBus(format: format)])
         input = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: isEffect ? [try AUAudioUnitBus(format: format)] : [])
         maximumFramesToRender = 4096
+    }
+
+    /// Called while an observer of the preset is being added or removed.
+    nonisolated(unsafe) static var whileObserved: (() -> Void)?
+    override func addObserver(_ observer: NSObject, forKeyPath path: String, options: NSKeyValueObservingOptions = [], context: UnsafeMutableRawPointer?) {
+        if path == "currentPreset" { Self.whileObserved?() }
+        super.addObserver(observer, forKeyPath: path, options: options, context: context)
+    }
+    override func removeObserver(_ observer: NSObject, forKeyPath path: String, context: UnsafeMutableRawPointer?) {
+        if path == "currentPreset" { Self.whileObserved?() }
+        super.removeObserver(observer, forKeyPath: path, context: context)
     }
 
     override var inputBusses: AUAudioUnitBusArray { input }
@@ -162,6 +182,50 @@ final class HostedPluginTests: XCTestCase {
         player.unload()
         XCTAssertEqual(player.status, InstrumentStatus())
         XCTAssertEqual(statuses.last, InstrumentStatus())
+    }
+
+    /// The app froze once as it added its listener on the main thread (docs/INSTRUMENT-HOST.md, section 3).
+    func testAPluginThatHoldsUpItsListenersDoesNotHoldUpTheApp() async throws {
+        let isLetGo = DispatchSemaphore(value: 0), wasOnMain = Flag()
+        StandIn.whileObserved = {
+            if Thread.isMainThread { wasOnMain.raise() } else { isLetGo.wait() }
+        }
+        defer { StandIn.whileObserved = nil }
+        var setup = InstrumentSetup()
+        (setup.instrument, setup.outputUID) = (Self.instrument, "none")
+        for keyboard in KeyboardID.offered(ownPortName: nil) { setup.setPlays(false, keyboard) }
+        let player = InstrumentPlayer()
+        player.asksForSeparateProcess = false
+        player.load(setup)
+        try await wait { player.status.phase == .loaded }
+        XCTAssertEqual(player.status.phase, .loaded, "it loads while the listener is held up")
+        player.setWatchesMoves(true)
+        player.unload()
+        XCTAssertEqual(player.status.phase, .none, "and it can be let go")
+        // Adding, and then removing.
+        for _ in 0..<4 { isLetGo.signal() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(wasOnMain.isRaised, "no listener is added or removed on the main thread")
+    }
+
+    func testAPresetChangeIsNoticed() async throws {
+        let unit = try await load(Self.instrument), noticed = Flag()
+        let report = {
+            unit.auAudioUnit.willChangeValue(forKey: "currentPreset")
+            unit.auAudioUnit.didChangeValue(forKey: "currentPreset")
+        }
+        let listener = PluginListener(unit, changes: ChangeNotes()) { noticed.raise() }
+        // Reported until the listener has been added, on its own queue.
+        try await wait {
+            report()
+            return noticed.isRaised
+        }
+        XCTAssertTrue(noticed.isRaised)
+        listener.stop()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        noticed.lower()
+        report()
+        XCTAssertFalse(noticed.isRaised, "nothing is noticed once it has stopped")
     }
 
     func testSeveralPlayersLoadOneAfterAnother() async throws {

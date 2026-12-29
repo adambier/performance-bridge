@@ -41,7 +41,7 @@ final class EffectPlayer {
     private(set) var lastCorner: NSPoint?
     private var schedule = SaveSchedule()
     private let changes = ChangeNotes()
-    private var observer: AUParameterObserverToken?
+    private var listener: PluginListener?
     private let queue = DispatchQueue(label: "Performance Bridge effect state", qos: .userInitiated)
     /// When the first question that has no answer yet was asked, and how many have none.
     private var askedAt: Double?, unanswered = 0
@@ -96,8 +96,7 @@ final class EffectPlayer {
         ask { state.map(source.restore) } then: { [weak self] restored in
             guard let self else { return }
             log("loaded" + (restored.map { $0 ? ", and its state restored" : "; its saved state could not be read" } ?? ""))
-            let changes = changes
-            observer = plugin.unit.auAudioUnit.parameterTree?.token(byAddingParameterObserver: { number, _ in changes.note(number, at: InstrumentPlayer.now()) })
+            listener = PluginListener(plugin.unit, changes: changes)
             // It may have been turned on or off meanwhile, which `setOn` left to this.
             isRestored = true
             status.phase = .loaded
@@ -273,8 +272,8 @@ final class EffectPlayer {
         closeWindow()
         watch?.stop()
         watch = nil
-        if let observer, !isKept { loaded?.unit.auAudioUnit.parameterTree?.removeParameterObserver(observer) }
-        observer = nil
+        listener?.stop()
+        listener = nil
         if let loaded { PluginLoader.shared.released(loaded.load) }
         loaded = nil
     }

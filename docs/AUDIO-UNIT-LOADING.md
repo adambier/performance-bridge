@@ -20,8 +20,8 @@ Performance Bridge is not affiliated with or endorsed by the makers of the plugi
    away from its main thread. Plugins load one after another.
 3. **Restore the saved state, if there is one** (`loaded`). The app sets `AUAudioUnit.fullState` from a background queue, for version 2 and
    version 3 alike.
-4. **Listen for changes** (`watchChanges`). The app adds a listener for `kAudioUnitProperty_PresentPreset` and an observer on the parameter
-   tree.
+4. **Listen for changes** (`watchChanges`). On a queue of its own, the app observes `AUAudioUnit.currentPreset` and adds an observer to the
+   parameter tree (`PluginListener`).
 5. **Start the sound** (`start`). The app sets the format of the plugin's first output bus (stereo, at the output device's sample rate),
    after `deallocateRenderResources()` if the plugin was ready to render. It then connects the plugin to an `AVAudioEngine` and sends notes to
    its `scheduleMIDIEventBlock`. For an effect it sets the first input bus too. It sets `musicalContextBlock` and `transportStateBlock` before the

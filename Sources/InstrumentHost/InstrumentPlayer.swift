@@ -75,7 +75,6 @@ public final class InstrumentPlayer {
     private var macroParameters: [AUParameter] = []
     private var partMacros: (first: [AUParameter], both: [AUParameter], second: [AUParameter])?
     private var detector = MoveDetector()
-    private var automationObserver: AUParameterObserverToken?
     private var isFast = false
     private var window: PluginWindow?
     private var wantsWindow = false
@@ -85,8 +84,7 @@ public final class InstrumentPlayer {
     private var opensAt: NSPoint?
     /// Counts loads, so that what arrives late for an earlier one is dropped.
     private var generation = 0
-    private var listener: Unmanaged<PresetListener>?
-    private var parameterObserver: AUParameterObserverToken?
+    private var listener: PluginListener?
     private var watch: ProcessWatch?
     private var activity: NSObjectProtocol?
     private var timer: Timer?
@@ -354,17 +352,8 @@ public final class InstrumentPlayer {
             stopAudio()
         }
         (overloadsLogged, overloadsBefore) = (0, 0)
-        if let unit, let listener, !abandonsUnit {
-            AudioUnitRemovePropertyListenerWithUserData(unit.audioUnit, kAudioUnitProperty_PresentPreset, presetChanged, listener.toOpaque())
-        }
-        // One left as it is may still send a notice, so its listener stays too.
-        if let listener, !abandonsUnit {
-            // A notice may still be on its way out.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { listener.release() }
-        }
+        listener?.stop()
         listener = nil
-        if let parameterObserver, !abandonsUnit { unit?.auAudioUnit.parameterTree?.removeParameterObserver(parameterObserver) }
-        parameterObserver = nil
         watch?.stop()
         watch = nil
         (effects + leaving).forEach { $0.close() }
@@ -413,8 +402,8 @@ public final class InstrumentPlayer {
         status = next
     }
 
-    /// Ends the process of an instrument that has stopped answering, so that letting it go can't make the
-    /// app wait for it too. If its process isn't known for certain, the instrument is only left alone.
+    /// Ends the process of an instrument that has stopped answering, if that is known for certain. Either way what the app
+    /// holds of it is left as it is: with its process gone, a call to it could still wait for one that is stuck in the app itself.
     private func endStuckProcess() {
         guard let plugin else { return }
         // Only version 2 instruments have been seen in a process of the kind looked for, so none is ended for a version 3 one.
@@ -422,8 +411,8 @@ public final class InstrumentPlayer {
             log("ended its process, \(pid), which didn’t answer")
         } else {
             log("its process isn’t known, so it is left as it is")
-            abandonsUnit = true
         }
+        abandonsUnit = true
     }
 
     // MARK: Audio and keyboards
@@ -754,9 +743,9 @@ public final class InstrumentPlayer {
     /// Watches which control the user takes hold of in the window, while the Roto-Control is learning.
     public func setWatchesMoves(_ on: Bool) {
         stopWatchingMoves()
-        guard on, let tree = unit?.auAudioUnit.parameterTree else { return }
+        guard on else { return }
         let load = generation
-        automationObserver = tree.token(byAddingParameterAutomationObserver: { [weak self] count, events in
+        listener?.setMoves { [weak self] count, events in
             let copy = (0..<count).map { (events[$0].address, events[$0].eventType) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -770,13 +759,12 @@ public final class InstrumentPlayer {
                     }
                 }
             }
-        })
+        }
     }
 
     private func stopWatchingMoves() {
         detector.stop()
-        if let automationObserver, !abandonsUnit { unit?.auAudioUnit.parameterTree?.removeParameterObserver(automationObserver) }
-        automationObserver = nil
+        listener?.setMoves(nil)
     }
 
     /// Waits for the user to move one control in the window, and then calls `onMoved` once.
@@ -790,17 +778,18 @@ public final class InstrumentPlayer {
 
     private func watchChanges(_ unit: AVAudioUnit) {
         let load = generation
-        let box = Unmanaged.passRetained(PresetListener { [weak self] time in
-            guard let self, load == self.generation else { return }
-            self.presetNotice(at: time)
-        })
-        listener = box
-        // Pigments and Serum 2 have been observed to send this notice at each preset change made in
-        // their windows (docs/INSTRUMENT-HOST.md).
-        AudioUnitAddPropertyListener(unit.audioUnit, kAudioUnitProperty_PresentPreset, presetChanged, box.toOpaque())
-        // Only noted, since some instruments may report changes all the time; `takeChanges()` takes them up.
-        let changes = changes
-        parameterObserver = unit.auAudioUnit.parameterTree?.token(byAddingParameterObserver: { number, _ in changes.note(number, at: Self.now()) })
+        // Changed parameters are only noted, since some instruments may report changes all the time; `takeChanges()` takes
+        // them up. Pigments and Serum 2 have been observed to send the notice of a new preset at each change made in their
+        // windows (docs/INSTRUMENT-HOST.md).
+        listener = PluginListener(unit, changes: changes) { [weak self] in
+            let time = Self.now()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, load == self.generation else { return }
+                    self.presetNotice(at: time)
+                }
+            }
+        }
     }
 
     /// The instrument says that its preset has changed: reads it once the notices stop, and again 1 s
@@ -995,22 +984,6 @@ public final class InstrumentPlayer {
 
     /// The processes the instrument runs in, as far as they were found.
     public var processIDs: [Int32] { (plugin?.processes ?? []).intersection(PluginProcess.running()).sorted() }
-}
-
-/// What the C callback for the preset notice holds on to.
-private final class PresetListener: @unchecked Sendable {
-    private let notice: @MainActor (Double) -> Void
-
-    init(_ notice: @escaping @MainActor (Double) -> Void) { self.notice = notice }
-
-    func received(at time: Double) {
-        DispatchQueue.main.async { MainActor.assumeIsolated { self.notice(time) } }
-    }
-}
-
-private let presetChanged: AudioUnitPropertyListenerProc = { context, _, _, _, _ in
-    let time = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
-    Unmanaged<PresetListener>.fromOpaque(context).takeUnretainedValue().received(at: time)
 }
 
 #else

@@ -40,6 +40,8 @@ final class PluginLoader {
     private var stuckEnded: Double?
     /// Plugins that don't answer and whose process isn't known: letting one go could make the app wait.
     private var abandoned: [AVAudioUnit] = []
+    /// Plugins whose process was ended because they didn't answer: what macOS keeps of them in the app may still wait for good.
+    private var ended: [AVAudioUnit] = []
     /// How long after ending a stuck process a load that fails is tried again.
     private static let retrySeconds = 5.0
 
@@ -150,6 +152,7 @@ final class PluginLoader {
         }
         kill(pid, SIGKILL)
         stuckEnded = InstrumentPlayer.now()
+        ended.append(plugin.unit)
         return pid
     }
 
@@ -268,6 +271,60 @@ final class ChangeNotes: @unchecked Sendable {
         times.removeAll(keepingCapacity: true)
         lock.unlock()
         return taken.map { (number: $0.key, time: $0.value) }.sorted { $0.time < $1.time }
+    }
+}
+
+/// Listens to a plugin for changes of its parameters and its preset, and for controls that are moved in its window.
+///
+/// Every listener is added and removed on a queue of its own, never on the main thread. On 2026-12-28 the app froze as
+/// `AudioUnitAddPropertyListener` waited on the main thread while the plugin was reporting a change on another
+/// (docs/INSTRUMENT-HOST.md, section 3). That function isn't used any more either: it observes `currentPreset` on the
+/// `AUAudioUnit`, as is done here directly.
+final class PluginListener: @unchecked Sendable {
+    /// Called on any thread; the events are only valid during the call.
+    typealias Moves = @Sendable (Int, UnsafePointer<AUParameterAutomationEvent>) -> Void
+
+    private let unit: AVAudioUnit
+    private let queue = DispatchQueue(label: "Performance Bridge plugin listener", qos: .userInitiated)
+    // These are used on the queue only. A parameter observer is removed from the tree it was added to.
+    private var preset: NSKeyValueObservation?
+    private var values: (tree: AUParameterTree, token: AUParameterObserverToken)?
+    private var moves: (tree: AUParameterTree, token: AUParameterObserverToken)?
+
+    /// Starts listening. Changed parameters are noted in `changes`, and `onPreset`, if there is one, is called on any thread
+    /// when the plugin says that its preset changed.
+    init(_ unit: AVAudioUnit, changes: ChangeNotes, onPreset: (@Sendable () -> Void)? = nil) {
+        self.unit = unit
+        queue.async { [self] in
+            let plugin = unit.auAudioUnit
+            if let onPreset { preset = plugin.observe(\.currentPreset) { _, _ in onPreset() } }
+            values = plugin.parameterTree.map { tree in
+                (tree, tree.token(byAddingParameterObserver: { number, _ in changes.note(number, at: InstrumentPlayer.now()) }))
+            }
+        }
+    }
+
+    /// Reports the controls moved in the plugin's window to `report`, or to nobody.
+    func setMoves(_ report: Moves?) {
+        queue.async { [self] in
+            if let moves { moves.tree.removeParameterObserver(moves.token) }
+            moves = nil
+            guard let report, let tree = unit.auAudioUnit.parameterTree else { return }
+            moves = (tree, tree.token(byAddingParameterAutomationObserver: { report($0, $1) }))
+        }
+    }
+
+    /// Stops listening. With a plugin that is stuck this may never finish, which then holds up only this queue.
+    func stop() {
+        setMoves(nil)
+        queue.async { [self] in
+            preset?.invalidate()
+            preset = nil
+            if let values { values.tree.removeParameterObserver(values.token) }
+            values = nil
+            // The plugin itself is let go on the main thread, as it was made there.
+            DispatchQueue.main.async { withExtendedLifetime(self) {} }
+        }
     }
 }
 
