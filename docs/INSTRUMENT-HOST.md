@@ -598,15 +598,21 @@ with its window open. With the window closed, the first press went to the start 
 the next preset. No way to set this in Serum 2's own window was found. The app must not write another
 program's settings, so a user would have to edit the file. The file was put back as it was after the test.
 
-**What else there is, by reading only (2026-12-28).** Nothing in this part was tried.
+**What else there is (2026-12-28 and 29).** This part comes from reading and from Adam's account. Nothing in it was tested.
 
 - **The app passes program changes on.** A program change or bank select from any MIDI input checked for an instrument reaches it, as
   the program changes above did. The Roto-Control's own ports are never offered as an input (`KeyboardMessages.isOffered`). If they were, its
   control changes on channel 16 in MIX and PLUGIN mode would play into the instrument, transport switches included, which are
   28 to 35 (`docs/ROTO-CONTROL.md`, section 5). Program changes and bank selects alone could be let through, since neither mode sends any.
-- **Arturia's instruments** have a previous and a next preset on control changes 28 and 29 in their controller files.[^arturia-28] In
-  Analog Lab V's they are part of the "Generic" settings, and a user of it has reported presets changing that way.[^arturia-28-forum] In the file the others share, they are in the
-  settings for some of Arturia's own keyboards (e.g., the KeyLab mkII) and not in "None". Whether the setting can be made for a hosted instrument and stays is not known.
+- **Arturia's instruments and program change:** Adam is nearly certain that they take program changes only for playlists, and that
+  previous and next preset can be assigned to control changes. The tests of Pigments above fit this. So stepping presets in them is
+  planned with control changes.
+- **Which control changes Arturia's instruments start with** depends on the Midi Controller chosen in the instrument's own window.[^arturia-28]
+  - Analog Lab V: previous and next preset are on 28 and 29 with either "Generic" controller and with some of Arturia's keyboards (e.g., the KeyLab mkII), but not with the KeyLab
+    mk3. A user has reported presets changing that way.[^arturia-28-forum]
+  - Pigments: none of its own MIDI configurations has them ("Default", "KeyLab", and "MiniLab 3"). The file it shares with the others has them on 28 and 29 for some of Arturia's
+    keyboards (e.g., the KeyLab mkII), but not for the KeyLab mk3 or for "None". With any other choice, a user has to assign the two arrows with Learn, as above.
+  - On Adam's Mac the settings files of both name the KeyLab mk3. So 28 and 29 probably do nothing in either now (an inference: a hosted copy may keep a choice of its own).
 - **Analog Lab V and program change:** in forum posts, bank select chooses a playlist and a song in it, and a program change the preset in the song.[^arturia-pc-forum]
 - **Model D:** its [App Store page](https://apps.apple.com/us/app/minimoog-model-d-synthesizer/id1339418001) names program change among its features. A user reported in 2022 that it failed as a plugin in another
   host.[^model-d-pc] That may have changed since.
@@ -896,7 +902,7 @@ saved state.
     with one part both are inferences. 1,385 of the tables were of one part and 143 of two.
 [^stage-b-sitting]: 2026-12-28, 6:59 to 8:01 p.m. PST, build 874 (commit `d6dc3f8`), macOS 27.2.1. What was heard and seen is Adam's report. The processes, the times, and the overloads are from macOS's log and the list
     of processes.
-[^arturia-28]: Read on 2026-12-28 on Adam's Mac: `controllers.prefmidi.xml` of Analog Lab V, and `controllers-common.prefmidi.xml` of Analog Lab V, Pigments, Memory V, CZ V, DX7 V,
+[^arturia-28]: Read on 2026-12-28 and 29 on Adam's Mac: `plugin.prefmidi.xml` of Pigments, `plugin.pref.xml` of Pigments and Analog Lab V, `controllers.prefmidi.xml` of Analog Lab V, and `controllers-common.prefmidi.xml` of Analog Lab V, Pigments, Memory V, CZ V, DX7 V,
     MiniFreak V, B-3 V2, and Mini V4.
 [^arturia-28-forum]: [A thread on Arturia's forum](https://forum.arturia.com/t/bug-report-alv-changes-preset-previous-next-in-my-playlist-when-receiving-midi-cc-28-and-29/5693), 2024.
 [^arturia-pc-forum]: [A thread on Arturia's forum](https://forum.arturia.com/t/midi-pc-implementation-flawed/8521), 2025, mainly on the AstroLab, which it says works as Analog Lab does. Arturia's own support article couldn't be read.
